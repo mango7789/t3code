@@ -1251,11 +1251,11 @@ function instanceDisabledForProject(
  * With `now` (automatic starts), a run on another provider since does not lift
  * a reported reset still in the future; an unknown reset is lifted, as transient 429s are.
  */
-function usageLimitHoldsQueue(
+function queueUsageLimit(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems" | "providerSessions">,
   providerInstanceId: ModelSelection["instanceId"],
   now?: DateTime.Utc,
-): boolean {
+): OrchestrationV2Run | undefined {
   let latestSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
   for (const session of projection.providerSessions) {
     if (
@@ -1271,11 +1271,41 @@ function usageLimitHoldsQueue(
     projection.turnItems,
     latestSession?.lastError ?? null,
   );
-  if (limited === null) return false;
-  if (latestExecutedRun(projection.runs)?.id === limited.id) return true;
-  if (now === undefined) return false;
+  if (limited === null) return;
+  if (latestExecutedRun(projection.runs)?.id === limited.id) return limited;
+  if (now === undefined) return;
   const resetAt = latestRootProviderFailure(limited, projection.turnItems)?.resetAt;
-  return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now);
+  return resetAt != null && Date.parse(resetAt) > DateTime.toEpochMillis(now) ? limited : undefined;
+}
+
+// Check each queued selection before picking a run. A limited account must leave other accounts available.
+function queueUsageLimitUpdates(
+  projection: OrchestrationV2ThreadProjection,
+  now: DateTime.Utc | undefined,
+) {
+  const limits = new Map<ProviderInstanceId, OrchestrationV2Run | undefined>();
+  const changes: Array<OrchestrationV2Run> = [];
+  for (const run of projection.runs) {
+    if (run.status !== "queued" || (run.queueHeld && !run.queueHoldOwner)) continue;
+    const instanceId = queuedRunModelSelection(projection, run).instanceId;
+    if (!limits.has(instanceId)) {
+      limits.set(instanceId, queueUsageLimit(projection, instanceId, now));
+    }
+    const limited = limits.get(instanceId);
+    const owner = run.queueHoldOwner;
+    if (owner?.reason === "restart") {
+      if (!limited?.restartContinuationOfRunId) continue;
+      const source = projection.runs.find((candidate) => candidate.id === owner.runId);
+      if (!source || latestRestartContinuation(projection.runs, source).id !== limited.id) continue;
+    }
+    if (limited?.id === owner?.runId) continue;
+    changes.push({
+      ...run,
+      queueHeld: limited !== undefined,
+      queueHoldOwner: limited && { reason: "usage_limit", runId: limited.id },
+    });
+  }
+  return changes;
 }
 
 function pullRequestSnapshotEndsWatch(
@@ -2800,11 +2830,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, recentRuns);
       }
+      const checkedAt = yield* DateTime.now;
+      const changes = queueUsageLimitUpdates(
+        projection,
+        options?.userStarted ? undefined : checkedAt,
+      );
+      if (changes.length > 0) {
+        yield* writeSystemEvents(
+          changes.map((run) => ({
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: checkedAt,
+            payload: run,
+          })),
+        );
+        projection = yield* readCommandProjection(threadId, recentRuns);
+      }
       let storedQueuedRun =
         options?.queuedRunId === undefined
           ? nextQueuedRun(projection)
           : projection.runs.find(
-              (run) => run.id === options.queuedRunId && run.status === "queued",
+              (run) => run.id === options.queuedRunId && run.status === "queued" && !run.queueHeld,
             );
       while (
         storedQueuedRun !== undefined &&
@@ -2850,16 +2898,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         modelSelection,
         providerInstanceId: modelSelection.instanceId,
       };
-      // A limited provider would fail and consume every waiting message.
-      if (
-        usageLimitHoldsQueue(
-          projection,
-          queuedRun.providerInstanceId,
-          options?.userStarted === true ? undefined : yield* DateTime.now,
-        )
-      ) {
-        return;
-      }
       // Waits without a hold: lowering the thread's mode starts the queue again.
       if (isRuntimeModeAbove(projection.thread.runtimeMode, runtimeModeCeiling?.maxRuntimeMode)) {
         return;
@@ -8935,7 +8973,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (yield* awaitsRestartContinuation(restartSource).pipe(mapDispatchError(command)))
         ? restartSource
         : undefined;
-    const queueBehindRun = activeRun ?? pendingRestart ?? worktreeMissingRun ?? steerFollowUpSource;
+    // An idle thread normally starts a wake directly, without going through the queue drain.
+    const limit =
+      activeRun === undefined &&
+      automaticWake &&
+      command.restartContinuationOfRunId === undefined &&
+      !isBufferedProviderNotification(command)
+        ? queueUsageLimit(projection, modelSelection.instanceId, yield* DateTime.now)
+        : undefined;
+    const queueBehindRun =
+      activeRun ?? pendingRestart ?? worktreeMissingRun ?? steerFollowUpSource ?? limit;
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
@@ -9100,7 +9147,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
       const queueIsHeld = projection.runs.some(
-        (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
+        (candidate) =>
+          candidate.status === "queued" &&
+          candidate.queueHeld === true &&
+          candidate.queueHoldOwner?.reason !== "usage_limit",
       );
       // A send behind a released message must survive another restart even after that message starts.
       const releasedOwner =
@@ -9170,9 +9220,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? { queueHoldOwner: { reason: "restart" as const, runId: restartHoldOfRunId } }
                 : {}),
             }
-          : releasedOwner !== undefined
-            ? { queueHeld: false, queueHoldOwner: releasedOwner }
-            : {}),
+          : limit !== undefined
+            ? { queueHeld: true, queueHoldOwner: { reason: "usage_limit", runId: limit.id } }
+            : releasedOwner !== undefined
+              ? { queueHeld: false, queueHoldOwner: releasedOwner }
+              : {}),
         queuePosition:
           queuedRunStop !== undefined
             ? 1
@@ -14164,7 +14216,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const heldBehindLimit =
       limitRecords !== null &&
       userRuns.every((run) =>
-        usageLimitHoldsQueue({ ...limitRecords, runs: projection.runs }, run.providerInstanceId),
+        queueUsageLimit({ ...limitRecords, runs: projection.runs }, run.providerInstanceId),
       );
     if (userRuns.length > 0 && !heldBehindLimit) {
       return "has a queued run";
@@ -16996,7 +17048,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         A extends Omit<DelegatedChildControls, "runsFloor">,
       >(read: A) {
         const heldRunIds = read.runs.flatMap((run) =>
-          run.status === "queued" && run.queueHeld === true ? [run.id] : [],
+          run.status === "queued" &&
+          run.queueHeld === true &&
+          run.queueHoldOwner?.reason !== "usage_limit"
+            ? [run.id]
+            : [],
         );
         if (heldRunIds.length === 0) return read;
         const { messages } = yield* projectionStore.getThreadRecords(childThreadId, ["messages"], {
@@ -18320,7 +18376,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               turnItemRunId: latest.id,
             },
           );
-          if (usageLimitHoldsQueue({ ...failure, runs }, nextInstanceId)) {
+          if (queueUsageLimit({ ...failure, runs }, nextInstanceId)) {
             return yield* new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
@@ -18825,6 +18881,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );
+    }
+    // The child was still waiting on this delivery when the nested task settled. A held wake
+    // has no turn-end event to tell its parent that the limit is now the result.
+    if (
+      command.type === "message.dispatch" &&
+      command.delegatedCompletion !== undefined &&
+      committed.storedEvents.some(
+        ({ event }) =>
+          event.type === "run.created" && event.payload.queueHoldOwner?.reason === "usage_limit",
+      )
+    ) {
+      yield* threadReactions.run(command.threadId, updateDelegatedParentTask(command.threadId));
     }
     if (
       command.type === "notification.delivery.accept" ||
