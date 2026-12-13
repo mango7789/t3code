@@ -14,6 +14,12 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 - 保留全局正体、macOS arm64 打包流程、预编译语音助手支持、默认关闭官方自动更新和本地钥匙串兼容逻辑。不得把真实凭据或本地密钥写入仓库。
 - 本地 Mac 会话中，Linux 绝对路径保留原路径与行列号。用户点击后通过原生菜单选择 SSH 主机，在 T3 内只读预览。仅用户明确选择时才映射本地同名项目，禁止自动搜索本地同名文件。已连接的远程 T3 环境始终使用原环境。
 
+### 定制版发布与回退
+
+- 仅发布时不合入上游。核对分支、远程和暂存差异，运行 `vp run check:changed`，修复问题后按授权推送，核对远端 main 与本地提交一致。
+- 本机用 Node 24 和 `pnpm run dist:desktop:dmg:arm64`，设置 `T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true`、`T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH` 指向已安装应用内的语音助手、`T3CODE_DESKTOP_OUTPUT_DIR` 指向独立的 `release/<提交号>`。按本次目录选 ZIP，避免同版本号误装旧包。
+- 本机参考 `t3-code-migration` 技能的发布流程。先验包、用原身份签名并严格验签，再正常退出，原子交换应用并保留旧包，启动后核对进程与签名。回退时正常退出后交换回来。仅替换应用，保留用户数据和钥匙串，避免运行会先删除旧版的旧安装脚本。
+
 ## What makes T3 Code special?
 
 We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
