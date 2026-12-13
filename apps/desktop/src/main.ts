@@ -19,6 +19,10 @@ import * as Layer from "effect/Layer";
 
 import * as Electron from "electron";
 
+if (NodeFS.existsSync(`${NodeOS.homedir()}/.t3/userdata/.safe-storage-key`)) {
+  Electron.app.commandLine.appendSwitch("use-mock-keychain");
+}
+
 import * as NetService from "@t3tools/shared/Net";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
