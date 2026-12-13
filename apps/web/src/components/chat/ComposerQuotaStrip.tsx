@@ -216,28 +216,40 @@ export function ComposerQuotaStrip({
     const shortWin = pool.find((win) => !isWeeklyWindow(win));
     const weeklyWin = pool.find((win) => isWeeklyWindow(win));
     // Outer ring = weekly quota, inner ring = 5-hour quota.
-    const primary = weeklyWin ?? shortWin;
-    if (!primary) return null;
-    const secondary = weeklyWin && shortWin ? shortWin : null;
+    const outerWin = weeklyWin ?? shortWin;
+    if (!outerWin) return null;
+    const innerWin = weeklyWin && shortWin ? shortWin : null;
 
-    const outerPct = Math.max(0, Math.min(100, remainingPercent(primary)));
+    const outerPct = Math.max(0, Math.min(100, remainingPercent(outerWin)));
     const outerDisp = Math.max(0, Math.min(100, usageLimitDisplayPercent(outerPct, showUsed)));
-    const innerPct = secondary ? Math.max(0, Math.min(100, remainingPercent(secondary))) : null;
+    const innerPct = innerWin ? Math.max(0, Math.min(100, remainingPercent(innerWin))) : null;
     const innerDisp =
       innerPct !== null
         ? Math.max(0, Math.min(100, usageLimitDisplayPercent(innerPct, showUsed)))
         : null;
 
+    // Text display order: 5-hour first, weekly second.
+    const firstPct = innerPct ?? outerPct;
+    const firstDisp = innerDisp ?? outerDisp;
+    const secondPct = innerPct !== null ? outerPct : null;
+    const secondDisp = innerPct !== null ? outerDisp : null;
+
     const driverName = providerClients.get(provider.driver)?.label ?? String(provider.driver);
-    const primaryLine = `${driverName} · ${primary.label}: ${outerDisp}%`;
+    const firstWin = innerWin ?? outerWin;
+    const secondWin = innerWin ? outerWin : null;
+    const primaryLine = `${driverName} · ${firstWin.label}: ${firstDisp}%`;
     const secondaryLine =
-      secondary && innerDisp !== null ? `${driverName} · ${secondary.label}: ${innerDisp}%` : null;
+      secondWin && secondDisp !== null
+        ? `${driverName} · ${secondWin.label}: ${secondDisp}%`
+        : null;
 
     return {
       outerPct,
-      outerDisp,
       innerPct,
-      innerDisp,
+      firstPct,
+      firstDisp,
+      secondPct,
+      secondDisp,
       primaryLine,
       secondaryLine,
     };
@@ -249,7 +261,7 @@ export function ComposerQuotaStrip({
     <TooltipProvider delay={80} closeDelay={0}>
       <div
         data-composer-quota-strip="true"
-        className="me-3.5 hidden sm:flex shrink-0 items-center gap-4 text-sm leading-none select-none"
+        className="me-1.5 hidden sm:flex shrink-0 items-center gap-4 text-sm leading-none select-none"
       >
         {contextInfo ? (
           <Tooltip>
@@ -284,14 +296,14 @@ export function ComposerQuotaStrip({
             >
               <ConcentricRing outerPct={activeQuota.outerPct} innerPct={activeQuota.innerPct} />
               <span className="tabular-nums font-medium">
-                <span className={quotaToneClass(activeQuota.outerPct)}>
-                  {activeQuota.outerDisp}%
+                <span className={quotaToneClass(activeQuota.firstPct)}>
+                  {activeQuota.firstDisp}%
                 </span>
-                {activeQuota.innerDisp !== null && activeQuota.innerPct !== null ? (
+                {activeQuota.secondDisp !== null && activeQuota.secondPct !== null ? (
                   <>
                     <span className="mx-1 text-muted-foreground/50">/</span>
-                    <span className={quotaToneClass(activeQuota.innerPct)}>
-                      {activeQuota.innerDisp}%
+                    <span className={quotaToneClass(activeQuota.secondPct)}>
+                      {activeQuota.secondDisp}%
                     </span>
                   </>
                 ) : null}
