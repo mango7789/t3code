@@ -1,0 +1,75 @@
+name: Build macOS Fork DMG
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/**"
+      - "packages/**"
+      - "scripts/build-desktop-artifact.ts"
+      - ".github/workflows/build-mac-fork.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-mac-fork-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-mac-arm64:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+
+      - name: Ensure Rust arm64 target
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add aarch64-apple-darwin
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build macOS arm64 DMG
+        run: pnpm run dist:desktop:dmg:arm64
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: t3code-mac-arm64-dmg
+          path: release/*-arm64.dmg
+          retention-days: 14
+
+      - name: Publish rolling fork-latest release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DMG=$(ls release/*-arm64.dmg | head -n 1)
+          TAG="fork-latest"
+          TITLE="T3 Code Fork (macOS arm64 · $(git rev-parse --short HEAD))"
+          NOTES="Built from commit \`$(git rev-parse --short HEAD)\` on \`main\`."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --target main
+            gh release upload "$TAG" "$DMG" --clobber
+          else
+            gh release create "$TAG" "$DMG" --title "$TITLE" --notes "$NOTES" --target main --prerelease
+          fi
