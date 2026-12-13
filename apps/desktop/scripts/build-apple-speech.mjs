@@ -38,6 +38,12 @@ if (hostPlatform !== "darwin") {
   } catch {}
   if (!current) {
     NodeFS.mkdirSync(NodePath.dirname(output), { recursive: true });
+    const prebuilt = process.env.T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH;
+    if (prebuilt && NodeFS.existsSync(prebuilt)) {
+      NodeFS.copyFileSync(prebuilt, output);
+      NodeFS.chmodSync(output, 0o755);
+      process.exit(0);
+    }
     const temporary = `${output}.${process.pid}.tmp`;
     const slices = targets.map((target) => `${temporary}.${target}`);
     try {
