@@ -63,6 +63,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -476,6 +477,7 @@ export interface ChatComposerProps {
   activeThreadId: ThreadId | null;
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
+  contextWindow?: ContextWindowSnapshot | null;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
@@ -4910,6 +4912,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                <ComposerQuotaStrip
+                  providerStatuses={props.providerStatuses}
+                  selectedInstanceId={selectedInstanceId}
+                  selectedModel={selectedModel}
+                  contextWindow={props.contextWindow ?? null}
+                />
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -5000,7 +5008,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
           </div>
-          <ComposerQuotaStrip providerStatuses={props.providerStatuses} />
         </div>
       </div>
     </form>

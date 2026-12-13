@@ -39,6 +39,8 @@ import {
   inboxActiveOrder,
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import {
   deriveThreadListShelves,
   partitionThreadList,
@@ -521,6 +523,7 @@ function useSidebarThreads(input: {
     true,
     Schema.Boolean,
   );
+  const [completedShelfExpanded, setCompletedShelfExpanded] = useState(true);
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -581,10 +584,18 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
+  const unreadCompletedThreads = activeThreads.filter((thread) => hasUnseenCompletion(thread));
+  const unreadCompletedKeys = new Set(
+    unreadCompletedThreads.map((thread) => threadShellKey(thread)),
+  );
+  const folderActiveThreads =
+    unreadCompletedKeys.size === 0
+      ? activeThreads
+      : activeThreads.filter((thread) => !unreadCompletedKeys.has(threadShellKey(thread)));
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
+      : groupSidebarThreadsByProject(folderGroups, folderActiveThreads, keepEmpty).map((folder) => {
           const collapsed = !resolveProjectExpanded(
             projectExpandedById,
             sidebarFolderExpansionKeys(folder.group),
@@ -610,6 +621,7 @@ function useSidebarThreads(input: {
         });
   const orderedThreads = [
     ...visibleWorkingThreads,
+    ...(projectFolders !== null && completedShelfExpanded ? unreadCompletedThreads : []),
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
@@ -652,6 +664,9 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    completedShelfExpanded,
+    toggleCompletedShelf: () => setCompletedShelfExpanded((value) => !value),
+    unreadCompletedThreads,
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -1364,6 +1379,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    completedShelfExpanded,
+    toggleCompletedShelf,
+    unreadCompletedThreads,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -3962,6 +3980,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
+                        if (unreadCompletedThreads.length > 0) {
+                          items.push(
+                            <li
+                              key="completed-shelf-header"
+                              className="relative mx-0.5 h-8 list-none"
+                            >
+                              <CollapsibleSectionHeader
+                                onClick={toggleCompletedShelf}
+                                expanded={completedShelfExpanded}
+                                tone="muted"
+                                accessory={
+                                  <span className="font-normal tabular-nums">
+                                    {unreadCompletedThreads.length}
+                                  </span>
+                                }
+                              >
+                                {gt({ context: "sidebar section" })`Completed`}
+                              </CollapsibleSectionHeader>
+                            </li>,
+                          );
+                          if (completedShelfExpanded) {
+                            for (const thread of unreadCompletedThreads) {
+                              items.push(renderThreadRow(thread, "active"));
+                            }
+                          }
+                        }
                         for (const folder of projectFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;

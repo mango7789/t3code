@@ -1,128 +1,300 @@
-import type { ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
-import { remainingPercent, sortUsageWindows, usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
+import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import type {
+  ProviderInstanceId,
+  ServerProvider,
+  ServerProviderUsageWindow,
+} from "@t3tools/contracts";
+import {
+  remainingPercent,
+  sortUsageWindows,
+  usageLimitDisplayPercent,
+} from "@t3tools/shared/usageLimits";
 import { Link } from "@tanstack/react-router";
-import { memo, useMemo } from "react";
+import { useGT } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-interface QuotaPillItem {
-  readonly key: string;
-  readonly shortLabel: string;
-  readonly fullLabel: string;
-  readonly remainingPct: number;
-  readonly displayPct: number;
-  readonly resetsAt?: string | undefined;
+function isWeeklyWindow(win: ServerProviderUsageWindow): boolean {
+  return win.kind === "weekly" || /week|7d/i.test(win.label);
 }
 
-function shortProviderPrefix(provider: ServerProvider): string {
-  const driverLabel = providerClients.get(provider.driver)?.label ?? String(provider.driver);
-  if (driverLabel.toLowerCase() === "antigravity") return "AGY";
-  if (driverLabel.toLowerCase() === "codex") return "Codex";
-  if (driverLabel.toLowerCase() === "claude") return "Claude";
-  return driverLabel;
-}
-
-function shortWindowLabel(provider: ServerProvider, win: ServerProviderUsageWindow): string {
-  const raw = win.label.trim();
-  const prefix = shortProviderPrefix(provider);
-  // If window label already names a model (e.g. Gemini 4 / Claude), keep it concise.
-  if (/gemini|claude|gpt|opus|sonnet|neon|carbon|hydrogen/i.test(raw)) {
-    return raw
-      .replace(/^Gemini\s+/i, "G")
-      .replace(/^Claude\s+/i, "C ")
-      .replace(/\s*\([^)]*\)/g, "")
-      .trim();
+function windowMatchesSelectedModel(
+  win: ServerProviderUsageWindow,
+  selectedModel: string | null,
+): boolean {
+  if (!selectedModel) return true;
+  if (win.modelIds && win.modelIds.length > 0) {
+    return win.modelIds.includes(selectedModel);
   }
-  return `${prefix} ${raw}`;
+  const m = selectedModel.toLowerCase();
+  const l = win.label.toLowerCase();
+  if (m.includes("claude")) return l.includes("claude");
+  if (m.includes("gemini")) return l.includes("gemini");
+  return true;
 }
 
-function formatResetTooltip(resetsAt: string | undefined): string {
-  if (!resetsAt) return "";
-  const ms = Date.parse(resetsAt) - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return "";
-  const totalMins = Math.ceil(ms / 60_000);
-  const days = Math.floor(totalMins / (60 * 24));
-  const hours = Math.floor((totalMins % (60 * 24)) / 60);
-  const mins = totalMins % 60;
-  if (days > 0) return ` · ${days}d ${hours}h 后重置`;
-  if (hours > 0) return ` · ${hours}h ${mins}m 后重置`;
-  return ` · ${mins}m 后重置`;
+function quotaToneClass(remainingPct: number): string {
+  if (remainingPct <= 10) return "text-destructive";
+  if (remainingPct <= 25) return "text-warning";
+  return "text-success";
 }
 
-export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
+function contextToneClass(usedPct: number): string {
+  if (usedPct >= 80) return "text-destructive";
+  if (usedPct >= 60) return "text-warning";
+  return "text-muted-foreground/80";
+}
+
+function SingleRing({
+  percent,
+  colorClass,
+}: {
+  readonly percent: number;
+  readonly colorClass: string;
+}) {
+  const r = 6;
+  const c = 2 * Math.PI * r;
+  const dash = c * (1 - Math.max(0, Math.min(100, percent)) / 100);
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      className="shrink-0 -rotate-90"
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r={r}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        className="text-border/80"
+      />
+      <circle
+        cx="8"
+        cy="8"
+        r={r}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeDasharray={c}
+        strokeDashoffset={dash}
+        className={colorClass}
+      />
+    </svg>
+  );
+}
+
+function ConcentricRing({
+  outerPct,
+  innerPct,
+}: {
+  readonly outerPct: number;
+  readonly innerPct: number | null;
+}) {
+  const outerR = 6.5;
+  const outerC = 2 * Math.PI * outerR;
+  const outerDash = outerC * (1 - Math.max(0, Math.min(100, outerPct)) / 100);
+
+  const innerR = 3.6;
+  const innerC = 2 * Math.PI * innerR;
+  const innerDash =
+    innerPct === null ? innerC : innerC * (1 - Math.max(0, Math.min(100, innerPct)) / 100);
+
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+      className="shrink-0 -rotate-90"
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r={outerR}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        className="text-border/70"
+      />
+      <circle
+        cx="8"
+        cy="8"
+        r={outerR}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeDasharray={outerC}
+        strokeDashoffset={outerDash}
+        className={quotaToneClass(outerPct)}
+      />
+      {innerPct !== null ? (
+        <>
+          <circle
+            cx="8"
+            cy="8"
+            r={innerR}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            className="text-border/60"
+          />
+          <circle
+            cx="8"
+            cy="8"
+            r={innerR}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeDasharray={innerC}
+            strokeDashoffset={innerDash}
+            className={quotaToneClass(innerPct)}
+          />
+        </>
+      ) : null}
+    </svg>
+  );
+}
+
+export function ComposerQuotaStrip({
   providerStatuses,
+  selectedInstanceId,
+  selectedModel,
+  contextWindow,
 }: {
   readonly providerStatuses: readonly ServerProvider[];
+  readonly selectedInstanceId: ProviderInstanceId | null;
+  readonly selectedModel: string | null;
+  readonly contextWindow: ContextWindowSnapshot | null;
 }) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
   const showUsed = useClientSettings((s) => s.usageLimitsShowUsed);
 
-  const items = useMemo<readonly QuotaPillItem[]>(() => {
-    const list: QuotaPillItem[] = [];
-    for (const provider of providerStatuses) {
-      if (!provider.enabled) continue;
-      const limits = provider.usageLimits;
-      if (!limits || limits.windows.length === 0) continue;
-      const sorted = sortUsageWindows(provider.driver, limits.windows);
-      for (const win of sorted) {
-        const rem = Math.max(0, Math.min(100, Math.round(remainingPercent(win.usedPercent))));
-        const disp = Math.max(0, Math.min(100, Math.round(usageLimitDisplayPercent(win.usedPercent, showUsed))));
-        const driverName = providerClients.get(provider.driver)?.label ?? String(provider.driver);
-        list.push({
-          key: `${provider.instanceId}:${win.id}`,
-          shortLabel: shortWindowLabel(provider, win),
-          fullLabel: `${driverName} · ${win.label}`,
-          remainingPct: rem,
-          displayPct: disp,
-          resetsAt: win.resetsAt,
-        });
-      }
-    }
-    return list;
-  }, [providerStatuses, showUsed]);
+  const contextInfo = (() => {
+    if (!contextWindow || !contextWindow.maxTokens || contextWindow.maxTokens <= 0) return null;
+    const rawPct = (contextWindow.usedTokens / contextWindow.maxTokens) * 100;
+    const pct = Math.max(0, Math.min(100, rawPct));
+    const usedText = formatContextWindowTokens(contextWindow.usedTokens, locale);
+    const maxText = formatContextWindowTokens(contextWindow.maxTokens, locale);
+    return {
+      pct,
+      label: `${pct.toFixed(1)}%`,
+      tooltip: gt`Context: ${{ used: usedText }} / ${{ max: maxText }} (${{ pct: pct.toFixed(1) }}%)`,
+    };
+  })();
 
-  if (items.length === 0) return null;
+  const activeQuota = (() => {
+    const provider =
+      (selectedInstanceId
+        ? providerStatuses.find((p) => p.instanceId === selectedInstanceId)
+        : undefined) ?? providerStatuses.find((p) => p.enabled && p.usageLimits?.windows.length);
+    if (!provider || !provider.usageLimits || provider.usageLimits.windows.length === 0) {
+      return null;
+    }
+    const sorted = sortUsageWindows(provider.driver, provider.usageLimits.windows);
+    const matched = sorted.filter((win) => windowMatchesSelectedModel(win, selectedModel));
+    const pool = matched.length > 0 ? matched : sorted;
+
+    const shortWin = pool.find((win) => !isWeeklyWindow(win));
+    const weeklyWin = pool.find((win) => isWeeklyWindow(win));
+    const primary = shortWin ?? weeklyWin;
+    if (!primary) return null;
+    const secondary = shortWin && weeklyWin ? weeklyWin : null;
+
+    const outerPct = Math.max(0, Math.min(100, remainingPercent(primary)));
+    const outerDisp = Math.max(0, Math.min(100, usageLimitDisplayPercent(outerPct, showUsed)));
+    const innerPct = secondary ? Math.max(0, Math.min(100, remainingPercent(secondary))) : null;
+    const innerDisp =
+      innerPct !== null
+        ? Math.max(0, Math.min(100, usageLimitDisplayPercent(innerPct, showUsed)))
+        : null;
+
+    const driverName = providerClients.get(provider.driver)?.label ?? String(provider.driver);
+    const primaryLine = `${driverName} · ${primary.label}: ${outerDisp}%`;
+    const secondaryLine =
+      secondary && innerDisp !== null ? `${driverName} · ${secondary.label}: ${innerDisp}%` : null;
+
+    return {
+      outerPct,
+      outerDisp,
+      innerPct,
+      innerDisp,
+      primaryLine,
+      secondaryLine,
+    };
+  })();
+
+  if (!contextInfo && !activeQuota) return null;
 
   return (
     <div
       data-composer-quota-strip="true"
-      className="flex flex-wrap items-center gap-1.5 px-3 pt-1.5 pb-0.5 text-[11px] leading-none text-muted-foreground select-none"
+      className="hidden sm:flex shrink-0 items-center gap-3 text-xs leading-none select-none"
     >
-      {items.map((item) => {
-        const barColor =
-          item.remainingPct <= 10
-            ? "bg-red-500"
-            : item.remainingPct <= 25
-              ? "bg-amber-500"
-              : "bg-emerald-500";
-        const textTone =
-          item.remainingPct <= 10
-            ? "text-red-600 dark:text-red-400"
-            : item.remainingPct <= 25
-              ? "text-amber-600 dark:text-amber-400"
-              : "text-foreground/80";
-        const tip = `${item.fullLabel}: ${showUsed ? "已用" : "剩余"} ${item.displayPct}%${formatResetTooltip(item.resetsAt)}`;
-
-        return (
-          <Link
-            key={item.key}
-            to="/usage"
-            title={tip}
-            className="inline-flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 transition-colors hover:bg-muted/80"
+      {contextInfo ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <span className="inline-flex cursor-default items-center gap-1.5 text-muted-foreground" />
+            }
           >
-            <span className={cn("size-1.5 shrink-0 rounded-full", barColor)} />
-            <span className="max-w-[110px] truncate text-muted-foreground">{item.shortLabel}</span>
-            <span className="h-1 w-8 overflow-hidden rounded-full bg-border/70">
-              <span
-                className={cn("block h-full rounded-full transition-all", barColor)}
-                style={{ width: `${item.remainingPct}%` }}
-              />
+            <SingleRing percent={contextInfo.pct} colorClass={contextToneClass(contextInfo.pct)} />
+            <span
+              className={cn(
+                "tabular-nums",
+                contextInfo.pct >= 80 && "font-medium text-destructive",
+              )}
+            >
+              {contextInfo.label}
             </span>
-            <span className={cn("tabular-nums font-medium", textTone)}>{item.displayPct}%</span>
-          </Link>
-        );
-      })}
+          </TooltipTrigger>
+          <TooltipPopup>{contextInfo.tooltip}</TooltipPopup>
+        </Tooltip>
+      ) : null}
+
+      {activeQuota ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Link
+                to="/usage"
+                className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
+              />
+            }
+          >
+            <ConcentricRing outerPct={activeQuota.outerPct} innerPct={activeQuota.innerPct} />
+            <span className="tabular-nums font-medium">
+              <span className={quotaToneClass(activeQuota.outerPct)}>{activeQuota.outerDisp}%</span>
+              {activeQuota.innerDisp !== null && activeQuota.innerPct !== null ? (
+                <>
+                  <span className="mx-1 text-muted-foreground/50">/</span>
+                  <span className={quotaToneClass(activeQuota.innerPct)}>
+                    {activeQuota.innerDisp}%
+                  </span>
+                </>
+              ) : null}
+            </span>
+          </TooltipTrigger>
+          <TooltipPopup>
+            <div className="flex flex-col gap-0.5">
+              <span>{activeQuota.primaryLine}</span>
+              {activeQuota.secondaryLine ? <span>{activeQuota.secondaryLine}</span> : null}
+            </div>
+          </TooltipPopup>
+        </Tooltip>
+      ) : null}
     </div>
   );
-});
+}
