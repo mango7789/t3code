@@ -63,13 +63,13 @@ function SingleRing({
   readonly percent: number;
   readonly colorClass: string;
 }) {
-  const r = 6;
+  const r = 6.2;
   const c = 2 * Math.PI * r;
   const dash = c * (1 - Math.max(0, Math.min(100, percent)) / 100);
   return (
     <svg
-      width="15"
-      height="15"
+      width="16"
+      height="16"
       viewBox="0 0 16 16"
       aria-hidden="true"
       className="shrink-0 -rotate-90"
@@ -106,39 +106,39 @@ function ConcentricRing({
   readonly outerPct: number;
   readonly innerPct: number | null;
 }) {
-  const outerR = 6.8;
+  const outerR = 7.4;
   const outerC = 2 * Math.PI * outerR;
   const outerDash = outerC * (1 - Math.max(0, Math.min(100, outerPct)) / 100);
 
-  const innerR = 3.2;
+  const innerR = 3.6;
   const innerC = 2 * Math.PI * innerR;
   const innerDash =
     innerPct === null ? innerC : innerC * (1 - Math.max(0, Math.min(100, innerPct)) / 100);
 
   return (
     <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
+      width="18"
+      height="18"
+      viewBox="0 0 18 18"
       aria-hidden="true"
       className="shrink-0 -rotate-90"
     >
       <circle
-        cx="8"
-        cy="8"
+        cx="9"
+        cy="9"
         r={outerR}
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="1.7"
         className="text-border/70"
       />
       <circle
-        cx="8"
-        cy="8"
+        cx="9"
+        cy="9"
         r={outerR}
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.6"
+        strokeWidth="1.7"
         strokeLinecap="round"
         strokeDasharray={outerC}
         strokeDashoffset={outerDash}
@@ -147,21 +147,21 @@ function ConcentricRing({
       {innerPct !== null ? (
         <>
           <circle
-            cx="8"
-            cy="8"
+            cx="9"
+            cy="9"
             r={innerR}
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.5"
+            strokeWidth="1.6"
             className="text-border/60"
           />
           <circle
-            cx="8"
-            cy="8"
+            cx="9"
+            cy="9"
             r={innerR}
             fill="none"
             stroke="currentColor"
-            strokeWidth="1.5"
+            strokeWidth="1.6"
             strokeLinecap="round"
             strokeDasharray={innerC}
             strokeDashoffset={innerDash}
@@ -215,9 +215,10 @@ export function ComposerQuotaStrip({
 
     const shortWin = pool.find((win) => !isWeeklyWindow(win));
     const weeklyWin = pool.find((win) => isWeeklyWindow(win));
-    const primary = shortWin ?? weeklyWin;
+    // Outer ring = weekly quota, inner ring = 5-hour quota.
+    const primary = weeklyWin ?? shortWin;
     if (!primary) return null;
-    const secondary = shortWin && weeklyWin ? weeklyWin : null;
+    const secondary = weeklyWin && shortWin ? shortWin : null;
 
     const outerPct = Math.max(0, Math.min(100, remainingPercent(primary)));
     const outerDisp = Math.max(0, Math.min(100, usageLimitDisplayPercent(outerPct, showUsed)));
@@ -247,13 +248,13 @@ export function ComposerQuotaStrip({
   return (
     <div
       data-composer-quota-strip="true"
-      className="ms-2 hidden sm:flex shrink-0 items-center gap-5 text-xs leading-none select-none"
+      className="me-3.5 hidden sm:flex shrink-0 items-center gap-4 text-sm leading-none select-none"
     >
       {contextInfo ? (
         <Tooltip>
           <TooltipTrigger
             render={
-              <span className="inline-flex cursor-default items-center gap-2 text-muted-foreground" />
+              <span className="inline-flex cursor-default items-center gap-1.5 text-muted-foreground" />
             }
           >
             <SingleRing percent={contextInfo.pct} colorClass={contextToneClass(contextInfo.pct)} />
@@ -271,7 +272,7 @@ export function ComposerQuotaStrip({
             render={
               <Link
                 to="/usage"
-                className="inline-flex items-center gap-2 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
+                className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
               />
             }
           >

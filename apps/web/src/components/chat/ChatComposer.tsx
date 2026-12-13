@@ -4912,12 +4912,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 )}
               >
                 {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
-                <ComposerQuotaStrip
-                  providerStatuses={props.providerStatuses}
-                  selectedInstanceId={selectedInstanceId}
-                  selectedModel={selectedModel}
-                  contextWindow={props.contextWindow ?? null}
-                />
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
@@ -4932,6 +4926,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-footer-controls="true"
                     className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
                   >
+                    <ComposerQuotaStrip
+                      providerStatuses={props.providerStatuses}
+                      selectedInstanceId={selectedInstanceId}
+                      selectedModel={selectedModel}
+                      contextWindow={props.contextWindow ?? null}
+                    />
                     {composerControls}
                   </div>
                   <ComposerFooterPrimaryActions
