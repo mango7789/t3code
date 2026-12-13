@@ -14166,5 +14166,8 @@
   ],
   "c868b348e6b2f4b0": "Quitar de la cola",
   "a8edc9a3b31cf829": "¿Quitar de la cola?",
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "66498523a1c57dc7": "Ir al cuadro de mensaje",
+  "64329947f899aa3e": "Has alcanzado el límite de uso. Cambia de cuenta o reanuda el hilo cuando se restablezca el límite.",
+  "2f8b697c560856a2": "Has alcanzado el límite de uso. Cambia de cuenta o envía un mensaje cuando se restablezca el límite."
 }

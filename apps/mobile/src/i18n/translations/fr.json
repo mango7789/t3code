@@ -14207,5 +14207,8 @@
   ],
   "c868b348e6b2f4b0": "Retirer de la file d’attente",
   "a8edc9a3b31cf829": "Retirer de la file d’attente ?",
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "66498523a1c57dc7": "Aller au champ de saisie",
+  "64329947f899aa3e": "Limite d’utilisation atteinte. Changez de compte ou reprenez la discussion après la réinitialisation de la limite.",
+  "2f8b697c560856a2": "Limite d’utilisation atteinte. Changez de compte ou envoyez un message après la réinitialisation de la limite."
 }

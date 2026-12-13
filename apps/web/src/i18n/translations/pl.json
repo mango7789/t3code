@@ -25089,5 +25089,7 @@
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nic nie wybrano"
+  "eaf3beb8101eccd9": "Nic nie wybrano",
+  "64329947f899aa3e": "Osiągnięto limit użycia. Zmień konto lub wznów wątek po odnowieniu limitu.",
+  "2f8b697c560856a2": "Osiągnięto limit użycia. Zmień konto lub wyślij wiadomość po odnowieniu limitu."
 }

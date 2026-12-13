@@ -13939,5 +13939,8 @@
   ],
   "c868b348e6b2f4b0": "Remove from queue",
   "a8edc9a3b31cf829": "Remove from queue?",
-  "eaf3beb8101eccd9": "None selected"
+  "eaf3beb8101eccd9": "None selected",
+  "66498523a1c57dc7": "Go to composer",
+  "64329947f899aa3e": "Usage limit reached. Switch accounts or resume the thread after the limit resets.",
+  "2f8b697c560856a2": "Usage limit reached. Switch accounts or send a message after the limit resets."
 }

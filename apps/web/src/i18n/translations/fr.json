@@ -23547,5 +23547,7 @@
   "f706aecb14cff5d5": ["Entrée : ", ["tokens"], ", ", ["cached"], " en cache"],
   "4dfea773d58f15a8": ["Entrée : ", ["tokens"]],
   "a9de1f058a7e1f55": ["Sortie : ", ["tokens"]],
-  "eaf3beb8101eccd9": "Aucune sélection"
+  "eaf3beb8101eccd9": "Aucune sélection",
+  "64329947f899aa3e": "Limite d’utilisation atteinte. Changez de compte ou reprenez la discussion après la réinitialisation de la limite.",
+  "2f8b697c560856a2": "Limite d’utilisation atteinte. Changez de compte ou envoyez un message après la réinitialisation de la limite."
 }

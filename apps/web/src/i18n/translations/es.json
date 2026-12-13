@@ -23439,5 +23439,7 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Ninguna opción seleccionada"
+  "eaf3beb8101eccd9": "Ninguna opción seleccionada",
+  "64329947f899aa3e": "Has alcanzado el límite de uso. Cambia de cuenta o reanuda el hilo cuando se restablezca el límite.",
+  "2f8b697c560856a2": "Has alcanzado el límite de uso. Cambia de cuenta o envía un mensaje cuando se restablezca el límite."
 }

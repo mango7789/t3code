@@ -23448,5 +23448,7 @@
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " em cache"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
-  "eaf3beb8101eccd9": "Nenhuma opção selecionada"
+  "eaf3beb8101eccd9": "Nenhuma opção selecionada",
+  "64329947f899aa3e": "Limite de uso atingido. Troque de conta ou retome a conversa quando o limite for renovado.",
+  "2f8b697c560856a2": "Limite de uso atingido. Troque de conta ou envie uma mensagem quando o limite for renovado."
 }
