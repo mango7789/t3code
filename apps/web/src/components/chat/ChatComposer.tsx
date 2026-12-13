@@ -147,6 +147,7 @@ import {
   useRetainedContextPayloads,
 } from "./composerContextUndo";
 import { ComposerBanner } from "./ComposerBanner";
+import { ComposerQuotaStrip } from "./ComposerQuotaStrip";
 import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
@@ -4999,6 +5000,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
           </div>
+          <ComposerQuotaStrip providerStatuses={props.providerStatuses} />
         </div>
       </div>
     </form>
