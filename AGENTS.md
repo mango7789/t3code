@@ -19,6 +19,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 - 仅发布时不合入上游。核对分支、远程和暂存差异，运行 `vp run check:changed`，修复问题后按授权推送，核对远端 main 与本地提交一致。
 - 本机用 Node 24 和 `pnpm run dist:desktop:dmg:arm64`，设置 `T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true`、`T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH` 指向已安装应用内的语音助手、`T3CODE_DESKTOP_OUTPUT_DIR` 指向独立的 `release/<提交号>`。按本次目录选 ZIP，避免同版本号误装旧包。
 - 本机参考 `t3-code-migration` 技能的发布流程。先验包、用原身份签名并严格验签，再正常退出，原子交换应用并保留旧包，启动后核对进程与签名。回退时正常退出后交换回来。仅替换应用，保留用户数据和钥匙串，避免运行会先删除旧版的旧安装脚本。
+- 打包后先确认新版正常运行。清理时把临时文件和旧安装包分开列，写清路径、大小、删了有什么影响，等用户确认再删。只清理已结束且无人使用的打包目录。保留当前安装包、回退备份、编译缓存和预编译工具。清理后按磁盘可用空间的实际变化汇报。
 
 ## What makes T3 Code special?
 
