@@ -126,6 +126,47 @@ export function resolveMarkdownFileLinkMeta(
   );
 }
 
+const REMOTE_LINUX_HOME_RE = /^\/(?:home\/[^/]+|root)\/(.+)$/;
+
+function mapRemoteLinuxPathToLocalWorkspace(
+  filePath: string,
+  cwd: string | undefined,
+): { filePath: string; workspaceRelativePath: string | null; workspaceLookupPath: string | null } | null {
+  if (!cwd || !cwd.startsWith("/Users/")) return null;
+  const match = REMOTE_LINUX_HOME_RE.exec(filePath);
+  if (!match?.[1]) return null;
+  const rest = match[1];
+  const cleanCwd = cwd.replace(/\/+$/, "");
+  const cwdBase = fileBasename(cleanCwd);
+  if (cwdBase) {
+    const marker = `${cwdBase}/`;
+    const idx = rest === cwdBase ? -1 : rest.indexOf(marker);
+    if (idx === 0 || (idx > 0 && rest[idx - 1] === "/")) {
+      const rel = rest.slice(idx + marker.length).replace(/^\/+/, "");
+      if (rel) {
+        return {
+          filePath: `${cleanCwd}/${rel}`,
+          workspaceRelativePath: rel,
+          workspaceLookupPath: rel,
+        };
+      }
+    }
+  }
+  // Different top-level folder name on remote server: strip first segment so workspace lookup can match.
+  const slash = rest.indexOf("/");
+  if (slash > 0 && slash < rest.length - 1) {
+    const rel = rest.slice(slash + 1).replace(/^\/+/, "");
+    if (rel) {
+      return {
+        filePath,
+        workspaceRelativePath: null,
+        workspaceLookupPath: rel,
+      };
+    }
+  }
+  return null;
+}
+
 function resolveMarkdownFileLinkMetaUncached(
   href: string | undefined,
   cwd: string | undefined,
@@ -138,18 +179,30 @@ function resolveMarkdownFileLinkMetaUncached(
     targetPath,
     position: { path, ...lines },
   } = resolved;
+  const directRelative = workspaceRelativeFilePath(path, cwd);
+  const remoteMapped =
+    directRelative === null ? mapRemoteLinuxPathToLocalWorkspace(path, cwd) : null;
+  const effectivePath = remoteMapped?.filePath ?? path;
+  const effectiveTarget =
+    remoteMapped && remoteMapped.filePath !== path
+      ? `${remoteMapped.filePath}${lines.line !== undefined ? `:${lines.line}` : ""}`
+      : targetPath;
+  const effectiveRelative = remoteMapped?.workspaceRelativePath ?? directRelative;
+  const effectiveLookup =
+    remoteMapped?.workspaceLookupPath ??
+    (!isAbsolutePath(sourcePath) &&
+    baseDir !== undefined &&
+    workspaceRelativeFilePath(baseDir, cwd) === "."
+      ? sourcePath
+      : null);
+
   return {
-    filePath: path,
-    targetPath,
-    displayPath: formatWorkspaceRelativePath(targetPath, cwd),
-    workspaceRelativePath: workspaceRelativeFilePath(path, cwd),
-    basename: fileBasename(path),
+    filePath: effectivePath,
+    targetPath: effectiveTarget,
+    displayPath: formatWorkspaceRelativePath(effectiveTarget, cwd),
+    workspaceRelativePath: effectiveRelative,
+    basename: fileBasename(effectivePath),
     ...lines,
-    workspaceLookupPath:
-      !isAbsolutePath(sourcePath) &&
-      baseDir !== undefined &&
-      workspaceRelativeFilePath(baseDir, cwd) === "."
-        ? sourcePath
-        : null,
+    workspaceLookupPath: effectiveLookup,
   };
 }
