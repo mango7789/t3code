@@ -8373,11 +8373,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
 
-    // A run the thread queues for itself continues the task of the run that sent it.
+    // A nested result continues the task that requested it, even if another turn now owns the queue hold.
+    const taskSource =
+      command.restartContinuationOfRunId ?? command.delegatedCompletion?.parentRunId;
     const continuedTaskId = projection.runs.find((run) =>
-      command.restartContinuationOfRunId === undefined
+      taskSource === undefined
         ? command.senderThreadId === command.threadId && isActiveRun(run)
-        : run.id === command.restartContinuationOfRunId,
+        : run.id === taskSource,
     )?.delegatedTaskId;
 
     if (projection.thread.settledOverride !== null) {
