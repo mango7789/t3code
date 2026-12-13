@@ -4042,6 +4042,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onClick={toggleCompletedShelf}
                                 expanded={completedShelfExpanded}
                                 variant="shelf"
+                                shelfTone="completed"
                                 leading={
                                   <span
                                     aria-hidden
@@ -4049,7 +4050,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   />
                                 }
                                 accessory={
-                                  <span className="rounded-full border border-sidebar-border/50 bg-background/80 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-sidebar-foreground/80">
+                                  <span className="rounded-full bg-success/15 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-success-foreground">
                                     {completedThreads.length}
                                   </span>
                                 }
@@ -4182,6 +4183,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                   onClick={toggleCompletedShelf}
                                   expanded={completedShelfExpanded}
                                   variant="shelf"
+                                  shelfTone="completed"
                                   leading={
                                     <span
                                       aria-hidden
@@ -4189,7 +4191,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     />
                                   }
                                   accessory={
-                                    <span className="rounded-full border border-sidebar-border/50 bg-background/80 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-sidebar-foreground/80">
+                                    <span className="rounded-full bg-success/15 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-success-foreground">
                                       {completedThreads.length}
                                     </span>
                                   }

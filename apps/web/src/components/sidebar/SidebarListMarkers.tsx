@@ -132,6 +132,12 @@ export function SidebarSectionHeader(props: {
       : props.marker === "snoozed-header"
         ? "bg-warning"
         : "bg-sidebar-muted-foreground/60";
+  const badgeClass =
+    props.marker === "working-header"
+      ? "bg-info/15 text-info-foreground"
+      : props.marker === "snoozed-header"
+        ? "bg-warning/15 text-warning-foreground"
+        : "bg-background/70 text-sidebar-muted-foreground";
   return (
     <SortableSidebarMarker
       marker={props.marker}
@@ -143,11 +149,17 @@ export function SidebarSectionHeader(props: {
         onClick={props.toggle.onToggle}
         expanded={props.toggle.expanded}
         variant="shelf"
+        shelfTone={shelf}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
         leading={<span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotClass)} />}
         accessory={
-          <span className="rounded-full border border-sidebar-border/50 bg-background/80 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-sidebar-foreground/80">
+          <span
+            className={cn(
+              "rounded-full px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none",
+              badgeClass,
+            )}
+          >
             {props.count}
           </span>
         }

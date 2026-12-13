@@ -8,11 +8,20 @@ const tones = {
   accent: { label: "text-primary", line: "bg-primary/50" },
 } as const;
 
+const shelfTones = {
+  working: "border-info/25 bg-info/12 text-info-foreground hover:bg-info/18",
+  completed: "border-success/25 bg-success/12 text-success-foreground hover:bg-success/18",
+  snoozed: "border-warning/25 bg-warning/12 text-warning-foreground hover:bg-warning/18",
+  settled:
+    "border-sidebar-border/60 bg-muted/75 text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
+} as const;
+
 export function CollapsibleSectionHeader({
   children,
   expanded,
   tone = "muted",
   variant = "default",
+  shelfTone = "settled",
   leading,
   accessory,
   ...buttonProps
@@ -20,6 +29,7 @@ export function CollapsibleSectionHeader({
   expanded: boolean;
   tone?: keyof typeof tones;
   variant?: "default" | "panel" | "shelf";
+  shelfTone?: keyof typeof shelfTones;
   leading?: ReactNode;
   accessory?: ReactNode;
 }) {
@@ -32,7 +42,7 @@ export function CollapsibleSectionHeader({
       className={cn(
         "flex h-8 w-full cursor-pointer items-center gap-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         isShelf
-          ? "rounded-lg border border-sidebar-border/60 bg-muted/70 px-2.5 font-semibold text-sidebar-foreground hover:bg-sidebar-row-hover"
+          ? cn("rounded-lg border px-2.5 font-semibold", shelfTones[shelfTone])
           : cn(
               "rounded-md font-medium",
               variant === "panel" ? "ps-2 pe-2.5" : "px-2",
@@ -56,7 +66,7 @@ export function CollapsibleSectionHeader({
         aria-hidden
         className={cn(
           "size-3.5 shrink-0 transition-transform",
-          isShelf ? "text-sidebar-foreground/70" : "",
+          isShelf ? "opacity-75" : "",
           !expanded && "-rotate-90",
         )}
       />
