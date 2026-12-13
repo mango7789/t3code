@@ -4036,14 +4036,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           items.push(
                             <li
                               key="completed-shelf-header"
-                              className="relative mx-0.5 h-8 list-none"
+                              className="relative mx-0.5 mt-2.5 mb-1 h-8 list-none"
                             >
                               <CollapsibleSectionHeader
                                 onClick={toggleCompletedShelf}
                                 expanded={completedShelfExpanded}
-                                tone="muted"
+                                variant="shelf"
+                                leading={
+                                  <span
+                                    aria-hidden
+                                    className="size-2 shrink-0 rounded-full bg-success"
+                                  />
+                                }
                                 accessory={
-                                  <span className="font-normal tabular-nums">
+                                  <span className="rounded-full border border-sidebar-border/50 bg-background/80 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-sidebar-foreground/80">
                                     {completedThreads.length}
                                   </span>
                                 }
@@ -4170,14 +4176,20 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             items.push(
                               <li
                                 key="completed-shelf-header"
-                                className="relative mx-0.5 h-8 list-none"
+                                className="relative mx-0.5 mt-2.5 mb-1 h-8 list-none"
                               >
                                 <CollapsibleSectionHeader
                                   onClick={toggleCompletedShelf}
                                   expanded={completedShelfExpanded}
-                                  tone="muted"
+                                  variant="shelf"
+                                  leading={
+                                    <span
+                                      aria-hidden
+                                      className="size-2 shrink-0 rounded-full bg-success"
+                                    />
+                                  }
                                   accessory={
-                                    <span className="font-normal tabular-nums">
+                                    <span className="rounded-full border border-sidebar-border/50 bg-background/80 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-sidebar-foreground/80">
                                       {completedThreads.length}
                                     </span>
                                   }

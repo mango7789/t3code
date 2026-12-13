@@ -126,19 +126,31 @@ export function SidebarSectionHeader(props: {
       : props.marker === "snoozed-header"
         ? "snoozed"
         : "settled";
+  const dotClass =
+    props.marker === "working-header"
+      ? "bg-info"
+      : props.marker === "snoozed-header"
+        ? "bg-warning"
+        : "bg-sidebar-muted-foreground/60";
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("relative mx-0.5 h-8", props.className)}
+      className={cn("relative mx-0.5 mb-1 h-8", props.className)}
     >
       <CollapsibleSectionHeader
         data-sidebar-row={`shelf:${shelf}`}
         onClick={props.toggle.onToggle}
         expanded={props.toggle.expanded}
+        variant="shelf"
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        accessory={<span className="font-normal tabular-nums">{props.count}</span>}
+        leading={<span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotClass)} />}
+        accessory={
+          <span className="rounded-full border border-sidebar-border/50 bg-background/80 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-sidebar-foreground/80">
+            {props.count}
+          </span>
+        }
       >
         {props.label}
       </CollapsibleSectionHeader>
