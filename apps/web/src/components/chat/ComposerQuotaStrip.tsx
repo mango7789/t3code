@@ -17,7 +17,7 @@ import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 
 function isWeeklyWindow(win: ServerProviderUsageWindow): boolean {
   return win.kind === "weekly" || /week|7d/i.test(win.label);
@@ -246,57 +246,66 @@ export function ComposerQuotaStrip({
   if (!contextInfo && !activeQuota) return null;
 
   return (
-    <div
-      data-composer-quota-strip="true"
-      className="me-3.5 hidden sm:flex shrink-0 items-center gap-4 text-sm leading-none select-none"
-    >
-      {contextInfo ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span className="inline-flex cursor-default items-center gap-1.5 text-muted-foreground" />
-            }
-          >
-            <SingleRing percent={contextInfo.pct} colorClass={contextToneClass(contextInfo.pct)} />
-            <span className={cn("tabular-nums", contextTextToneClass(contextInfo.pct))}>
-              {contextInfo.label}
-            </span>
-          </TooltipTrigger>
-          <TooltipPopup>{contextInfo.tooltip}</TooltipPopup>
-        </Tooltip>
-      ) : null}
-
-      {activeQuota ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Link
-                to="/usage"
-                className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
+    <TooltipProvider delay={80} closeDelay={0}>
+      <div
+        data-composer-quota-strip="true"
+        className="me-3.5 hidden sm:flex shrink-0 items-center gap-4 text-sm leading-none select-none"
+      >
+        {contextInfo ? (
+          <Tooltip>
+            <TooltipTrigger
+              delay={80}
+              render={
+                <span className="inline-flex cursor-default items-center gap-1.5 text-muted-foreground" />
+              }
+            >
+              <SingleRing
+                percent={contextInfo.pct}
+                colorClass={contextToneClass(contextInfo.pct)}
               />
-            }
-          >
-            <ConcentricRing outerPct={activeQuota.outerPct} innerPct={activeQuota.innerPct} />
-            <span className="tabular-nums font-medium">
-              <span className={quotaToneClass(activeQuota.outerPct)}>{activeQuota.outerDisp}%</span>
-              {activeQuota.innerDisp !== null && activeQuota.innerPct !== null ? (
-                <>
-                  <span className="mx-1 text-muted-foreground/50">/</span>
-                  <span className={quotaToneClass(activeQuota.innerPct)}>
-                    {activeQuota.innerDisp}%
-                  </span>
-                </>
-              ) : null}
-            </span>
-          </TooltipTrigger>
-          <TooltipPopup>
-            <div className="flex flex-col gap-0.5">
-              <span>{activeQuota.primaryLine}</span>
-              {activeQuota.secondaryLine ? <span>{activeQuota.secondaryLine}</span> : null}
-            </div>
-          </TooltipPopup>
-        </Tooltip>
-      ) : null}
-    </div>
+              <span className={cn("tabular-nums", contextTextToneClass(contextInfo.pct))}>
+                {contextInfo.label}
+              </span>
+            </TooltipTrigger>
+            <TooltipPopup>{contextInfo.tooltip}</TooltipPopup>
+          </Tooltip>
+        ) : null}
+
+        {activeQuota ? (
+          <Tooltip>
+            <TooltipTrigger
+              delay={80}
+              render={
+                <Link
+                  to="/usage"
+                  className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
+                />
+              }
+            >
+              <ConcentricRing outerPct={activeQuota.outerPct} innerPct={activeQuota.innerPct} />
+              <span className="tabular-nums font-medium">
+                <span className={quotaToneClass(activeQuota.outerPct)}>
+                  {activeQuota.outerDisp}%
+                </span>
+                {activeQuota.innerDisp !== null && activeQuota.innerPct !== null ? (
+                  <>
+                    <span className="mx-1 text-muted-foreground/50">/</span>
+                    <span className={quotaToneClass(activeQuota.innerPct)}>
+                      {activeQuota.innerDisp}%
+                    </span>
+                  </>
+                ) : null}
+              </span>
+            </TooltipTrigger>
+            <TooltipPopup>
+              <div className="flex flex-col gap-0.5">
+                <span>{activeQuota.primaryLine}</span>
+                {activeQuota.secondaryLine ? <span>{activeQuota.secondaryLine}</span> : null}
+              </div>
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
+      </div>
+    </TooltipProvider>
   );
 }
