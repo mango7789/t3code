@@ -410,7 +410,11 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "chat-width",
     title: msg("Chat width"),
     to: "/settings/appearance",
-    searchTerms: [msg("wide full width column layout messages composer monitor")],
+    searchTerms: [
+      "25% 50% 75%",
+      msg("Balanced"),
+      msg("wide full width column layout messages composer monitor"),
+    ],
   },
   {
     id: "html-preview-width",
@@ -464,6 +468,12 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "interface-font",
     title: msg("Interface font"),
+    to: "/settings/appearance",
+    searchTerms: [msg("typography family size system sans")],
+  },
+  {
+    id: "sidebar-font",
+    title: msg("Sidebar font"),
     to: "/settings/appearance",
     searchTerms: [msg("typography family size system sans")],
   },
@@ -1053,6 +1063,20 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Terminal close confirmation"),
     to: "/settings/general",
     searchTerms: [msg("Confirmations"), "ask before delete stop process shell console history"],
+  },
+  {
+    id: "menu-bar-icon",
+    title: msg("Show T3 in menu bar"),
+    to: "/settings/general",
+    desktopOnly: true,
+    macOnly: true,
+    searchTerms: ["tray status icon menubar"],
+  },
+  {
+    id: "keep-awake-while-open",
+    title: msg("Prevent sleep while T3 is open"),
+    to: "/settings/general",
+    desktopOnly: true,
   },
   {
     id: "quit-confirmation",

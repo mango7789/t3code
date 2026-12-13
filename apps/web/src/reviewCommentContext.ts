@@ -24,6 +24,13 @@ const ReviewCommentSelectionSchema = Schema.Struct({
 });
 type ReviewCommentSelection = typeof ReviewCommentSelectionSchema.Type;
 
+const FileRegionSchema = Schema.Struct({
+  left: Schema.Number,
+  top: Schema.Number,
+  width: Schema.Number,
+  height: Schema.Number,
+  number: Schema.Number,
+});
 export const ReviewCommentContextSchema = Schema.Struct({
   id: Schema.String,
   sectionId: Schema.String,
@@ -32,6 +39,7 @@ export const ReviewCommentContextSchema = Schema.Struct({
   startIndex: Schema.Number,
   endIndex: Schema.Number,
   rangeLabel: Schema.String,
+  region: Schema.optional(FileRegionSchema),
   text: Schema.String,
   diff: Schema.String,
   fenceLanguage: Schema.optional(Schema.String),
@@ -47,6 +55,7 @@ export interface ReviewCommentContext {
   readonly startIndex: number;
   readonly endIndex: number;
   readonly rangeLabel: string;
+  readonly region?: typeof FileRegionSchema.Type | undefined;
   readonly text: string;
   readonly diff: string;
   readonly fenceLanguage?: string | undefined;

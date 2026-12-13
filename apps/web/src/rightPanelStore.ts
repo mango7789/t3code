@@ -76,6 +76,7 @@ export type RightPanelSurface =
       revealRequestId: number;
       tabMode?: "preview";
       attachment?: ChatFileAttachment;
+      sshText?: string;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
     }
@@ -226,6 +227,7 @@ interface RightPanelStoreState {
     relativePath: string,
     line?: number,
     tabMode?: FileTabMode,
+    sshText?: string,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
@@ -495,6 +497,11 @@ export function pullRequestSurface(target: {
 
 /** A pending link belongs to the click that made it, not to a reload or a reopen. */
 const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
+  // Remote file contents must not enter local storage or the recently closed list.
+  if (surface.kind === "file" && surface.sshText !== undefined) {
+    const { sshText: _text, ...rest } = surface;
+    return rest;
+  }
   if (surface.kind !== "pull-request" || surface.revealUrl === undefined) return surface;
   const { revealUrl: _pending, ...rest } = surface;
   return rest;
@@ -1266,7 +1273,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", sshText) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1288,6 +1295,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ++lastFileRevealRequestId,
               preview ? "preview" : "kept",
             );
+            if (sshText !== undefined) surface.sshText = sshText;
             const previewIndex = preview
               ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
               : -1;

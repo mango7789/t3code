@@ -7,10 +7,15 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { createBrowserHistory, createHashHistory } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
+import { CHAT_WIDTH_PERCENT } from "@t3tools/contracts/settings";
 import { msg, onCurrentMessagesChange } from "gt-react";
 
 import { applyAppearanceContrast } from "./appearanceContrast";
-import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
+import {
+  appearanceFontStack,
+  applyAppearanceFontVariables,
+  TYPOGRAPHY_ADVANCED_STORAGE_KEY,
+} from "./appearanceFonts";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
@@ -96,7 +101,14 @@ function startClientAppearance(): void {
       root.dataset.diffColorScheme = settings.diffColorScheme;
     }
     if (previous?.chatWidth !== settings.chatWidth) {
-      root.dataset.chatWidth = settings.chatWidth;
+      const width = settings.chatWidth;
+      root.dataset.chatWidth = typeof width === "number" ? "custom" : width;
+      if (width === "full") {
+        root.style.removeProperty("--chat-width-ratio");
+      } else {
+        const percent = typeof width === "number" ? width : CHAT_WIDTH_PERCENT[width];
+        root.style.setProperty("--chat-width-ratio", String(percent / 100));
+      }
     }
     if (previous?.htmlPreviewWidth !== settings.htmlPreviewWidth) {
       root.dataset.htmlPreviewWidth = settings.htmlPreviewWidth;
@@ -111,6 +123,15 @@ function startClientAppearance(): void {
       } else {
         root.style.removeProperty("--glass-blur");
       }
+    }
+    if (previous?.fontFamilySidebar !== settings.fontFamilySidebar) {
+      root.style.setProperty(
+        "--sidebar-family",
+        appearanceFontStack(settings.fontFamilySidebar, "var(--font-sans)"),
+      );
+    }
+    if (previous?.fontSizeSidebar !== settings.fontSizeSidebar) {
+      root.style.setProperty("--sidebar-title-size", `${settings.fontSizeSidebar}px`);
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||

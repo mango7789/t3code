@@ -131,16 +131,36 @@ const previewPath = Schema.String.check(
 
 export const previewSshFile = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SSH_FILE_CHANNEL,
-  payload: Schema.Struct({ path: previewPath, localPath: Schema.NullOr(previewPath) }),
+  payload: Schema.Struct({
+    path: Schema.Union([previewPath, Schema.Literal("/")]),
+    directoryPage: Schema.optionalKey(
+      Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100000 })),
+    ),
+    localPath: Schema.NullOr(previewPath),
+    alias: Schema.optionalKey(
+      Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}$/u)),
+    ),
+  }),
   result: DesktopSshFilePreviewSchema,
-  handler: Effect.fn("desktop.ipc.sshEnvironment.previewFile")(function* ({ path, localPath }) {
+  handler: Effect.fn("desktop.ipc.sshEnvironment.previewFile")(function* ({
+    path,
+    localPath,
+    alias,
+    directoryPage,
+  }) {
+    if (directoryPage !== undefined && (!alias || localPath !== null)) return null;
     const ssh = yield* DesktopSshEnvironment.DesktopSshEnvironment;
     const menu = yield* ElectronMenu.ElectronMenu;
     const window = yield* (yield* ElectronWindow.ElectronWindow).focusedMainOrFirst;
     if (Option.isNone(window)) return null;
     const hosts = (yield* ssh.discoverHosts()).filter((host) => host.source === "ssh-config");
     if (!hosts.length && !localPath) return { kind: "error", code: "no-hosts" } as const;
-    // Only a native menu selection can authorize a read. Markdown cannot choose an SSH destination.
+    // A link may name a configured alias, never supply connection options or an arbitrary host.
+    if (alias !== undefined) {
+      const target = hosts.find((host) => host.alias === alias);
+      if (!target) return { kind: "error", code: "no-hosts" } as const;
+      return yield* ssh.readPreview(target, path, directoryPage);
+    }
     const selected = yield* menu.showContextMenu({
       window: window.value,
       position: Option.none(),

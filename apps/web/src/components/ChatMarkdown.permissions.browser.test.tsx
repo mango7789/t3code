@@ -307,3 +307,31 @@ it("opens a remote environment's localhost link in the system browser through a 
   );
   expect(state.openExternal).not.toHaveBeenCalledWith("http://localhost:3000/docs?x=1#top");
 });
+
+vi.mock(import("../state/clientHostEnvironment"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const host = Atom.make(true);
+  return { ...(await original()), clientHostEnvironmentAtom: (() => host) as never };
+});
+
+it("routes an explicitly linked SSH file to the side panel only after a click", async () => {
+  using stack = setup();
+  const read = vi.fn().mockResolvedValue({ kind: "file", host: "30", text: "remote text" });
+  vi.stubGlobal("desktopBridge", { previewSshFile: read });
+  stack.defer(() => vi.unstubAllGlobals());
+  await using screen = await renderMarkdown("[main.ts](ssh://30/srv/app/main.ts:12)");
+  expect(read).not.toHaveBeenCalled();
+  await screen
+    .getByText(/main\.ts/)
+    .first()
+    .click();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("/srv/app/main.ts", null, "30"));
+  expect(state.openFile).toHaveBeenCalledWith(
+    threadRef,
+    "ssh://30/srv/app/main.ts",
+    12,
+    "preview",
+    "remote text",
+  );
+  expect(state.openEditor).not.toHaveBeenCalled();
+});

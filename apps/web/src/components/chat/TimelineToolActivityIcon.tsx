@@ -16,7 +16,8 @@ import {
   SearchIcon,
   SmartphoneIcon,
   SquarePenIcon,
-  TerminalIcon,
+  CodeXmlIcon,
+  CornerDownRightIcon,
   HammerIcon,
   WrenchIcon,
   Code2Icon,
@@ -50,6 +51,7 @@ export type WorkEntryIconName =
   | "search"
   | "square-pen"
   | "terminal"
+  | "nested-command"
   | "pull-request"
   | "t3-code"
   | "wrench"
@@ -266,7 +268,9 @@ function WorkEntryIcon({ name, className }: { name: WorkEntryIconName; className
     case "square-pen":
       return <SquarePenIcon className={className} aria-hidden />;
     case "terminal":
-      return <TerminalIcon className={className} aria-hidden />;
+      return <CodeXmlIcon className={className} aria-hidden />;
+    case "nested-command":
+      return <CornerDownRightIcon className={className} aria-hidden />;
     case "wrench":
       return <WrenchIcon className={className} aria-hidden />;
     case "x":

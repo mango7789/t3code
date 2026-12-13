@@ -339,6 +339,7 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
 }
 
 type WorkEntryRowProps = {
+  nested?: boolean;
   workEntry: TimelineWorkEntry;
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
@@ -736,7 +737,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         >
           <ToolActivityIconView
             icon={entryToolIcon}
-            fallbackName={entryIconName}
+            fallbackName={
+              props.nested && entryIconName === "terminal" ? "nested-command" : entryIconName
+            }
             className="block size-4 shrink-0 stroke-2"
             muted
           />

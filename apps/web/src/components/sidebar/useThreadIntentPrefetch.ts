@@ -2,7 +2,9 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useEffect, useRef } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentThreadStateAtom } from "~/state/threads";
+import { rememberThreadStatistics } from "~/state/threadStatistics";
+import { readThreadShell } from "~/state/entities";
+import { environmentThreadDetails, environmentThreadStateAtom } from "~/state/threads";
 
 const INTENT_DELAY_MS = 150;
 // A tap leaves the row before its click opens the thread, so the hold outlives the pointer.
@@ -24,6 +26,23 @@ export function useThreadIntentPrefetch(threadRef: ScopedThreadRef) {
   const start = () => {
     clearTimeout(timer.current);
     if (release.current !== null) return;
+    const shell = readThreadShell(threadRef);
+    if (shell && !shell.activityCounts) {
+      release.current = appAtomRegistry.subscribe(
+        environmentThreadDetails.quietThreadAtom(threadRef),
+        (detail) => {
+          if (!detail) return;
+          const history = appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
+          rememberThreadStatistics(
+            threadRef,
+            detail.projection,
+            history.hasMoreHistory || Boolean(history.gaps?.length),
+          );
+        },
+        { immediate: true },
+      );
+      return;
+    }
     release.current = appAtomRegistry.mount(
       environmentThreadStateAtom(threadRef.environmentId, threadRef.threadId),
     );

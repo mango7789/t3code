@@ -91,3 +91,15 @@ export const make = ElectronPowerMonitor.of({
 });
 
 export const layer = Layer.succeed(ElectronPowerMonitor, make);
+
+let idleSleepBlocker: number | undefined;
+
+export const setKeepAwakeWhileOpen = (enabled: boolean) =>
+  Effect.sync(() => {
+    if (enabled && idleSleepBlocker === undefined) {
+      idleSleepBlocker = Electron.powerSaveBlocker.start("prevent-display-sleep");
+    } else if (!enabled && idleSleepBlocker !== undefined) {
+      Electron.powerSaveBlocker.stop(idleSleepBlocker);
+      idleSleepBlocker = undefined;
+    }
+  });

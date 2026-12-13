@@ -1,3 +1,4 @@
+import { useRegionComment } from "./RegionComment";
 import { useAtomValue } from "@effect/atom-react";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -267,6 +268,7 @@ export default function PdfViewer(props: {
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
 }) {
+  const comment = useRegionComment("page");
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const [savedPosition] = useState(() =>
@@ -681,6 +683,8 @@ export default function PdfViewer(props: {
           closeFind();
           return;
         }
+        comment.onKeyDown(event);
+        if (event.defaultPrevented) return;
         const command = resolveShortcutCommand(event, keybindings, {
           context: { previewFocus: true, previewOpen: true, rightPanelOpen: true },
         });
@@ -747,9 +751,11 @@ export default function PdfViewer(props: {
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
+          {comment.action}
           {props.actions}
         </div>
       ) : null}
+      {comment.editor}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {ready && findOpen ? (
           <div className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]">
@@ -818,7 +824,12 @@ export default function PdfViewer(props: {
           </div>
         ) : null}
         <div
+          data-region-boundary=""
           ref={scroll}
+          onPointerUp={(event) => comment.readPassage(event.currentTarget)}
+          onKeyUp={(event) => {
+            if (event.key.startsWith("Arrow")) comment.readPassage(event.currentTarget);
+          }}
           role="region"
           aria-label={props.title}
           tabIndex={0}
@@ -863,6 +874,7 @@ export default function PdfViewer(props: {
               {visible.map(({ index, ratio }) => (
                 <div
                   key={index}
+                  data-comment-page={index}
                   className="absolute bg-white shadow-sm"
                   style={
                     {
@@ -884,6 +896,7 @@ export default function PdfViewer(props: {
                     onPageLink={showPage}
                     onOpenLink={props.onOpenLink}
                   />
+                  {comment.overlay(index)}
                 </div>
               ))}
             </div>

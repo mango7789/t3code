@@ -1,4 +1,5 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
+import { useRegionComment } from "../RegionComment";
 import { msg, T, useGT, plural, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
@@ -20,6 +21,7 @@ export default function Presentation(props: {
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
+  const comment = useRegionComment("slide");
   const { onError, bytes: source, onDetails } = props;
   const gt = useGT();
   const [opened, setOpened] = useState<Opened>();
@@ -107,7 +109,7 @@ export default function Presentation(props: {
     scroll.current?.(index);
   };
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div onKeyDown={comment.onKeyDown} className="flex min-h-0 flex-1 flex-col">
       <div className={FILE_SURFACE_SUBHEADER_CLASS}>
         <FileSurfaceAction
           label={gt`Previous slide`}
@@ -126,8 +128,11 @@ export default function Presentation(props: {
         >
           <ChevronRightIcon className="size-3.5" />
         </FileSurfaceAction>
+        {comment.action}
       </div>
+      {comment.editor}
       <div
+        data-region-boundary=""
         tabIndex={-1}
         className="flex min-h-0 flex-1 flex-col outline-none"
         onKeyDown={selectRenderedContentOnSelectAll}
@@ -144,6 +149,7 @@ export default function Presentation(props: {
               {opened.slides[index]?.hidden ? (
                 <div className="pointer-events-none absolute inset-0 bg-white/50" />
               ) : null}
+              {!failed[index] ? comment.overlay(index) : null}
               {failed[index] ? (
                 <p
                   role="status"

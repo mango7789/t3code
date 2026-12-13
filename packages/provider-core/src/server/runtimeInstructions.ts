@@ -35,15 +35,18 @@ export function buildRuntimeInstructions(runtime: {
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
   const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
   const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
-  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer.</runtime_info>`;
+  const runtimeInfo = `<runtime_info>In case you're asked: you are running in T3 Code through the ${harness} harness${modelInfo}${effortInfo}. No need to mention this otherwise. You can embed images, video, and audio using Markdown image syntax with absolute file paths. Link every other file you cite or produce by its absolute path, as in [http.ts:42](/abs/path/http.ts:42), so the user can open it in T3 Code's files viewer. For files accessed through an SSH command, include the exact SSH config alias you used in each Markdown link, e.g. [main.ts:42](ssh://lab30/srv/app/main.ts:42). Use an absolute remote path, encode spaces as %20, and omit credentials. Never guess a host.</runtime_info>`;
+  const progress =
+    "Before substantial tool work, tell the user what you’ll do and why in one plain sentence in their language. At milestones or changes of plan, briefly share the result and next step, then continue. Use visible progress messages, not private reasoning. Skip command-by-command narration.";
   const feedbackLine = AGENT_FEEDBACK_INSTRUCTIONS[runtime.agentFeedback ?? "off"];
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const instructions = `${runtimeInfo}\n${progress}`;
   const linked =
     runtime.pullRequestLinking === false
-      ? runtimeInfo
-      : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
+      ? instructions
+      : `${instructions}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
   return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
 }
 

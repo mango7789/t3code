@@ -5,10 +5,12 @@ import {
   MAX_CODE_FONT_SIZE,
   MAX_INTERFACE_FONT_SIZE,
   MAX_PROMPT_FONT_SIZE,
+  MAX_SIDEBAR_FONT_SIZE,
   MAX_TERMINAL_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
   MIN_PROMPT_FONT_SIZE,
+  MIN_SIDEBAR_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
 } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
@@ -98,6 +100,38 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
         onChange: (fontSizeInterface) => updateSettings({ fontSizeInterface }),
       }}
       {...(preview !== undefined ? { preview } : {})}
+    />
+  );
+}
+
+function SidebarFontRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const defaults = useFontDefaultFamilies();
+  return (
+    <FontFamilySettingsRow
+      {...searchableSetting("sidebar-font")}
+      resetLabel={gt`Reset sidebar font to default`}
+      defaultFamily={defaults.interfaceFamily}
+      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilySidebar}
+      value={settings.fontFamilySidebar}
+      onValueChange={(fontFamilySidebar) => updateSettings({ fontFamilySidebar })}
+      onReset={() =>
+        updateSettings({
+          fontFamilySidebar: DEFAULT_UNIFIED_SETTINGS.fontFamilySidebar,
+          fontSizeSidebar: DEFAULT_UNIFIED_SETTINGS.fontSizeSidebar,
+        })
+      }
+      size={{
+        label: gt`Sidebar font size`,
+        min: MIN_SIDEBAR_FONT_SIZE,
+        max: MAX_SIDEBAR_FONT_SIZE,
+        value: settings.fontSizeSidebar,
+        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeSidebar,
+        onChange: (fontSizeSidebar) => updateSettings({ fontSizeSidebar }),
+      }}
     />
   );
 }
@@ -373,6 +407,7 @@ export function TypographySection() {
   return (
     <SettingsSection id="typography" title={gt`Typography`}>
       {showAdvanced ? <FontSettingsGroup /> : <SimpleFontRows />}
+      <SidebarFontRow />
       <WordWrapRow />
       <AdvancedSettings
         targetIds={[searchableSetting("separate-fonts").id, searchableSetting("font-smoothing").id]}
@@ -401,7 +436,7 @@ function FontFamilySettingsRow({
   id?: string;
   title: string;
   resetLabel: string;
-  description: string;
+  description?: string;
   defaultFamily: string;
   defaultValue: string;
   preview?: ReactNode;

@@ -215,3 +215,11 @@ Following an agent's file link to a file outside the workspace opens it read-onl
 ## HTML and PDF files in the file viewer
 
 On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxed from your T3 Code session; line-specific HTML links open source view). On mobile, PDFs open in the native iOS viewer or an installed Android viewer.
+
+## Comment on a file preview
+
+On web and desktop, open an image, PDF, PowerPoint (.pptx), or Word (.docx) file in the right panel. Choose **Annotate preview** and drag over the area you want to discuss. Enter a comment beside the selection and choose **Add to chat**. Repeat to mark more areas. Select a numbered marker to edit a comment in your draft.
+
+The draft includes the file reference, the page or slide where applicable, and the region coordinates. When the preview allows copying and chat accepts attachments, it also includes a cropped image. Review the comments and attachments before sending. The original file stays unchanged.
+
+For a PDF passage, select text on one page and press **C** or choose **Add a comment**. In a Jupyter notebook, use the comment button on the cell.

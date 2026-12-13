@@ -39,6 +39,7 @@ import type {
   ChatFileAttachment,
   EnvironmentId,
   ModelSelection,
+  OrchestrationV2ProviderTurn,
   ProjectId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -477,8 +478,9 @@ export interface ChatComposerProps {
   activeThreadId: ThreadId | null;
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
-  contextUsedTokens?: ContextWindowSnapshot["usedTokens"] | undefined;
-  contextMaxTokens?: ContextWindowSnapshot["maxTokens"] | undefined;
+  lastCompletedTurn?: OrchestrationV2ProviderTurn | undefined;
+  recentTurns?: readonly OrchestrationV2ProviderTurn[] | undefined;
+  contextWindow?: ContextWindowSnapshot | null | undefined;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
@@ -4932,8 +4934,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         providerStatuses={props.providerStatuses}
                         selectedInstanceId={selectedInstanceId}
                         selectedModel={selectedModel}
-                        usedTokens={props.contextUsedTokens}
-                        maxTokens={props.contextMaxTokens}
+                        lastCompletedTurn={props.lastCompletedTurn}
+                        recentTurns={props.recentTurns}
+                        contextWindow={props.contextWindow}
                       />
                     ) : null}
                     {composerControls}

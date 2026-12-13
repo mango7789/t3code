@@ -185,6 +185,8 @@ function shellIdentity(
   const omitIdleSubagents = flags.shellThreadFamilies === true;
   return {
     serverVersion: environment.serverVersion,
+    // Local builds can add summary fields without changing the server version or emitting events.
+    summaryRevision: 1,
     // Migrations rewrite projections without events, so a migrated server reloads.
     databaseMigration: environment.databaseMigration ?? null,
     omitIdleSubagents,
@@ -208,6 +210,7 @@ function descriptorShellIdentity(
 function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity): boolean {
   return (
     left.serverVersion === right.serverVersion &&
+    left.summaryRevision === right.summaryRevision &&
     left.databaseMigration === right.databaseMigration &&
     left.omitIdleSubagents === right.omitIdleSubagents &&
     left.omitOlderSettled === right.omitOlderSettled

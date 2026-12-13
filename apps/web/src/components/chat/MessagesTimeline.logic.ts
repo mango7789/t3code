@@ -691,6 +691,7 @@ type MessagesTimelineRowContent =
       /** The footer moved to an assistant-meta row below this run's trailing rows. */
       assistantMetaBelow?: boolean;
       suppressEmptyResponse?: boolean;
+      turnChanges?: TurnDiffSummary | undefined;
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
       revertTurnCount?: number | undefined;
@@ -707,6 +708,7 @@ type MessagesTimelineRowContent =
       id: string;
       createdAt: string;
       message: ChatMessage;
+      turnChanges?: TurnDiffSummary | undefined;
       showAssistantCopyButton: boolean;
       assistantCopyStreaming: boolean;
     }
@@ -1634,6 +1636,7 @@ function attachTrailingToolGroupsToAssistant(
       ...(row.projectedItem === undefined ? {} : { projectedItem: row.projectedItem }),
       createdAt: rows[lastTrailingWorkIndex]?.createdAt ?? row.message.updatedAt,
       message: row.message,
+      turnChanges: row.turnChanges,
       showAssistantCopyButton: row.showAssistantCopyButton,
       assistantCopyStreaming: row.assistantCopyStreaming,
     });
@@ -1931,6 +1934,7 @@ export function deriveMessagesTimelineRows(
       })
     : new Map<MessageId, number>();
   const nextRows: MessagesTimelineRow[] = [];
+  const changesByRun = new Map(input.turnDiffSummaries.map((summary) => [summary.runId, summary]));
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
@@ -2721,6 +2725,10 @@ export function deriveMessagesTimelineRows(
         ? {}
         : { projectedItem: timelineEntry.projectedItem }),
       showAssistantMeta,
+      turnChanges:
+        showAssistantMeta && timelineEntry.message.runId && !timelineEntry.message.streaming
+          ? changesByRun.get(timelineEntry.message.runId)
+          : undefined,
       suppressEmptyResponse:
         timelineEntry.message.role === "assistant" &&
         timelineEntry.message.runId != null &&

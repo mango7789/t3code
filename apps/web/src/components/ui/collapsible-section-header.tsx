@@ -9,11 +9,13 @@ const tones = {
 } as const;
 
 const shelfTones = {
-  working: "border-info/40 bg-info/20 text-info-foreground hover:bg-info/26",
-  completed: "border-success/40 bg-success/20 text-success-foreground hover:bg-success/26",
+  working: "border-sidebar-border/70 bg-info/10 text-info-foreground hover:bg-info/15",
+  completed: "border-sidebar-border/70 bg-success/10 text-success-foreground hover:bg-success/15",
+  neutral:
+    "border-sidebar-border/70 bg-sidebar-foreground/5 text-sidebar-foreground hover:bg-sidebar-row-hover",
   snoozed: "border-warning/40 bg-warning/20 text-warning-foreground hover:bg-warning/26",
   settled:
-    "border-sidebar-border/60 bg-muted/75 text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
+    "border-sidebar-border/70 bg-sidebar-foreground/10 text-sidebar-foreground/75 hover:bg-sidebar-foreground/15",
 } as const;
 
 export function CollapsibleSectionHeader({
@@ -22,6 +24,7 @@ export function CollapsibleSectionHeader({
   tone = "muted",
   variant = "default",
   shelfTone = "settled",
+  connected = false,
   leading,
   accessory,
   ...buttonProps
@@ -29,10 +32,12 @@ export function CollapsibleSectionHeader({
   expanded: boolean;
   tone?: keyof typeof tones;
   variant?: "default" | "panel" | "shelf";
+  connected?: boolean;
   shelfTone?: keyof typeof shelfTones;
   leading?: ReactNode;
   accessory?: ReactNode;
 }) {
+  const joinsList = connected || shelfTone === "neutral" || shelfTone === "completed";
   const isShelf = variant === "shelf";
   return (
     <button
@@ -42,7 +47,13 @@ export function CollapsibleSectionHeader({
       className={cn(
         "flex h-8 w-full cursor-pointer items-center gap-2 text-left text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         isShelf
-          ? cn("rounded-lg border px-2.5 font-semibold", shelfTones[shelfTone])
+          ? cn(
+              "rounded-lg border px-2.5 font-semibold",
+              shelfTones[shelfTone],
+              joinsList &&
+                "aria-[current=location]:ring-2 aria-[current=location]:ring-inset aria-[current=location]:ring-info/55",
+              joinsList && expanded && "rounded-b-none border-b-0",
+            )
           : cn(
               "rounded-md font-medium",
               variant === "panel" ? "ps-2 pe-2.5" : "px-2",

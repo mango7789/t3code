@@ -3,6 +3,7 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import {
   animateSidebarLayoutChanges,
   sidebarMarkerId,
@@ -118,7 +119,7 @@ export function SidebarSectionHeader(props: {
   className?: string;
   dragging?: boolean;
   isDropTarget?: boolean;
-  toggle: { expanded: boolean; onToggle: () => void };
+  toggle: { containsCurrent?: boolean; expanded: boolean; onToggle: () => void };
 }) {
   const shelf =
     props.marker === "working-header"
@@ -127,32 +128,46 @@ export function SidebarSectionHeader(props: {
         ? "snoozed"
         : "settled";
   const dotClass =
-    props.marker === "working-header"
-      ? "bg-info"
-      : props.marker === "snoozed-header"
+    shelf === "working"
+      ? "bg-info motion-safe:visible-animate-pulse"
+      : shelf === "snoozed"
         ? "bg-warning"
         : "bg-sidebar-muted-foreground/60";
   const badgeClass =
-    props.marker === "working-header"
-      ? "bg-info/15 text-info-foreground"
-      : props.marker === "snoozed-header"
+    shelf === "working"
+      ? "bg-info/12 text-info-foreground"
+      : shelf === "snoozed"
         ? "bg-warning/15 text-warning-foreground"
-        : "bg-background/70 text-sidebar-muted-foreground";
+        : "bg-sidebar-foreground/10 text-sidebar-foreground/75";
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn("relative mx-0.5 mb-1 h-8", props.className)}
+      className={cn(
+        "relative h-8",
+        (shelf === "snoozed" ||
+          (shelf === "settled" && (!props.toggle.expanded || !props.count))) &&
+          "mx-0.5 mb-1",
+        props.className,
+      )}
     >
       <CollapsibleSectionHeader
         data-sidebar-row={`shelf:${shelf}`}
         onClick={props.toggle.onToggle}
         expanded={props.toggle.expanded}
+        aria-current={props.toggle.containsCurrent ? "location" : undefined}
+        connected={shelf !== "snoozed" && props.count > 0}
         variant="shelf"
         shelfTone={shelf}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        leading={<span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotClass)} />}
+        leading={
+          <span
+            aria-hidden
+            ref={shelf === "working" ? observeVisibleAnimation : undefined}
+            className={cn("size-2 shrink-0 rounded-full", dotClass)}
+          />
+        }
         accessory={
           <span
             className={cn(

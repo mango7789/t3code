@@ -33,6 +33,12 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 ## Sidebar layout and organization
 
+In two-line project rows, the second line shows the environment, steps, tokens, cache hit rate and agent icon. The purple badge counts commands, tool calls, file changes, searches and subagent calls. Hover over a thread to see turns, tokens and cache hit rate. Each user message counts as a turn. Tokens include input and output from finished main-agent turns. Hover to see the reported count when only part of the usage is available. For servers without sidebar totals, opening or hovering over a thread fills in the statistics from its loaded history. The cache hit rate is cached input divided by total input. A dash means there is no reliable rate.
+
+On desktop, a local thread shows its machine name. After a successful SSH command or remote file preview, its row shows the most recent server alias, such as `30`. Open an older thread to pick up a destination from its recently loaded commands. This label does not move the thread or change where later commands run. To run the whole session on a remote machine, start a thread in that machine's project.
+
+Use **Settings → Appearance → Typography** to change the sidebar font and size. Under **Chat width**, **Custom** lets you type a percentage or drag the slider between **Comfortable** and **Wide**. Choose **Full** to use all available space.
+
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.
 - **Pin and reorder**: Pin a thread from its menu or drag threads between **Pinned**, **Active**, and **Settled** (or drag out of **Snoozed** to wake). On mobile, use **Arrange threads** or **Move up / Move down** in the thread menu. Custom order syncs across devices (requires an up-to-date server).
@@ -41,9 +47,9 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 ### Working section (beta)
 
-Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are actively running—or waiting on subagents, watched PRs, or monitors—collapse into a **Working** section below Active, and return to the top of Active when they finish, fail, or need input. Threads in a group (beta) stay with their group in Active or Pinned.
+On web and desktop, turn on **Settings → General → Working section** to keep running threads, monitored tasks, pending requests and unread results together. The blue dot marks **Working**. A blue sweep shows ongoing activity and amber signals a request for your attention. Open a finished result and switch away to move it to **Completed**, marked by a green dot.
 
-On web and desktop, drag a thread in **Active** to change its position. When a thread returns from **Working**, it goes to the top of **Active**. The other threads keep their order.
+On macOS, click the T3 menu bar icon to bring the main window back. You can hide it in **Settings → General → Display**.
 
 ### Thread groups (beta)
 

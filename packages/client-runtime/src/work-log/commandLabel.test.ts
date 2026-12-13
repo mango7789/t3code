@@ -4,7 +4,20 @@ import {
   commandDisplayText,
   commandHighlightLanguage,
   commandProgramName,
+  sshCommandHost,
 } from "./commandLabel.ts";
+
+it.each([
+  ["ssh 30 uptime", "30"],
+  ["/bin/zsh -lc 'ssh -vp 22 user@144 ls'", "144"],
+  ["ssh -o ConnectTimeout=5 -J gateway lab pwd", "lab"],
+  ["ssh 30 pwd && ssh 144 uptime", "144"],
+  ["echo 'ssh 30 uptime'", null],
+  ["ssh -G 30", null],
+  ["ssh $SERVER pwd", null],
+])("recognizes the literal SSH destination in %s", (command, expected) => {
+  expect(sshCommandHost(command)).toBe(expected);
+});
 
 describe("commandProgramName", () => {
   it.each([

@@ -11643,6 +11643,36 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const shellSnapshotReadError = (cause: unknown) =>
       new ProjectionStoreReadError({ threadId: ThreadId.make("thread:shell"), cause });
 
+    // One row per provider turn, so updates replace counts and context snapshots never add usage.
+    const selectReportedUsage = (threadIds: ReadonlyArray<ThreadId>) =>
+      sql<{
+        thread_id: string;
+        input: number;
+        output: number;
+        cached: number | null;
+        partial: number;
+      }>`
+        WITH turns AS (
+          SELECT thread_id, json_extract(payload_json, '$.turnTokenUsage') AS usage
+          FROM orchestration_v2_projection_provider_turns
+          WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+            AND status <> 'running'
+        ), reported AS (
+          SELECT thread_id,
+            json_extract(usage, '$.inputTokens') AS input,
+            json_extract(usage, '$.outputTokens') AS output,
+            json_extract(usage, '$.cachedInputTokens') AS cached,
+            json_extract(usage, '$.usageStatus') AS coverage
+          FROM turns
+          WHERE json_extract(usage, '$.localCommand') IS NOT 1
+        )
+        SELECT thread_id, COALESCE(SUM(input), 0) AS input, COALESCE(SUM(output), 0) AS output,
+          CASE WHEN COUNT(cached) = COUNT(*) AND COUNT(input) = COUNT(*)
+            AND MAX(cached > input) = 0 THEN SUM(cached) END AS cached,
+          MAX(coverage IS NOT 'complete') AS partial
+        FROM reported GROUP BY thread_id HAVING COUNT(input) + COUNT(output) > 0
+      `;
+
     const readShellRows = Effect.fn("ProjectionStore.readShellRows")(function* (
       threadRows: ReadonlyArray<ShellThreadRow>,
     ) {
@@ -11663,6 +11693,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadRows,
         forkRows,
         runRows: forkRows.length === 0 ? [] : yield* selectShellForkRuns(forkRows),
+        activityRows: yield* sql<{ thread_id: string; turns: number; steps: number }>`
+          SELECT thread_id, SUM(type = 'user_message') AS turns,
+            SUM(type <> 'user_message') AS steps
+          FROM orchestration_v2_projection_turn_items
+          WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
+            AND type IN ('user_message', 'command_execution', 'dynamic_tool', 'file_change',
+              'file_search', 'web_search', 'subagent')
+          GROUP BY thread_id
+        `,
+        usageRows: yield* selectReportedUsage(threadIds),
         shellItemCountRows: yield* selectShellItemCounts(threadIds),
         providerThreadRows: yield* selectShellProviderThreadRows(threadIds),
         pendingTurnItemRows: yield* selectShellPendingTurnItemRows(threadIds, activeRunIds),
@@ -11677,6 +11717,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const itemCounts = new Map(
         rows.shellItemCountRows.map((row) => [row.thread_id, row.item_count]),
       );
+      const activityByThread = new Map(rows.activityRows.map((row) => [row.thread_id, row]));
+      const usageByThread = new Map(rows.usageRows.map((row) => [row.thread_id, row]));
       const background = yield* pendingBackgroundDataByThreadId(rows);
       const shells: Array<OrchestrationV2ThreadShell> = [];
       for (const row of rows.threadRows) {
@@ -11697,7 +11739,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             id = fork.sourceId;
           }
         }
-        shells.push(shellFromState({ state, visibleItemCount }));
+        const shell = shellFromState({ state, visibleItemCount });
+        const usage = usageByThread.get(row.thread_id);
+        const activity = activityByThread.get(row.thread_id);
+        shells.push({
+          ...shell,
+          ...(activity && { activityCounts: { turns: activity.turns, steps: activity.steps } }),
+          ...(usage && {
+            reportedUsage: {
+              input: usage.input,
+              output: usage.output,
+              cached: usage.cached,
+              partial: usage.partial === 1,
+            },
+          }),
+        });
       }
       return shells;
     });

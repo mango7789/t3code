@@ -2077,6 +2077,37 @@ export function commandProgramName(command: string, windowsHost = false): string
 // and carriage return lay out as whitespace, so CRLF scripts stay unmarked.
 const CONTROL_CHARACTERS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu;
 
+/** Only literal destinations of SSH invocations, never text echoed by another program. */
+export function sshCommandHost(command: string): string | null {
+  if (!command.includes("ssh") || command.length > 32_768) return null;
+  let rest = withoutShellWrapper(command);
+  let host: string | null = null;
+  for (let index = 0; rest && index < MAX_COMMAND_SEGMENTS; index++) {
+    const { firstCommand, remainingCommand } = splitFirstShellCommand(rest);
+    rest = remainingCommand ?? "";
+    if (!firstCommand.includes("ssh")) continue;
+    const words = tokenizeShellCommand(firstCommand);
+    if (!words) continue;
+    let i = 0;
+    while (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[i] ?? "")) i++;
+    if (words[i]?.split("/").at(-1) !== "ssh") continue;
+    for (i++; i < words.length; i++) {
+      const word = words[i]!;
+      if (word === "--") continue;
+      if (word.startsWith("-")) {
+        const option = word.replace(/^-[46AaCfKgkMNnqsTtvXxYy]+/u, "-");
+        if (/^-[GQV]/u.test(option)) break;
+        if (/^-[BbcDEeFIiJLlmOoPpRSWw]$/u.test(option)) i++;
+        continue;
+      }
+      const alias = /^(?:[\w.-]+@)?([\w][\w.-]{0,254})$/u.exec(word)?.[1];
+      if (alias) host = alias;
+      break;
+    }
+  }
+  return host;
+}
+
 export function commandDisplayText(command: string): string {
   return withVisibleControlCharacters(withoutShellWrapper(command));
 }

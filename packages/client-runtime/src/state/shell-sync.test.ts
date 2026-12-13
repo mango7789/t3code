@@ -633,6 +633,7 @@ describe("environment shell cold start", () => {
   const HTTP_SEQUENCE = 9;
   // What `session()` advertises: server 1.0.0, no omissions, no migration.
   const CURRENT_ORIGIN = {
+    summaryRevision: 1,
     serverVersion: "1.0.0",
     databaseMigration: null,
     omitIdleSubagents: false,
@@ -828,6 +829,17 @@ describe("environment shell cold start", () => {
   it.effect.each([
     { label: "a recent matching origin", origin: RECENT_ORIGIN, resumes: true },
     { label: "no origin", origin: undefined, resumes: false },
+    {
+      label: "a same-version shell from before activity and token summaries",
+      origin: {
+        serverVersion: "1.0.0",
+        databaseMigration: null,
+        omitIdleSubagents: false,
+        omitOlderSettled: false,
+        snapshotAt: NOW - HOUR,
+      },
+      resumes: false,
+    },
     {
       label: "another migration",
       origin: { ...RECENT_ORIGIN, databaseMigration: 70 },

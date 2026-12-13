@@ -405,6 +405,20 @@ const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const COMPLETED_SHELF_EXPANDED_KEY = "t3code:sidebar:completed-expanded";
+const WORKING_CARD_LAYOUT = resolveSidebarRowLayout({
+  top: ["projectIcon", "projectName", "spacer", "time"],
+  middle: [
+    "title",
+    "spacer",
+    "environment",
+    "terminals",
+    "subagents",
+    "pullRequest",
+    "issues",
+    "agents",
+  ],
+  hidden: ["branch"],
+});
 const COMPLETED_SHELF_INITIAL_COUNT = 10;
 const COMPLETED_SHELF_PAGE_COUNT = 10;
 
@@ -1363,6 +1377,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
+  const workingCardLayout =
+    Object.keys(storedRowLayout).length === 0 ? WORKING_CARD_LAYOUT : rowLayout;
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -3837,6 +3853,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   role="presentation"
                   className={cn(
                     "relative flex flex-col gap-px",
+                    completedThreads.length > 0 &&
+                      completedShelfExpanded &&
+                      "sidebar-completed-open",
+                    settledCount > 0 && settledShelfExpanded && "sidebar-settled-open",
+                    topWorkingThreads.length > 0 && workingShelfExpanded && "sidebar-working-open",
                     sidebarListItems.length > 0 && "flex-1",
                     actionSweep !== null && "**:pointer-events-none",
                     // Projected rows (two boundary labels, two hints) extend the scroll range; a range that
@@ -3896,7 +3917,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               : null
                           }
                           activeGroup={outline?.active}
-                          layout={rowLayout}
+                          layout={
+                            section === "working" && rowVariant === "card"
+                              ? workingCardLayout
+                              : rowLayout
+                          }
                           section={section}
                           navigationParent={
                             outline?.id ??
@@ -4100,23 +4125,37 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           <li
                             key="completed-shelf-header"
                             data-thread-selection-safe
-                            className="relative mx-0.5 mt-2.5 mb-1 h-8 list-none"
+                            className="relative mt-2.5 h-8 list-none"
                           >
                             <CollapsibleSectionHeader
                               data-sidebar-row="shelf:completed"
+                              aria-current={
+                                !completedShelfExpanded &&
+                                routeRowThreadKey !== null &&
+                                completedThreads.some(
+                                  (thread) => threadShellKey(thread) === routeRowThreadKey,
+                                )
+                                  ? "location"
+                                  : undefined
+                              }
                               data-testid="sidebar-completed-shelf-toggle"
                               onClick={toggleCompletedShelf}
                               expanded={completedShelfExpanded}
                               variant="shelf"
-                              shelfTone="completed"
+                              shelfTone={workingShelfEnabled ? "completed" : "neutral"}
                               leading={
                                 <span
                                   aria-hidden
-                                  className="size-2 shrink-0 rounded-full bg-success"
+                                  className={cn(
+                                    "size-2 shrink-0 rounded-full",
+                                    workingShelfEnabled
+                                      ? "bg-success"
+                                      : "bg-sidebar-muted-foreground/60",
+                                  )}
                                 />
                               }
                               accessory={
-                                <span className="rounded-full bg-success/15 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-success-foreground">
+                                <span className="rounded-full bg-current/10 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none">
                                   {completedThreads.length}
                                 </span>
                               }
@@ -4154,6 +4193,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             items.push(
                               <li
                                 key={`project-folder-more:${folder.group.projectKey}`}
+                                data-sidebar-section="active"
                                 className="list-none"
                               >
                                 <button
@@ -4195,7 +4235,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           COMPLETED_SHELF_PAGE_COUNT,
                         );
                         items.push(
-                          <li key="completed-shelf-more" className="flex list-none">
+                          <li
+                            key="completed-shelf-more"
+                            data-sidebar-section="active"
+                            className="flex list-none"
+                          >
                             {nextCount > 0 ? (
                               <button
                                 type="button"
@@ -4289,6 +4333,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               count={topWorkingThreads.length}
                               toggle={{
                                 expanded: workingShelfExpanded,
+                                containsCurrent:
+                                  !workingShelfExpanded &&
+                                  routeRowThreadKey !== null &&
+                                  topWorkingThreads.some(
+                                    (thread) => threadShellKey(thread) === routeRowThreadKey,
+                                  ),
                                 onToggle: toggleWorkingShelf,
                               }}
                             />,
@@ -4349,7 +4399,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     return items;
                   })()}
                   {settledShelfExpanded && hiddenSettledCount > 0 ? (
-                    <li className="list-none">
+                    <li className="list-none" data-sidebar-section="settled">
                       <button
                         type="button"
                         data-sidebar-row="settled:more"

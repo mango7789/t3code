@@ -67,6 +67,7 @@ export class DesktopSshEnvironment extends Context.Service<
     readonly readPreview: (
       target: DesktopDiscoveredSshHost,
       path: string,
+      directoryPage?: number,
     ) => Effect.Effect<DesktopSshFilePreview>;
     readonly resolveHost: (
       alias: string,
@@ -203,14 +204,27 @@ export const make = Effect.gen(function* () {
     readPreview: Effect.fn("desktop.ssh.readPreview")(function* (
       target,
       path,
+      directoryPage,
     ): Effect.fn.Return<DesktopSshFilePreview, never, DesktopSshEnvironmentRuntimeServices> {
       const limit = 1024 * 1024;
       // The path travels on stdin, never as shell source or a logged command argument.
-      const script = `IFS= read -r file && test -f "$file" && head -c ${limit + 1} < "$file"`;
+      const pageSize = 200;
+      const script =
+        directoryPage === undefined
+          ? `IFS= read -r file && test -f "$file" && head -c ${limit + 1} < "$file"`
+          : `IFS= read -r dir && IFS= read -r skip && cd "$dir" && test -r . && test -x . || exit 1
+count=0
+for file in ./* ./.[!.]* ./..?*; do
+  if test -d "$file"; then kind=d; elif test -f "$file"; then kind=f; else continue; fi
+  if test "$skip" -gt 0; then skip=$((skip-1)); continue; fi
+  printf '%s%s\\000' "$kind" "$file"
+  count=$((count+1))
+  if test "$count" -gt ${pageSize}; then break; fi
+done`;
       const result = yield* runSshCommand(target, {
         preHostArgs: ["-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"],
         remoteCommandArgs: ["sh", "-c", shellSingleQuote(script)],
-        stdin: path + "\n",
+        stdin: directoryPage === undefined ? path + "\n" : `${path}\n${directoryPage * pageSize}\n`,
         timeoutMs: 15000,
         privateOutput: true,
       }).pipe(Effect.option);
@@ -218,6 +232,25 @@ export const make = Effect.gen(function* () {
       const text = result.value.stdout;
       if (new TextEncoder().encode(text).length > limit)
         return { kind: "error", code: "document-too-large" };
+      if (directoryPage !== undefined) {
+        const records = text.split("\0").filter(Boolean);
+        const entries = records.slice(0, pageSize).flatMap((record) => {
+          const name = record.slice(3);
+          if (
+            !/^[df]\.\//u.test(record) ||
+            !name ||
+            name === "." ||
+            name === ".." ||
+            /[\\/\x00-\x1f\x7f\ufffd]/u.test(name)
+          )
+            return [];
+          return [{ name, directory: record.startsWith("d") }];
+        });
+        entries.sort(
+          (a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name),
+        );
+        return { kind: "directory", entries, more: records.length > pageSize };
+      }
       if (text.includes("\0")) return { kind: "error", code: "text-binary" };
       return { kind: "file", host: target.alias, text };
     }, Effect.provide(runtimeContext)),

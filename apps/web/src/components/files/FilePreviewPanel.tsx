@@ -112,6 +112,7 @@ import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { FileCommentTarget } from "./RegionComment";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
@@ -1472,7 +1473,15 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       : null;
   return (
     <PreviewPositionKey value={positionKey}>
-      <FilePreviewPanelContent {...props} />
+      <FileCommentTarget
+        value={
+          relativePath
+            ? { path: relativePath, draft: props.composerDraftTarget, attach: props.onAttachFile }
+            : null
+        }
+      >
+        <FilePreviewPanelContent {...props} />
+      </FileCommentTarget>
     </PreviewPositionKey>
   );
 }

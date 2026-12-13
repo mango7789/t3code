@@ -76,7 +76,9 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
+      data-sidebar-folder=""
       data-testid="sidebar-project-folder"
+      data-sidebar-section="active"
       className="group/project-folder relative mt-2 list-none first:mt-0"
     >
       <button
@@ -103,7 +105,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           className="size-4 shrink-0"
         />
         <span
-          className="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground/90"
+          className="min-w-0 flex-1 truncate sidebar-title font-medium text-sidebar-foreground/90"
           dir={textDirection(group.displayName)}
         >
           {group.displayName}

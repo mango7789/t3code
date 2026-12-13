@@ -1,12 +1,11 @@
 import type { DesktopSshFilePreview } from "@t3tools/contracts";
-import { lazy, Suspense, useState, type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 import { useGT, useMessages } from "gt-react";
 import type { MarkdownFileLinkMeta } from "../../markdown-links";
-import { Dialog, DialogPopup, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { rememberThreadHost } from "../../state/threadSshHost";
 import { previewFailureText } from "../files/previewFailureMessages";
 import { MarkdownFileLink } from "./MarkdownFileLink";
-
-const LargeTextViewer = lazy(() => import("../files/LargeTextViewer"));
 
 export function SshFileLink({
   meta,
@@ -26,10 +25,25 @@ export function SshFileLink({
   const [preview, setPreview] = useState<DesktopSshFilePreview | "loading">(null);
   const open = async () => {
     const read = window.desktopBridge?.previewSshFile;
-    if (!read || preview !== null) return;
+    if (!read || preview === "loading") return;
     setPreview("loading");
     try {
-      const result = await read(meta.filePath, localPath);
+      const result = await read(meta.filePath, localPath, meta.sshHost);
+      if (result?.kind === "file" && link.threadRef) {
+        rememberThreadHost(link.threadRef, result.host);
+        const path = meta.filePath.split("/").map(encodeURIComponent).join("/");
+        useRightPanelStore
+          .getState()
+          .openFile(
+            link.threadRef,
+            `ssh://${result.host}${path}`,
+            meta.line,
+            "preview",
+            result.text,
+          );
+        setPreview(null);
+        return;
+      }
       if (result?.kind === "local") {
         setPreview(null);
         if (localPath) onLocal(localPath);
@@ -44,7 +58,13 @@ export function SshFileLink({
     <>
       <MarkdownFileLink
         {...link}
-        label={preview === "loading" ? gt`Loading` : link.label}
+        label={
+          preview === "loading"
+            ? gt`Loading`
+            : meta.sshHost
+              ? `${meta.sshHost} · ${link.label}`
+              : link.label
+        }
         environmentId={null}
         href={meta.targetPath}
         targetPath={meta.targetPath}
@@ -60,40 +80,12 @@ export function SshFileLink({
         })}
         resolveDragPath={async () => meta.filePath}
       />
-      {preview !== null && preview !== "loading" && preview.kind !== "local" ? (
-        <Dialog
-          open
-          onOpenChange={(value) => {
-            if (!value) setPreview(null);
-          }}
-        >
-          <DialogPopup className="max-w-5xl">
-            <DialogHeader>
-              <DialogTitle>
-                {preview.kind === "file" ? preview.host : "SSH"} · {meta.basename}
-              </DialogTitle>
-              <DialogDescription>{meta.targetPath}</DialogDescription>
-            </DialogHeader>
-            {preview.kind === "file" ? (
-              <div className="flex h-[70vh] min-h-0 flex-col overflow-hidden">
-                <Suspense fallback={gt`Loading`}>
-                  <LargeTextViewer
-                    name={meta.basename}
-                    text={preview.text}
-                    delimiter={null}
-                    revealLine={meta.line ?? null}
-                  />
-                </Suspense>
-              </div>
-            ) : (
-              <div role="alert" className="px-6 pb-6 text-sm text-destructive-foreground">
-                {preview.code === "no-hosts"
-                  ? gt`Failed to discover SSH hosts.`
-                  : previewFailureText({ code: preview.code, message: "" }, messages)}
-              </div>
-            )}
-          </DialogPopup>
-        </Dialog>
+      {preview && preview !== "loading" && preview.kind === "error" ? (
+        <span role="alert" className="ms-1 text-xs text-destructive-foreground">
+          {preview.code === "no-hosts"
+            ? gt`Failed to discover SSH hosts.`
+            : previewFailureText({ code: preview.code, message: "" }, messages)}
+        </span>
       ) : null}
     </>
   );

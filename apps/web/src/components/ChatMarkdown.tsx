@@ -144,6 +144,7 @@ import {
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   sshFileCandidate,
+  parseSshFileHref,
   rewriteMarkdownFileUriHref,
   type MarkdownFileLinkMeta,
 } from "../markdown-links";
@@ -464,6 +465,7 @@ const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | nu
   ]);
 
 function markdownUrlTransform(href: string) {
+  if (parseSshFileHref(href)) return href;
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
@@ -1101,7 +1103,9 @@ function useChatMarkdownState(
     );
     const ssh =
       isClientHost && canUseShellActions && threadRef && window.desktopBridge?.previewSshFile
-        ? sshFileCandidate(fileLinkMeta.filePath, cwd)
+        ? fileLinkMeta.sshHost
+          ? { localPath: null }
+          : sshFileCandidate(fileLinkMeta.filePath, cwd)
         : null;
     if (ssh && threadRef) {
       return (
@@ -1119,6 +1123,7 @@ function useChatMarkdownState(
         </SshFileLink>
       );
     }
+    if (fileLinkMeta.sshHost) return <span>{linkLabel ?? label}</span>;
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
         meta: fileLinkMeta,

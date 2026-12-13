@@ -1,5 +1,6 @@
 /* oxlint-disable react/no-array-index-key -- Text spans retain their order within an immutable page. */
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
+import { useRegionComment } from "../RegionComment";
 import { msg, plural, part } from "gt-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
@@ -28,6 +29,7 @@ export default function WordDocument(props: {
   onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
+  const comment = useRegionComment("page");
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
@@ -179,12 +181,20 @@ export default function WordDocument(props: {
   };
   return (
     <div
+      data-region-boundary=""
       ref={view}
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
-      onKeyDown={selectRenderedContentOnSelectAll}
+      onKeyDown={(event) => {
+        comment.onKeyDown(event);
+        if (!event.defaultPrevented) selectRenderedContentOnSelectAll(event);
+      }}
       onScrollCapture={cancelFollowingOnMove}
     >
+      {comment.action ? (
+        <div className="flex justify-end border-b px-2">{comment.action}</div>
+      ) : null}
+      {comment.editor}
       <OfficePages
         pages={opened.pages}
         paint={opened.paint}
@@ -192,12 +202,15 @@ export default function WordDocument(props: {
         scrollRef={scroll}
         onError={onError}
         overlay={(index) => (
-          <WordTextLayer
-            engine={opened.engine}
-            index={index}
-            page={opened.pages[index]}
-            follow={follow}
-          />
+          <>
+            <WordTextLayer
+              engine={opened.engine}
+              index={index}
+              page={opened.pages[index]}
+              follow={follow}
+            />
+            {comment.overlay(index)}
+          </>
         )}
       />
     </div>

@@ -13,6 +13,7 @@ import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "./terminal-links";
 
 export interface MarkdownFileLinkMeta {
+  sshHost?: string;
   filePath: string;
   workspaceLookupPath: string | null;
   targetPath: string;
@@ -126,6 +127,30 @@ export function resolveMarkdownFileLinkMeta(
   );
 }
 
+// URL normalizes a numeric SSH alias such as "30" into an IPv4 address.
+export function parseSshFileHref(href: string): MarkdownFileLinkMeta | null {
+  if (!href.startsWith("ssh://")) return null;
+  const match = /^ssh:\/\/([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254})(\/[^?#]+)(#L[0-9]+)?$/u.exec(href);
+  if (!match) return null;
+  try {
+    const { path, ...lines } = splitFilePathPosition(decodeURIComponent(match[2]!), match[3]);
+    if (path.startsWith("//") || /[\\\x00-\x1f\x7f]/u.test(path) || path.split("/").includes(".."))
+      return null;
+    return {
+      sshHost: match[1]!,
+      filePath: path,
+      targetPath: href,
+      displayPath: path,
+      basename: fileBasename(path),
+      workspaceLookupPath: null,
+      workspaceRelativePath: null,
+      ...lines,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function sshFileCandidate(path: string, cwd: string | undefined) {
   if (
     !cwd?.startsWith("/Users/") ||
@@ -149,6 +174,7 @@ function resolveMarkdownFileLinkMetaUncached(
   cwd: string | undefined,
   baseDir: string | undefined,
 ): MarkdownFileLinkMeta | null {
+  if (href?.startsWith("ssh://")) return parseSshFileHref(href);
   const resolved = resolveMarkdownFileLink(href, cwd, baseDir);
   if (!resolved) return null;
   const {

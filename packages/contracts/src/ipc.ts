@@ -1123,8 +1123,16 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+const DesktopSshDirectory = Schema.Struct({
+  kind: Schema.Literal("directory"),
+  entries: Schema.Array(Schema.Struct({ name: Schema.String, directory: Schema.Boolean })),
+  more: Schema.Boolean,
+});
+export type DesktopSshDirectory = typeof DesktopSshDirectory.Type;
+
 export const DesktopSshFilePreviewSchema = Schema.NullOr(
   Schema.Union([
+    DesktopSshDirectory,
     Schema.Struct({ kind: Schema.Literal("local") }),
     Schema.Struct({ kind: Schema.Literal("file"), host: Schema.String, text: Schema.String }),
     Schema.Struct({
@@ -1187,7 +1195,12 @@ export interface DesktopBridge {
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
-  previewSshFile?: (path: string, localPath: string | null) => Promise<DesktopSshFilePreview>;
+  previewSshFile?: (
+    path: string,
+    localPath: string | null,
+    alias?: string,
+    directoryPage?: number,
+  ) => Promise<DesktopSshFilePreview>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;

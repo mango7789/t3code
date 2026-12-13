@@ -4202,6 +4202,33 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       const compacted = yield* projectionStore.getThreadProjection(threadId);
       assert.isUndefined(compacted.providerTurns[0]?.tokenUsage);
+      assert.isUndefined((yield* projectionStore.getThreadShell(threadId))?.reportedUsage);
+      const finalTurn = compacted.providerTurns[0]!;
+      yield* projectionStore.apply({
+        id: EventId.make("event:provider-usage-reload:reported"),
+        type: "provider-turn.updated",
+        threadId,
+        nodeId,
+        driver: opencode,
+        occurredAt: now,
+        payload: {
+          ...finalTurn,
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 120_000,
+            cachedInputTokens: 110_400,
+            outputTokens: 8_000,
+          },
+        },
+      });
+      assert.deepEqual((yield* projectionStore.getThreadShell(threadId))?.reportedUsage, {
+        input: 120_000,
+        cached: 110_400,
+        output: 8_000,
+        partial: false,
+      });
     }),
   );
 

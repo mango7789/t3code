@@ -140,7 +140,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
   --workspace-native-controls-inset: 0px;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
-  --chat-content-max-width: 46rem;
+  --chat-content-max-width: calc(46rem + 26rem * var(--chat-width-ratio, 0));
   --html-preview-max-width: var(--chat-content-max-width);
   --thread-details-panel-width: 17.5rem;
   /* The prompt on phones: iOS zooms into any input under 16px on focus. */
@@ -298,6 +298,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-message-action-foreground: var(--message-action-foreground);
   --color-message-action-hover: var(--message-action-hover);
   --color-sidebar: var(--sidebar);
+  --color-sidebar-steps: color-mix(in srgb, var(--color-violet-500) 13%, transparent);
+  --color-sidebar-steps-foreground: light-dark(var(--color-violet-700), var(--color-violet-300));
+  --color-sidebar-cache: light-dark(var(--color-emerald-600), var(--color-emerald-400));
   --color-sidebar-foreground: var(--contrast-sidebar-foreground);
   --color-sidebar-muted-foreground: var(--contrast-sidebar-muted-foreground);
   --color-sidebar-control-surface: var(--sidebar-control-surface);
@@ -641,6 +644,38 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@keyframes sidebar-activity-sweep {
+  from {
+    transform: translateX(-100%);
+    opacity: 0;
+  }
+  10%,
+  90% {
+    opacity: 1;
+  }
+  to {
+    transform: translateX(180%);
+    opacity: 0;
+  }
+}
+
+@utility sidebar-activity-beam {
+  width: 56%;
+  background:
+    linear-gradient(90deg, transparent, currentColor 38%, currentColor 62%, transparent) bottom /
+      100% 2px no-repeat,
+    radial-gradient(
+      ellipse at bottom,
+      color-mix(in srgb, currentColor 24%, transparent),
+      transparent 70%
+    );
+  transform: translateX(39%);
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    animation: sidebar-activity-sweep 2.8s linear infinite;
+    animation-play-state: var(--visible-animation-state, paused);
+  }
+}
+
 @keyframes live-tool-shine {
   from {
     background-position:
@@ -668,6 +703,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     animation: live-tool-shine 2.2s steps(30) infinite;
     animation-play-state: var(--visible-animation-state, paused);
   }
+}
+
+@utility visible-animate-pulse {
+  animation: var(--animate-pulse);
+  animation-play-state: var(--visible-animation-state, paused);
 }
 
 @utility visible-animate-spin {
@@ -2530,10 +2570,99 @@ code {
   --diff-deletion-foreground: light-dark(var(--color-red-700), var(--color-red-400));
 }
 
-/* Chat width setting. Comfortable keeps the default --chat-content-max-width,
-   which sizes the timeline lane, the composer, and ChatCanvas's width probe. */
-:root[data-chat-width="wide"] {
-  --chat-content-max-width: 72rem;
+@utility sidebar-title {
+  font-size: var(--sidebar-title-size, 13px);
+}
+
+/* Keep sortable rows as siblings so their motion and drag offsets share one origin. */
+.sidebar-settled-open > [data-sidebar-section="settled"],
+.sidebar-working-open > [data-sidebar-section="working"],
+.sidebar-completed-open > [data-sidebar-section="active"] {
+  --shelf-fill: color-mix(in srgb, var(--sidebar-foreground) 3%, var(--sidebar));
+  --shelf-edge: color-mix(in srgb, var(--contrast-sidebar-border) 70%, transparent);
+  background-color: var(--shelf-fill);
+  border-inline: 1px solid var(--shelf-edge);
+  padding-inline-end: 2px;
+
+  margin-top: -1px;
+}
+
+@layer components {
+  .sidebar-settled-open > [data-sidebar-section="settled"],
+  .sidebar-working-open > [data-sidebar-section="working"],
+  .sidebar-completed-open > [data-sidebar-section="active"] {
+    padding-inline-start: 2px;
+  }
+}
+
+.sidebar-completed-open > [data-sidebar-folder] {
+  padding-top: 3px;
+}
+
+.sidebar-settled-open
+  > [data-sidebar-section="settled"]:not(:has(+ [data-sidebar-section="settled"])),
+.sidebar-working-open
+  > [data-sidebar-section="working"]:not(:has(+ [data-sidebar-section="working"])),
+.sidebar-completed-open
+  > [data-sidebar-section="active"]:not(:has(+ [data-sidebar-section="active"])) {
+  border-end-start-radius: var(--radius-lg);
+  border-end-end-radius: var(--radius-lg);
+  box-shadow: 0 1px var(--shelf-edge);
+}
+
+.sidebar-statistics {
+  container-type: inline-size;
+  font-size: max(10px, var(--sidebar-title-size, 13px) - 3px);
+}
+
+.sidebar-statistics > span {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) 5em 3.6em 2.95em;
+  gap: 0.3em;
+}
+
+@container (width < 16.6em) {
+  .sidebar-statistics > span {
+    grid-template-columns: minmax(0, 1fr) 4.9em 3.6em 2.9em;
+    gap: 0.2em;
+  }
+}
+
+@container (width < 13.4em) {
+  .sidebar-statistics > span {
+    grid-template-columns: minmax(0, 1fr) 4.9em 3.6em;
+  }
+  .sidebar-statistics > span > :last-child {
+    display: none;
+  }
+}
+
+@container (width < 11em) {
+  .sidebar-statistics > span {
+    grid-template-columns: minmax(0, 1fr) 4.9em;
+  }
+  .sidebar-statistics > span > :nth-child(3) {
+    display: none;
+  }
+}
+
+@container (width < 8em) {
+  .sidebar-statistics > span {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sidebar-statistics > span > :not(:first-child) {
+    display: none;
+  }
+}
+
+@utility sidebar-meta {
+  font-size: max(10px, var(--sidebar-title-size, 13px) - 2px);
+  line-height: 1rem;
+}
+
+@utility sidebar-family {
+  font-family: var(--sidebar-family, var(--font-sans));
 }
 
 :root[data-chat-width="full"] {

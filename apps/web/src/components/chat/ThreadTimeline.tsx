@@ -1,5 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { type ComponentProps, useLayoutEffect } from "react";
+import { type ComponentProps, useEffect, useLayoutEffect } from "react";
+import { rememberLatestSshCommand } from "../../state/threadSshHost";
+import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
 import { useTimelineVisibleTurnItems } from "../../state/entities";
@@ -36,6 +38,11 @@ export function ThreadTimeline({
   detailLoading: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const local = useIsClientHostEnvironment(threadDetailRef?.environmentId ?? null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain the latest confirmed host for the sidebar after the timeline unmounts
+  useEffect(() => {
+    if (threadDetailRef && local) rememberLatestSshCommand(threadDetailRef, visibleTurnItems);
+  }, [threadDetailRef, local, visibleTurnItems]);
   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
   const serverEntries = useIncrementalTimelineEntries(
     activeThreadKey,

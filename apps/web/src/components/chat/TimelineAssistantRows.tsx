@@ -11,9 +11,23 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
-import { type ChatMessage } from "../../types";
+import { type ChatMessage, type TurnDiffSummary } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { GitForkIcon, ReplyIcon } from "lucide-react";
+import {
+  turnChanges,
+  repositoryFilePath,
+  turnHasChanges,
+} from "@t3tools/client-runtime/state/thread-repositories";
+import { useDiffPanelStore } from "../../diffPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
+import {
+  FilesIcon,
+  FileIcon,
+  ChevronDownIcon,
+  ArrowUpRightIcon,
+  GitForkIcon,
+  ReplyIcon,
+} from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -99,13 +113,16 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           </div>
         ) : null}
         {row.showAssistantMeta ? (
-          <AssistantMessageMeta
-            className="mt-1.5"
-            projectedItem={row.projectedItem}
-            message={row.message}
-            showCopyButton={row.showAssistantCopyButton}
-            copyStreaming={row.assistantCopyStreaming}
-          />
+          <>
+            {row.turnChanges ? <TurnChangesCard summary={row.turnChanges} /> : null}
+            <AssistantMessageMeta
+              className="mt-1.5"
+              projectedItem={row.projectedItem}
+              message={row.message}
+              showCopyButton={row.showAssistantCopyButton}
+              copyStreaming={row.assistantCopyStreaming}
+            />
+          </>
         ) : null}
       </div>
     </>
@@ -198,6 +215,84 @@ function AssistantForkButton({
   );
 }
 
+function ChangeCounts({ additions, deletions }: { additions: number; deletions: number }) {
+  return (
+    <span className="inline-flex shrink-0 gap-1.5 font-mono tabular-nums" dir="ltr">
+      <span className="text-success-foreground">+{additions}</span>
+      <span className="text-error-foreground">−{deletions}</span>
+    </span>
+  );
+}
+
+function TurnChangesCard({ summary }: { summary: TurnDiffSummary }) {
+  const { threadRef } = use(TimelineRowCtx);
+  const gt = useGT();
+  const [expanded, setExpanded] = useState(false);
+  if (!threadRef || !turnHasChanges(summary)) return null;
+  const { rootFiles, repositories, totals } = turnChanges(summary);
+  if (!totals.count) return null;
+  const open = (file?: string) => {
+    const store = useDiffPanelStore.getState();
+    if (file === undefined) store.selectTurnRepository(threadRef, summary.runId, null);
+    else store.selectTurn(threadRef, summary.runId, file);
+    useRightPanelStore.getState().open(threadRef, "diff");
+  };
+  const fileRow = (file: TurnDiffSummary["files"][number], folder = "", key = "") => {
+    const path = repositoryFilePath(folder, file.path);
+    return (
+      <button
+        key={key + ":" + file.path}
+        type="button"
+        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={() => open(path)}
+      >
+        <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span dir="ltr" className="min-w-0 flex-1 break-all font-mono">
+          {path}
+        </span>
+        <ChangeCounts additions={file.additions} deletions={file.deletions} />
+      </button>
+    );
+  };
+  return (
+    <div className="mt-2 max-w-xl overflow-hidden rounded-xl border border-border/70 bg-card text-xs">
+      <div className="flex items-center gap-1 p-1">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          <FilesIcon className="size-4 text-muted-foreground" />
+          <span className="truncate font-medium">{gt`Changes`}</span>
+          <span className="rounded-md bg-muted px-1.5 tabular-nums">{totals.count}</span>
+          <ChangeCounts additions={totals.additions} deletions={totals.deletions} />
+          <ChevronDownIcon
+            className={cn("ms-auto size-3.5 text-muted-foreground", expanded && "rotate-180")}
+          />
+        </button>
+        <Button variant="ghost" size="xs" onClick={() => open()}>
+          {gt`Open diff`}
+          <ArrowUpRightIcon className="size-3.5" />
+        </Button>
+      </div>
+      {expanded ? (
+        <div className="max-h-60 overflow-auto border-t p-1">
+          {rootFiles.map((file) => fileRow(file))}
+          {repositories.map((repo) =>
+            repo.files.map((file) =>
+              fileRow(file, repo.relativePath ?? repo.name, repo.repositoryPath),
+            ),
+          )}
+          {summary.filesTotal || repositories.some((repo) => repo.filesTotal) ? (
+            <Button variant="ghost" size="xs" onClick={() => open()}>{gt`Show more`}</Button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function AssistantMetaTimelineRow({
   row,
 }: {
@@ -205,6 +300,7 @@ export function AssistantMetaTimelineRow({
 }) {
   return (
     <div className="px-1">
+      {row.turnChanges ? <TurnChangesCard summary={row.turnChanges} /> : null}
       <AssistantMessageMeta
         className="mt-0.5"
         projectedItem={row.projectedItem}

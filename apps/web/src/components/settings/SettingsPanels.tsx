@@ -674,6 +674,8 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.confirmThreadDelete !== DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete
       ? [gt`Delete confirmation`]
       : []),
+    ...(settings.keepAwakeWhileOpen ? [gt`Prevent sleep while T3 is open`] : []),
+    ...(!settings.showMenuBarIcon ? [gt`Show T3 in menu bar`] : []),
     ...(settings.confirmQuit !== DEFAULT_UNIFIED_SETTINGS.confirmQuit ? [gt`Quit shortcut`] : []),
     ...(isTextGenerationModelDirty ? [gt`Text generation model`] : []),
     ...(settings.threadTitleInstructions !== DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions
@@ -791,12 +793,16 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmTerminalClose: DEFAULT_UNIFIED_SETTINGS.confirmTerminalClose,
       confirmThreadDelete: DEFAULT_UNIFIED_SETTINGS.confirmThreadDelete,
       confirmThreadUnpin: DEFAULT_UNIFIED_SETTINGS.confirmThreadUnpin,
+      keepAwakeWhileOpen: DEFAULT_UNIFIED_SETTINGS.keepAwakeWhileOpen,
+      showMenuBarIcon: DEFAULT_UNIFIED_SETTINGS.showMenuBarIcon,
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       ...RESET_THREAD_DETAILS_ITEMS,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
+      fontFamilySidebar: DEFAULT_UNIFIED_SETTINGS.fontFamilySidebar,
+      fontSizeSidebar: DEFAULT_UNIFIED_SETTINGS.fontSizeSidebar,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
       fontFamilyCode: DEFAULT_UNIFIED_SETTINGS.fontFamilyCode,
       fontFamilyTerminal: DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal,
@@ -1176,6 +1182,30 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="display" title={gt`Display`}>
+        {isElectron && isMacPlatform(navigator.platform) ? (
+          <SettingsRow
+            {...setting("menu-bar-icon")}
+            control={
+              <Switch
+                checked={settings.showMenuBarIcon}
+                onCheckedChange={(checked) => updateSettings({ showMenuBarIcon: checked })}
+                aria-label={gt`Show T3 in menu bar`}
+              />
+            }
+          />
+        ) : null}
+        {isElectron ? (
+          <SettingsRow
+            {...setting("keep-awake-while-open")}
+            control={
+              <Switch
+                checked={settings.keepAwakeWhileOpen}
+                onCheckedChange={(checked) => updateSettings({ keepAwakeWhileOpen: checked })}
+                aria-label={gt`Prevent sleep while T3 is open`}
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           {...setting("usage-limits-show-used")}
           description={

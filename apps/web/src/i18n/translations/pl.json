@@ -25090,5 +25090,12 @@
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
   "eaf3beb8101eccd9": "Nic nie wybrano",
-  "71b9b6b314f677c7": ["Kontekst: ", ["used"], " / ", ["max"], " (", ["pct"], "%)"]
+  "ae14cf846eb2aa5c": "Czcionka paska bocznego",
+  "3e3ce3fb9efcddee": "Nie usypiaj komputera, gdy T3 jest otwarte",
+  "0b577263473e3d86": "Pokaż T3 na pasku menu",
+  "64430af0c8355033": "Przywróć domyślną czcionkę paska bocznego",
+  "8da508f7bc6cc915": "Rozmiar czcionki paska bocznego",
+  "08ad780d58cfbb6e": [["steps"], " kr."],
+  "6e13a6c808beddac": [["turns"], " tur"],
+  "168f7b00ddddd0df": "Zgłoszone tokeny"
 }

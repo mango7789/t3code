@@ -10,6 +10,8 @@ import * as Stream from "effect/Stream";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { setKeepAwakeWhileOpen } from "../electron/ElectronPowerMonitor.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
@@ -17,6 +19,7 @@ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
+import { removeMenuBarIcon, setMenuBarIcon } from "./DesktopMenuBarIcon.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopCustomFrontend from "./DesktopCustomFrontend.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
@@ -440,6 +443,12 @@ const startup = Effect.gen(function* () {
     Effect.catchCause((cause) => fatalStartupCause("whenReady", cause)),
   );
   yield* logStartupInfo("app ready");
+  const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
+  const saved = yield* clientSettings.get.pipe(Effect.orElseSucceed(() => Option.none()));
+  yield* setKeepAwakeWhileOpen(Option.isSome(saved) && saved.value.keepAwakeWhileOpen);
+  yield* Effect.addFinalizer(() => setKeepAwakeWhileOpen(false));
+  yield* setMenuBarIcon(Option.isNone(saved) || saved.value.showMenuBarIcon);
+  yield* Effect.addFinalizer(() => removeMenuBarIcon);
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;
     yield* logStartupInfo("safe storage ready", {

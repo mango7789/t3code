@@ -23449,5 +23449,12 @@
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Saída: ", ["tokens"]],
   "eaf3beb8101eccd9": "Nenhuma opção selecionada",
-  "71b9b6b314f677c7": ["Contexto: ", ["used"], " / ", ["max"], " (", ["pct"], "%)"]
+  "ae14cf846eb2aa5c": "Fonte da barra lateral",
+  "3e3ce3fb9efcddee": "Impedir suspensão enquanto o T3 estiver aberto",
+  "0b577263473e3d86": "Mostrar T3 na barra de menus",
+  "64430af0c8355033": "Restaurar a fonte padrão da barra lateral",
+  "8da508f7bc6cc915": "Tamanho da fonte da barra lateral",
+  "08ad780d58cfbb6e": [["steps"], " pas."],
+  "6e13a6c808beddac": [["turns"], " rod."],
+  "168f7b00ddddd0df": "Tokens informados"
 }

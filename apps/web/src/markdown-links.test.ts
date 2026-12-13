@@ -125,3 +125,22 @@ describe("chat file chip paths", () => {
     });
   });
 });
+
+it("preserves numeric SSH aliases and rejects non-alias destinations and control characters", () => {
+  expect(resolveMarkdownFileLinkMeta("ssh://30/srv/a%20b.ts:42:3", "/Users/dev")).toMatchObject({
+    sshHost: "30",
+    filePath: "/srv/a b.ts",
+    line: 42,
+    column: 3,
+    workspaceRelativePath: null,
+  });
+  for (const href of [
+    "ssh://user@host/tmp/a",
+    "ssh://host:22/tmp/a",
+    "ssh://-o/tmp/a",
+    "ssh://host/a%0Ab",
+    "ssh://host/%2e%2e/file",
+  ]) {
+    expect(resolveMarkdownFileLinkMeta(href)).toBeNull();
+  }
+});

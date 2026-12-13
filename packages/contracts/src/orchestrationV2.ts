@@ -2639,6 +2639,15 @@ export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  activityCounts: Schema.optional(Schema.Struct({ turns: NonNegativeInt, steps: NonNegativeInt })),
+  reportedUsage: Schema.optional(
+    Schema.Struct({
+      input: NonNegativeInt,
+      output: NonNegativeInt,
+      cached: Schema.NullOr(NonNegativeInt),
+      partial: Schema.Boolean,
+    }),
+  ),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
@@ -2734,6 +2743,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
 export type OrchestrationV2ThreadShell = typeof OrchestrationV2ThreadShell.Type;
 
 export const OrchestrationV2ThreadShellPatch = Schema.Struct({
+  activityCounts: OrchestrationV2ThreadShell.fields.activityCounts,
+  reportedUsage: OrchestrationV2ThreadShell.fields.reportedUsage,
   createdBy: Schema.optionalKey(OrchestrationV2ThreadShell.fields.createdBy),
   creationSource: Schema.optionalKey(OrchestrationV2ThreadShell.fields.creationSource),
   projectId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.projectId),

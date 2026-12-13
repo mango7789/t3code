@@ -1010,3 +1010,19 @@ describe("rightPanelStore", () => {
     ]);
   });
 });
+
+it("keeps SSH text out of persisted and recently closed tabs", async () => {
+  const store = useRightPanelStore.getState();
+  const path = "ssh://30/srv/app/main.ts";
+  store.openFile(refA, path, 42, "preview", "private contents");
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+  ).toMatchObject({ sshText: "private contents", revealLine: 42 });
+  await reloadRightPanelStore();
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+  ).not.toHaveProperty("sshText");
+  store.openFile(refA, path, 42, "kept", "private contents");
+  store.closeSurface(refA, "file:" + path);
+  expect(JSON.stringify(useClosedViewStore.getState().entries)).not.toContain("private contents");
+});

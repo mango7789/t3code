@@ -1,10 +1,12 @@
 import type { CSSProperties } from "react";
+import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
-  type ChatWidth,
+  ChatWidth,
+  CHAT_WIDTH_PERCENT,
   type HtmlPreviewWidth,
   type EffortDisplay,
   type EnvironmentIdentificationMode,
@@ -26,6 +28,8 @@ import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -76,8 +80,13 @@ function environmentIdentificationOptions(
   ];
 }
 
-const CHAT_WIDTH_LABELS: Record<ChatWidth, string | Msg> = {
+const isChatWidth = Schema.is(ChatWidth);
+const CHAT_WIDTH_LABELS: Record<Exclude<ChatWidth, number> | "custom", string | Msg> = {
+  custom: msg({ context: "setting value" })`Custom`,
   comfortable: msg("Comfortable"),
+  quarter: `${CHAT_WIDTH_PERCENT.quarter}%`,
+  balanced: `${CHAT_WIDTH_PERCENT.balanced}%`,
+  "three-quarters": `${CHAT_WIDTH_PERCENT["three-quarters"]}%`,
   wide: msg("Wide"),
   full: msg({ context: "chat width" })`Full`,
 };
@@ -111,6 +120,7 @@ export function AppearanceSettingsPanel() {
   const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const widthMode = typeof settings.chatWidth === "number" ? "custom" : settings.chatWidth;
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
   const environmentIdentificationOptionList =
@@ -282,23 +292,78 @@ export function AppearanceSettingsPanel() {
             ) : null
           }
           control={
-            <div className="w-full sm:w-40">
+            <div className="flex w-full flex-col items-end gap-2 sm:w-64">
               <Select
-                value={settings.chatWidth}
+                value={widthMode}
                 onValueChange={(value) => {
-                  if (value === "comfortable" || value === "wide" || value === "full")
-                    updateSettings({ chatWidth: value });
+                  if (value === "custom" && widthMode !== "custom") {
+                    updateSettings({
+                      chatWidth: widthMode === "full" ? 100 : CHAT_WIDTH_PERCENT[widthMode],
+                    });
+                  } else if (isChatWidth(value)) updateSettings({ chatWidth: value });
                 }}
               >
-                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Chat width`}>
-                  <SelectValue>{m(CHAT_WIDTH_LABELS[settings.chatWidth])}</SelectValue>
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0 sm:w-40"
+                  aria-label={gt`Chat width`}
+                >
+                  <SelectValue>{m(CHAT_WIDTH_LABELS[widthMode])}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
                   <SelectItem value="comfortable">{gt`Comfortable (default)`}</SelectItem>
+                  <SelectItem value="quarter">{m(CHAT_WIDTH_LABELS.quarter)}</SelectItem>
+                  <SelectItem value="balanced">{m(CHAT_WIDTH_LABELS.balanced)}</SelectItem>
+                  <SelectItem value="three-quarters">
+                    {m(CHAT_WIDTH_LABELS["three-quarters"])}
+                  </SelectItem>
                   <SelectItem value="wide">{m(CHAT_WIDTH_LABELS.wide)}</SelectItem>
+                  <SelectItem value="custom">{m(CHAT_WIDTH_LABELS.custom)}</SelectItem>
                   <SelectItem value="full">{m(CHAT_WIDTH_LABELS.full)}</SelectItem>
                 </SelectPopup>
               </Select>
+              {typeof settings.chatWidth === "number" ? (
+                <div className="flex w-full items-center gap-2">
+                  <input
+                    aria-label={gt`Chat width`}
+                    aria-valuetext={`${settings.chatWidth}%`}
+                    className="settings-slider min-w-0 flex-1"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={settings.chatWidth}
+                    style={
+                      {
+                        "--settings-slider-progress": `${settings.chatWidth}%`,
+                        "--settings-slider-fill-offset": `${0.5 - settings.chatWidth / 100}rem`,
+                      } as CSSProperties
+                    }
+                    onChange={(event) =>
+                      updateSettings({ chatWidth: event.currentTarget.valueAsNumber })
+                    }
+                  />
+                  <NumberField
+                    size="sm"
+                    className="w-16"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={settings.chatWidth}
+                    onValueCommitted={(value) => {
+                      if (value !== null) updateSettings({ chatWidth: Math.round(value) });
+                    }}
+                  >
+                    <NumberFieldGroup>
+                      <NumberFieldInput
+                        aria-label={gt`Chat width`}
+                        onKeyDown={commitNumberFieldOnEnter}
+                      />
+                    </NumberFieldGroup>
+                  </NumberField>
+                  <span aria-hidden>%</span>
+                </div>
+              ) : null}
             </div>
           }
         />

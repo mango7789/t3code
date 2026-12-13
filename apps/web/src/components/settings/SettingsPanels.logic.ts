@@ -82,6 +82,8 @@ export function hasChangedBackgroundActivitySettings(
 type TypographySettings = Pick<
   UnifiedSettings,
   | "fontFamilySans"
+  | "fontFamilySidebar"
+  | "fontSizeSidebar"
   | "fontFamilyComposer"
   | "fontFamilyCode"
   | "fontFamilyTerminal"
@@ -100,6 +102,10 @@ export function getChangedTypographySettingLabels(
     ...(settings.fontFamilySans !== DEFAULT_UNIFIED_SETTINGS.fontFamilySans ||
     settings.fontSizeInterface !== DEFAULT_UNIFIED_SETTINGS.fontSizeInterface
       ? [resolve(msg("Interface font"))]
+      : []),
+    ...(settings.fontFamilySidebar !== DEFAULT_UNIFIED_SETTINGS.fontFamilySidebar ||
+    settings.fontSizeSidebar !== DEFAULT_UNIFIED_SETTINGS.fontSizeSidebar
+      ? [resolve(msg("Sidebar font"))]
       : []),
     ...(settings.fontFamilyComposer !== DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer ||
     settings.fontSizePrompt !== DEFAULT_UNIFIED_SETTINGS.fontSizePrompt

@@ -1,5 +1,6 @@
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 import type {
+  OrchestrationV2ProviderTurn,
   ProviderInstanceId,
   ServerProvider,
   ServerProviderUsageWindow,
@@ -10,12 +11,13 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { Link } from "@tanstack/react-router";
+import * as DateTime from "effect/DateTime";
+import { GaugeIcon, LayersIcon } from "lucide-react";
 import { memo } from "react";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -57,46 +59,92 @@ function contextTextToneClass(usedPct: number): string {
   return "text-muted-foreground";
 }
 
-function SingleRing({
-  percent,
-  colorClass,
-}: {
-  readonly percent: number;
-  readonly colorClass: string;
-}) {
-  const r = 6.2;
-  const c = 2 * Math.PI * r;
-  const dash = c * (1 - Math.max(0, Math.min(100, percent)) / 100);
+const cardClass = "flex w-56 flex-col gap-2 p-1 tabular-nums";
+const labelClass =
+  "[text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1.5";
+
+function Meter({ value, tone }: { value: number; tone: string }) {
   return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      className="shrink-0 -rotate-90"
-    >
-      <circle
-        cx="8"
-        cy="8"
-        r={r}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        className="text-border/80"
+    <div aria-hidden="true" className={cn("h-1 overflow-hidden rounded-full bg-muted", tone)}>
+      <div className="h-full rounded-full bg-current" style={{ width: value + "%" }} />
+    </div>
+  );
+}
+
+function Reading({ label, value }: { label: React.ReactNode; value: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="text-muted-foreground">{label}</span>
+      <span className="font-medium">{value}</span>
+    </div>
+  );
+}
+
+function turnRate(turn: OrchestrationV2ProviderTurn | undefined) {
+  const usage = turn?.turnTokenUsage;
+  if (
+    !turn?.completedAt ||
+    !turn.startedAt ||
+    turn.status !== "completed" ||
+    usage?.usageStatus !== "complete" ||
+    usage.localCommand ||
+    usage.outputTokens <= 0
+  )
+    return null;
+  const duration =
+    (DateTime.toEpochMillis(turn.completedAt) - DateTime.toEpochMillis(turn.startedAt)) / 1000;
+  return duration > 0
+    ? { duration, output: usage.outputTokens, speed: usage.outputTokens / duration }
+    : null;
+}
+
+function SpeedHistory({
+  turns,
+  latest,
+}: {
+  turns: readonly OrchestrationV2ProviderTurn[];
+  latest: OrchestrationV2ProviderTurn;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const samples = [];
+  for (let i = turns.length - 1; i >= 0 && samples.length < 12; i--) {
+    const item = turns[i];
+    if (!item || item.providerThreadId !== latest.providerThreadId || item.model !== latest.model)
+      continue;
+    const sample = turnRate(item);
+    if (sample) samples.push(sample);
+  }
+  if (samples.length < 2) return null;
+  const peak = Math.max(...samples.map((item) => item.speed));
+  const average =
+    samples.reduce((sum, item) => sum + item.output, 0) /
+    samples.reduce((sum, item) => sum + item.duration, 0);
+  const points = samples
+    .reverse()
+    .map(({ speed }, i) => [(i * 216) / (samples.length - 1), 30 - (28 * speed) / peak].join(","))
+    .join(" ");
+  return (
+    <div className="space-y-1 border-t pt-2">
+      <svg aria-hidden="true" viewBox="-2 0 220 32" className="w-full text-info">
+        <polyline
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          points={points}
+        />
+      </svg>
+      <Reading
+        label={gt`Average`}
+        value={average.toLocaleString(locale, { maximumFractionDigits: 1 }) + " TPS"}
       />
-      <circle
-        cx="8"
-        cy="8"
-        r={r}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeDasharray={c}
-        strokeDashoffset={dash}
-        className={colorClass}
+      <Reading
+        label={<T>Peak</T>}
+        value={peak.toLocaleString(locale, { maximumFractionDigits: 1 }) + " TPS"}
       />
-    </svg>
+    </div>
   );
 }
 
@@ -118,8 +166,8 @@ function ConcentricRing({
 
   return (
     <svg
-      width="18"
-      height="18"
+      width="16"
+      height="16"
       viewBox="0 0 18 18"
       aria-hidden="true"
       className="shrink-0 -rotate-90"
@@ -176,45 +224,58 @@ function ConcentricRing({
 
 export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
   providerStatuses,
+  lastCompletedTurn,
   selectedInstanceId,
   selectedModel,
-  usedTokens,
-  maxTokens,
+  contextWindow,
+  recentTurns,
 }: {
+  readonly lastCompletedTurn?: OrchestrationV2ProviderTurn | undefined;
   readonly providerStatuses: readonly ServerProvider[];
   readonly selectedInstanceId: ProviderInstanceId | null;
   readonly selectedModel: string | null;
-  readonly usedTokens: ContextWindowSnapshot["usedTokens"] | undefined;
-  readonly maxTokens: ContextWindowSnapshot["maxTokens"] | undefined;
+  readonly contextWindow?: ContextWindowSnapshot | null | undefined;
+  readonly recentTurns?: readonly OrchestrationV2ProviderTurn[] | undefined;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const showUsed = useClientSettings((s) => s.usageLimitsShowUsed);
 
   const contextInfo = (() => {
-    if (usedTokens === undefined || !maxTokens || maxTokens <= 0) return null;
+    const {
+      usedTokens,
+      maxTokens,
+      lastInputTokens: input,
+      lastCachedInputTokens: cached,
+    } = contextWindow ?? {};
+    if (usedTokens == null || !maxTokens || maxTokens <= 0) return null;
     const rawPct = (usedTokens / maxTokens) * 100;
     const pct = Math.max(0, Math.min(100, rawPct));
-    const usedText = formatContextWindowTokens(usedTokens, locale);
-    const maxText = formatContextWindowTokens(maxTokens, locale);
+    const usedText = usedTokens.toLocaleString(locale);
+    const maxText = maxTokens.toLocaleString(locale);
     return {
       pct,
       label: `${pct.toFixed(1)}%`,
-      tooltip: gt`Context: ${{ used: usedText }} / ${{ max: maxText }} (${{ pct: pct.toFixed(1) }}%)`,
+      usedText,
+      maxText,
+      left: Math.max(0, maxTokens - usedTokens).toLocaleString(locale),
+      split:
+        input != null && cached != null && cached >= 0 && input >= cached
+          ? { cached, fresh: input - cached }
+          : null,
     };
   })();
 
   const activeQuota = (() => {
-    const provider =
-      (selectedInstanceId
-        ? providerStatuses.find((p) => p.instanceId === selectedInstanceId)
-        : undefined) ?? providerStatuses.find((p) => p.enabled && p.usageLimits?.windows.length);
+    const provider = selectedInstanceId
+      ? providerStatuses.find((p) => p.instanceId === selectedInstanceId)
+      : providerStatuses.find((p) => p.enabled && p.usageLimits?.windows.length);
     if (!provider || !provider.usageLimits || provider.usageLimits.windows.length === 0) {
       return null;
     }
     const sorted = sortUsageWindows(provider.driver, provider.usageLimits.windows);
     const matched = sorted.filter((win) => windowMatchesSelectedModel(win, selectedModel));
-    const pool = matched.length > 0 ? matched : sorted;
+    const pool = matched.length > 0 ? matched : sorted.filter((win) => !win.modelIds?.length);
 
     const shortWin = pool.find((win) => !isWeeklyWindow(win));
     const weeklyWin = pool.find((win) => isWeeklyWindow(win));
@@ -238,14 +299,6 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
     const secondDisp = innerPct !== null ? outerDisp : null;
 
     const driverName = providerClients.get(provider.driver)?.label ?? String(provider.driver);
-    const firstWin = innerWin ?? outerWin;
-    const secondWin = innerWin ? outerWin : null;
-    const primaryLine = `${driverName} · ${firstWin.label}: ${firstDisp}%`;
-    const secondaryLine =
-      secondWin && secondDisp !== null
-        ? `${driverName} · ${secondWin.label}: ${secondDisp}%`
-        : null;
-
     return {
       outerPct,
       innerPct,
@@ -253,36 +306,104 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
       firstDisp,
       secondPct,
       secondDisp,
-      primaryLine,
-      secondaryLine,
+      driverName,
+      windows: innerWin ? [innerWin, outerWin] : [outerWin],
     };
   })();
 
-  if (!contextInfo && !activeQuota) return null;
+  const turn = lastCompletedTurn;
+  const usage = turn?.turnTokenUsage;
+  const rate = turnRate(turn);
+  const cacheHit =
+    usage?.usageStatus === "complete" &&
+    usage.cachedInputTokens !== undefined &&
+    usage.inputTokens > 0 &&
+    usage.cachedInputTokens <= usage.inputTokens
+      ? Math.round((100 * usage.cachedInputTokens) / usage.inputTokens)
+      : null;
+  if (!contextInfo && !activeQuota && !rate) return null;
 
   return (
     <TooltipProvider delay={80} closeDelay={0}>
       <div
         data-composer-quota-strip="true"
-        className="me-1.5 hidden sm:flex shrink-0 items-center gap-4 text-sm leading-none select-none"
+        className="me-[13px] hidden sm:flex shrink-0 items-center gap-6 text-sm font-medium tabular-nums select-none *:gap-1.5"
       >
+        {rate && turn ? (
+          <Tooltip>
+            <TooltipTrigger
+              delay={80}
+              render={
+                <span className="inline-flex cursor-default items-center text-muted-foreground whitespace-nowrap" />
+              }
+            >
+              <GaugeIcon className="size-4" />
+              <span className={labelClass}>
+                {rate.speed.toLocaleString(locale, { maximumFractionDigits: 1 })} TPS
+              </span>
+            </TooltipTrigger>
+            <TooltipPopup>
+              <div className={cardClass}>
+                <div className="truncate font-medium">{turn.model}</div>
+                <Reading
+                  label={gt`Latest turn`}
+                  value={rate.speed.toLocaleString(locale, { maximumFractionDigits: 1 }) + " TPS"}
+                />
+                <Reading
+                  label={gt({ context: "output tokens" })`Output`}
+                  value={rate.output.toLocaleString(locale) + " " + gt`Tokens`}
+                />
+                <Reading
+                  label={gt`Duration`}
+                  value={rate.duration.toLocaleString(locale, { maximumFractionDigits: 2 }) + " s"}
+                />
+                {cacheHit !== null ? (
+                  <Reading label={gt`Cache hit`} value={cacheHit + "%"} />
+                ) : null}
+                {recentTurns ? <SpeedHistory turns={recentTurns} latest={turn} /> : null}
+              </div>
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
         {contextInfo ? (
           <Tooltip>
             <TooltipTrigger
               delay={80}
               render={
-                <span className="inline-flex cursor-default items-center gap-1.5 text-muted-foreground" />
+                <span className="inline-flex cursor-default items-center text-muted-foreground" />
               }
             >
-              <SingleRing
-                percent={contextInfo.pct}
-                colorClass={contextToneClass(contextInfo.pct)}
-              />
-              <span className={cn("tabular-nums", contextTextToneClass(contextInfo.pct))}>
+              <LayersIcon className={cn("size-4", contextToneClass(contextInfo.pct))} />
+              <span className={cn(labelClass, contextTextToneClass(contextInfo.pct))}>
                 {contextInfo.label}
               </span>
             </TooltipTrigger>
-            <TooltipPopup>{contextInfo.tooltip}</TooltipPopup>
+            <TooltipPopup>
+              <div className={cardClass}>
+                <Reading label={gt`Context window`} value={contextInfo.label} />
+                <Meter value={contextInfo.pct} tone={contextToneClass(contextInfo.pct)} />
+                <Reading
+                  label={gt({ context: "consumed usage" })`Used`}
+                  value={contextInfo.usedText + " / " + contextInfo.maxText}
+                />
+                <Reading
+                  label={gt({ context: "remaining usage" })`Left`}
+                  value={contextInfo.left}
+                />
+                {contextInfo.split ? (
+                  <div className="space-y-1 border-t pt-2">
+                    <Reading
+                      label={gt`Cached input`}
+                      value={contextInfo.split.cached.toLocaleString(locale)}
+                    />
+                    <Reading
+                      label={gt`Uncached input`}
+                      value={contextInfo.split.fresh.toLocaleString(locale)}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </TooltipPopup>
           </Tooltip>
         ) : null}
 
@@ -293,12 +414,12 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
               render={
                 <Link
                   to="/usage"
-                  className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
+                  className="-mx-1 inline-flex items-center rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
                 />
               }
             >
               <ConcentricRing outerPct={activeQuota.outerPct} innerPct={activeQuota.innerPct} />
-              <span className="tabular-nums font-medium">
+              <span className={labelClass}>
                 <span className={quotaToneClass(activeQuota.firstPct)}>
                   {activeQuota.firstDisp}%
                 </span>
@@ -313,9 +434,37 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
               </span>
             </TooltipTrigger>
             <TooltipPopup>
-              <div className="flex flex-col gap-0.5">
-                <span>{activeQuota.primaryLine}</span>
-                {activeQuota.secondaryLine ? <span>{activeQuota.secondaryLine}</span> : null}
+              <div className={cardClass}>
+                <Reading
+                  label={activeQuota.driverName}
+                  value={
+                    showUsed
+                      ? gt({ context: "consumed usage" })`Used`
+                      : gt({ context: "remaining usage" })`Left`
+                  }
+                />
+                {activeQuota.windows.map((win) => {
+                  const pct = remainingPercent(win);
+                  const display = usageLimitDisplayPercent(pct, showUsed);
+                  const resetsAt =
+                    win.resetsAt && Number.isFinite(Date.parse(win.resetsAt))
+                      ? new Date(win.resetsAt).toLocaleString(locale, {
+                          month: "numeric",
+                          day: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })
+                      : null;
+                  return (
+                    <div key={win.kind + win.label} className="space-y-1">
+                      <Reading label={win.label} value={display + "%"} />
+                      <Meter value={display} tone={quotaToneClass(pct)} />
+                      {resetsAt ? (
+                        <div className="text-muted-foreground">{gt`Resets ${{ resetsAt }}`}</div>
+                      ) : null}
+                    </div>
+                  );
+                })}
               </div>
             </TooltipPopup>
           </Tooltip>

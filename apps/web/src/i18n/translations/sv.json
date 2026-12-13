@@ -23281,5 +23281,12 @@
   "4dfea773d58f15a8": ["Indata: ", ["tokens"]],
   "a9de1f058a7e1f55": ["Utdata: ", ["tokens"]],
   "eaf3beb8101eccd9": "Inget valt",
-  "71b9b6b314f677c7": ["Kontext: ", ["used"], " / ", ["max"], " (", ["pct"], "%)"]
+  "ae14cf846eb2aa5c": "Typsnitt i sidofältet",
+  "3e3ce3fb9efcddee": "Förhindra vila medan T3 är öppet",
+  "0b577263473e3d86": "Visa T3 i menyraden",
+  "64430af0c8355033": "Återställ sidofältets typsnitt",
+  "8da508f7bc6cc915": "Textstorlek i sidofältet",
+  "08ad780d58cfbb6e": [["steps"], " steg"],
+  "6e13a6c808beddac": [["turns"], " tur."],
+  "168f7b00ddddd0df": "Rapporterade token"
 }

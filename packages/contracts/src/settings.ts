@@ -190,6 +190,12 @@ export const InterfaceFontSize = Schema.Int.check(
 export type InterfaceFontSize = typeof InterfaceFontSize.Type;
 export const DEFAULT_INTERFACE_FONT_SIZE: InterfaceFontSize = 16;
 
+export const MIN_SIDEBAR_FONT_SIZE = 11;
+export const MAX_SIDEBAR_FONT_SIZE = 16;
+const SidebarFontSize = Schema.Int.check(
+  Schema.isBetween({ minimum: MIN_SIDEBAR_FONT_SIZE, maximum: MAX_SIDEBAR_FONT_SIZE }),
+);
+
 export const MIN_PROMPT_FONT_SIZE = 12;
 export const MAX_PROMPT_FONT_SIZE = 20;
 export const PromptFontSize = Schema.Int.check(
@@ -366,8 +372,19 @@ export const LoadBalancingWeights = Schema.Record(
 
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
-export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
+export const ChatWidth = Schema.Union([
+  Schema.Literals(["comfortable", "quarter", "balanced", "three-quarters", "wide", "full"]),
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+]);
 export type ChatWidth = typeof ChatWidth.Type;
+
+export const CHAT_WIDTH_PERCENT = {
+  comfortable: 0,
+  quarter: 25,
+  balanced: 50,
+  "three-quarters": 75,
+  wide: 100,
+} as const satisfies Record<Exclude<ChatWidth, number | "full">, number>;
 
 /** How wide inline HTML previews grow: "chat" keeps them in the chat column. */
 export const HtmlPreviewWidth = Schema.Literals(["chat", "wide", "full"]);
@@ -497,6 +514,8 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_PROFILE_ID)),
   ),
 
+  keepAwakeWhileOpen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  showMenuBarIcon: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   confirmQuit: QuitConfirmationModeSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_QUIT_CONFIRMATION_MODE)),
   ),
@@ -516,6 +535,8 @@ export const ClientSettingsSchema = Schema.Struct({
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
   ),
+  fontSizeSidebar: SidebarFontSize.pipe(Schema.withDecodingDefault(Effect.succeed(13))),
+  fontFamilySidebar: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   fontSizePrompt: PromptFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROMPT_FONT_SIZE)),
   ),
@@ -565,9 +586,7 @@ export const ClientSettingsSchema = Schema.Struct({
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   boringSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-  boringSidebarMultilineRows: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
-  ),
+  boringSidebarMultilineRows: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   threadPopoutWindowsEnabled: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),

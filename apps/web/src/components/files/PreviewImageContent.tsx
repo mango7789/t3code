@@ -1,3 +1,4 @@
+import { useRegionComment } from "./RegionComment";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { MaximizeIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
@@ -17,6 +18,7 @@ export default function PreviewImageContent(props: {
   readonly onError?: (message: string) => void;
   readonly isLocalFile?: boolean;
 }) {
+  const comment = useRegionComment("image");
   const gt = useGT();
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const [error, setError] = useState<string | null>(null);
@@ -107,13 +109,17 @@ export default function PreviewImageContent(props: {
     );
   return (
     <>
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
+      <div
+        onKeyDown={comment.onKeyDown}
+        className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground"
+      >
         <span className="tabular-nums">
           {natural.width
             ? `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
             : gt`Loading image…`}
         </span>
         <div className="flex items-center gap-1">
+          {natural.width ? comment.action : null}
           <FileSurfaceAction
             label={gt`Zoom out`}
             disabled={!natural.width || scale <= 0.05}
@@ -145,7 +151,8 @@ export default function PreviewImageContent(props: {
           </FileSurfaceAction>
         </div>
       </div>
-      <div ref={ref} className="min-h-0 flex-1 overflow-auto">
+      {comment.editor}
+      <div data-region-boundary="" ref={ref} className="min-h-0 flex-1 overflow-auto">
         <div
           className="flex min-h-full min-w-full items-center justify-center p-4"
           style={{
@@ -153,49 +160,52 @@ export default function PreviewImageContent(props: {
             height: natural.height ? natural.height * scale + 32 : undefined,
           }}
         >
-          <button
-            type="button"
-            aria-label={gt`Zoom ${{ name: props.name }}`}
-            className="shrink-0 cursor-zoom-in"
-            onClick={() => setExpanded(true)}
-          >
-            <AttachmentImage
-              ref={cancelDetachedImage}
-              name={props.name}
-              mimeType={props.mimeType}
-              // A discarded render never mounts, so it cannot cancel a download it started.
-              src={viewport ? props.src : undefined}
-              allowLargeFile={allowLargeFile}
-              alt={props.name}
-              className="block max-w-none"
-              // A cached image has its natural size before onLoad runs, so it stays at 0x0 until the
-              // fit scale is known instead of painting at full size for a frame.
-              style={
-                natural.width
-                  ? { width: natural.width * scale, height: natural.height * scale }
-                  : { width: 0, height: 0 }
-              }
-              onLoad={(event) =>
-                setNatural({
-                  width: event.currentTarget.naturalWidth,
-                  height: event.currentTarget.naturalHeight,
-                  src: event.currentTarget.currentSrc,
-                })
-              }
-              onError={() => {
-                const message = gt`Unable to load image.`;
-                setError(message);
-                props.onError?.(message);
-              }}
-              onDecodeError={(cause) => {
-                const tooLarge = previewDownloadFailure(cause);
-                const message = previewErrorText(cause, gt`Unable to load image.`);
-                setDownloadTooLarge(tooLarge);
-                setError(message);
-                if (!tooLarge) props.onError?.(message);
-              }}
-            />
-          </button>
+          <div className="relative flex shrink-0">
+            <button
+              type="button"
+              aria-label={gt`Zoom ${{ name: props.name }}`}
+              className="shrink-0 cursor-zoom-in"
+              onClick={() => setExpanded(true)}
+            >
+              <AttachmentImage
+                ref={cancelDetachedImage}
+                name={props.name}
+                mimeType={props.mimeType}
+                // A discarded render never mounts, so it cannot cancel a download it started.
+                src={viewport ? props.src : undefined}
+                allowLargeFile={allowLargeFile}
+                alt={props.name}
+                className="block max-w-none"
+                // A cached image has its natural size before onLoad runs, so it stays at 0x0 until the
+                // fit scale is known instead of painting at full size for a frame.
+                style={
+                  natural.width
+                    ? { width: natural.width * scale, height: natural.height * scale }
+                    : { width: 0, height: 0 }
+                }
+                onLoad={(event) =>
+                  setNatural({
+                    width: event.currentTarget.naturalWidth,
+                    height: event.currentTarget.naturalHeight,
+                    src: event.currentTarget.currentSrc,
+                  })
+                }
+                onError={() => {
+                  const message = gt`Unable to load image.`;
+                  setError(message);
+                  props.onError?.(message);
+                }}
+                onDecodeError={(cause) => {
+                  const tooLarge = previewDownloadFailure(cause);
+                  const message = previewErrorText(cause, gt`Unable to load image.`);
+                  setDownloadTooLarge(tooLarge);
+                  setError(message);
+                  if (!tooLarge) props.onError?.(message);
+                }}
+              />
+            </button>
+            {natural.width ? comment.overlay(0) : null}
+          </div>
         </div>
       </div>
       {expanded ? (

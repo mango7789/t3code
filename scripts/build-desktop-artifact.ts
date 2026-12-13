@@ -2916,6 +2916,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac") {
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
+    if (
+      target === "zip" &&
+      !signed &&
+      (yield* Config.Boolean("T3CODE_DESKTOP_LOCAL_STORE").pipe(Config.withDefault(false)))
+    ) {
+      buildConfig.compression = "store";
+    }
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
@@ -3813,6 +3820,89 @@ export const validateLinuxPackagedPayload = Effect.fn(
   );
 });
 
+const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
+  root: string,
+  version: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const listing = yield* spawnAndCollectOutput(
+    ChildProcess.make(
+      "git",
+      [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+        "--",
+        "apps/web",
+        "apps/desktop",
+        "apps/server",
+        "packages",
+        "scripts",
+        "patches",
+        ":(top,glob)*",
+      ],
+      { cwd: root },
+    ),
+  ).pipe(Effect.scoped);
+  if (listing.exitCode !== 0) return null;
+  const env = Object.entries(process.env)
+    .filter(
+      ([key]) =>
+        /^(VITE_|T3CODE_|GITHUB_|VERCEL_|CLERK_|NODE_|SENTRY_)/.test(key) &&
+        key !== "T3CODE_DESKTOP_OUTPUT_DIR",
+    )
+    .sort(([a], [b]) => a.localeCompare(b));
+  const native = NodeCrypto.createHash("sha256").update(
+    [version, process.version, yield* HostProcess.Architecture, ...env.flat()].join("\0"),
+  );
+  const web = NodeCrypto.createHash("sha256");
+  const files = new Set(listing.stdout.split("\0").filter(Boolean));
+  for (const directory of ["", "apps/web", "apps/desktop", "apps/server"]) {
+    for (const name of yield* fs.readDirectory(path.join(root, directory))) {
+      if (name.startsWith(".env")) files.add(path.join(directory, name));
+    }
+  }
+  for (const file of [...files].sort()) {
+    if (file.endsWith(".md") && !file.includes("/")) continue;
+    const source = path.join(root, file);
+    if (!(yield* fs.exists(source))) continue;
+    const hash =
+      file.startsWith("apps/web/src/") || file.startsWith("apps/web/public/") ? web : native;
+    hash
+      .update(file)
+      .update("\0")
+      .update(
+        NodeCrypto.createHash("sha256")
+          .update(yield* fs.readFile(source))
+          .digest(),
+      );
+  }
+  return { native: native.digest("hex"), web: web.digest("hex") };
+});
+
+const localOutputHash = Effect.fn("localOutputHash")(function* (root: string, skipClient = false) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const hash = NodeCrypto.createHash("sha256");
+  for (const file of [...(yield* fs.readDirectory(root, { recursive: true }))].sort()) {
+    if (skipClient && file.startsWith("client/")) continue;
+    const source = path.join(root, file);
+    if ((yield* fs.stat(source)).type !== "File") continue;
+    hash
+      .update(file)
+      .update("\0")
+      .update(
+        NodeCrypto.createHash("sha256")
+          .update(yield* fs.readFile(source))
+          .digest(),
+      );
+  }
+  return hash.digest("hex");
+});
+
 const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
   options: ResolvedBuildOptions,
 ) {
@@ -3905,12 +3995,61 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     desktopResources: path.join(repoRoot, "apps/desktop/resources"),
     serverDist: path.join(repoRoot, "apps/server/dist"),
   };
-  const bundledClientEntry = path.join(distDirs.serverDist, "client/index.html");
+  const local =
+    !options.skipBuild &&
+    !options.signed &&
+    options.platform === "mac" &&
+    options.target === "zip" &&
+    (yield* Config.Boolean("T3CODE_DESKTOP_LOCAL_STORE").pipe(Config.withDefault(false)));
+  const webDist = path.join(repoRoot, "apps/web/dist");
+  const cacheDir = path.join(repoRoot, "node_modules/.cache");
+  const cacheFile = path.join(cacheDir, "desktop-local.sha256");
+  const fingerprint = localBundleFingerprint(repoRoot, appVersion).pipe(
+    Effect.orElseSucceed(() => null),
+  );
+  const inputs = local ? yield* fingerprint : null;
+  const outputKey = Effect.gen(function* () {
+    return [
+      inputs?.native,
+      yield* localOutputHash(distDirs.desktopDist),
+      yield* localOutputHash(distDirs.serverDist, true),
+      inputs?.web,
+      yield* localOutputHash(webDist),
+    ];
+  });
+  const mode = inputs
+    ? yield* Effect.gen(function* () {
+        const saved = (yield* fs.readFileString(cacheFile)).split("\n");
+        const current = yield* outputKey;
+        if (
+          saved.length !== current.length ||
+          current.slice(0, 3).some((key, i) => key !== saved[i])
+        )
+          return "full";
+        return current.every((key, i) => key === saved[i]) ? "reuse" : "web";
+      }).pipe(Effect.orElseSucceed(() => "full" as const))
+    : "full";
 
   if (!options.skipBuild) {
-    yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
-    yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose);
+    if (mode === "full") {
+      yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
+      yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose);
+    } else if (mode === "web") {
+      yield* Effect.log("[desktop-artifact] Reusing desktop/server, building web...");
+      yield* runCommand(
+        ChildProcess.make("vp", ["build"], {
+          cwd: path.join(repoRoot, "apps/web"),
+          env: { APP_VERSION: appVersion },
+          extendEnv: true,
+        }),
+        { label: "vp build", verbose: options.verbose },
+      ).pipe(Effect.scoped);
+    } else {
+      yield* Effect.log("[desktop-artifact] Reusing desktop/server/web artifacts.");
+    }
   }
+  const clientDir = inputs ? webDist : path.join(distDirs.serverDist, "client");
+  const bundledClientEntry = path.join(clientDir, "index.html");
 
   const requiredBuildInputs = [
     { artifact: "desktop-dist", artifactPath: distDirs.desktopDist },
@@ -3982,7 +4121,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);
-  yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
+  if (!inputs) yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
   yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
   yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
 
@@ -4012,7 +4151,29 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     );
   }
   if (options.platform !== "win") {
-    yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
+    const staged = path.join(stageAppDir, "apps/server/dist");
+    if (inputs) {
+      yield* fs.makeDirectory(staged, { recursive: true });
+      for (const entry of yield* fs.readDirectory(distDirs.serverDist)) {
+        if (entry !== "client")
+          yield* fs.copy(path.join(distDirs.serverDist, entry), path.join(staged, entry));
+      }
+      const client = path.join(staged, "client");
+      yield* fs.copy(webDist, client);
+      yield* applyWebBrandAssets(webAssetBrand, client);
+      yield* validateBundledClientAssets(client);
+      if (mode !== "reuse") {
+        const after = yield* fingerprint;
+        if (after?.native === inputs.native && after.web === inputs.web) {
+          yield* Effect.gen(function* () {
+            yield* fs.makeDirectory(cacheDir, { recursive: true });
+            yield* fs.writeFileString(cacheFile, (yield* outputKey).join("\n"));
+          }).pipe(Effect.catch(() => Effect.logWarning("Could not save local build cache")));
+        }
+      }
+    } else {
+      yield* fs.copy(distDirs.serverDist, staged);
+    }
   }
   yield* stageResourceMonitor({
     repoRoot,

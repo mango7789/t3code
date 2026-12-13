@@ -1,4 +1,5 @@
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
+import { useRegionComment } from "./RegionComment";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -53,6 +54,7 @@ export default function NotebookPreview(props: {
   readonly notebook: Extract<OfficeWorkerResult, { type: "notebook" }>;
   readonly sizeBytes?: number | undefined;
 }) {
+  const comment = useRegionComment("cell");
   const gt = useGT();
   const messages = useMessages();
   const locale = useFormattingLocale();
@@ -153,6 +155,7 @@ export default function NotebookPreview(props: {
       <FileSurfaceNotice>
         <T>Saved outputs only. Code is never executed.</T>
       </FileSurfaceNotice>
+      {comment.editor}
       <div
         ref={scroll}
         className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto"
@@ -171,8 +174,9 @@ export default function NotebookPreview(props: {
                 aria-label={gt`Cell ${{ number: String(index + 1) }}`}
                 className="min-w-0 overflow-hidden rounded-md border border-border/60"
               >
-                <div className="border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+                <div className="flex items-center justify-between border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
                   {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
+                  {comment.cell(index, cell.source)}
                 </div>
                 {cell.kind === "markdown" ? (
                   <ChatMarkdown

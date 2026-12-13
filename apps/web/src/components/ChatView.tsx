@@ -339,6 +339,7 @@ import {
   useReopenedRemoteTasks,
   useThreadCheckpointSummaries,
 } from "../state/entities";
+import { rememberThreadStatistics } from "../state/threadStatistics";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
 import {
@@ -710,13 +711,30 @@ export default function ChatView(props: ChatViewProps) {
   const activeProviderThread = serverProjection?.providerThreads.find(
     (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
   );
+  const retainedTurns = serverProjection ? keptProviderTurns(serverProjection) : [];
+  const lastCompletedTurn = activeProviderThread
+    ? retainedTurns.findLast(
+        (turn) =>
+          turn.providerThreadId === activeProviderThread.id &&
+          turn.status === "completed" &&
+          !turn.turnTokenUsage?.localCommand,
+      )
+    : undefined;
   const activeThreadLiveTokenUsage = latestProviderTurnTokenUsage(
-    serverProjection ? keptProviderTurns(serverProjection) : [],
+    retainedTurns,
     serverProjection,
     activeProviderThread,
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+  const needsStatistics = serverThreadShell !== null && !serverThreadShell.activityCounts;
+  const partialStatistics =
+    serverThreadHistory.hasMoreHistory || Boolean(serverThreadHistory.gaps?.length);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cache counts from an already open detail for servers without shell statistics.
+  useEffect(() => {
+    if (needsStatistics && routeThreadDetailRef && serverProjection)
+      rememberThreadStatistics(routeThreadDetailRef, serverProjection, partialStatistics);
+  }, [needsStatistics, routeThreadDetailRef, serverProjection, partialStatistics]);
   const hasDeferredTurnWork = serverVisibleTurnItems.some(
     (row) => row.item.deferredWork?.deferredTurn === true,
   );
@@ -4337,8 +4355,9 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
-                                contextUsedTokens={activeContextWindow?.usedTokens}
-                                contextMaxTokens={activeContextWindow?.maxTokens}
+                                lastCompletedTurn={lastCompletedTurn}
+                                recentTurns={retainedTurns}
+                                contextWindow={activeContextWindow}
                                 readPromptHistory={readPromptHistory}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState
