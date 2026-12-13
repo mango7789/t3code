@@ -405,6 +405,9 @@ const REVEAL_ROW_CLASS_NAME =
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
+const COMPLETED_SHELF_EXPANDED_KEY = "t3code:sidebar:completed-expanded";
+const COMPLETED_SHELF_INITIAL_COUNT = 10;
+const COMPLETED_SHELF_PAGE_COUNT = 10;
 
 const inboxReturns = createInboxReturnTracker();
 
@@ -523,11 +526,26 @@ function useSidebarThreads(input: {
     true,
     Schema.Boolean,
   );
-  const [completedShelfExpanded, setCompletedShelfExpanded] = useState(true);
+  const [completedShelfExpanded, setCompletedShelfExpanded] = useLocalStorage(
+    COMPLETED_SHELF_EXPANDED_KEY,
+    true,
+    Schema.Boolean,
+  );
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
   const [showAllFolderKeys, setShowAllFolderKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [completedTail, setCompletedTail] = useState({
+    scopeKey: projectScopeKey,
+    count: COMPLETED_SHELF_INITIAL_COUNT,
+  });
+  if (completedTail.scopeKey !== projectScopeKey) {
+    setCompletedTail({ scopeKey: projectScopeKey, count: COMPLETED_SHELF_INITIAL_COUNT });
+  }
+  const completedVisibleCount =
+    completedTail.scopeKey === projectScopeKey
+      ? completedTail.count
+      : COMPLETED_SHELF_INITIAL_COUNT;
   const [settledTail, setSettledTail] = useState({
     scopeKey: projectScopeKey,
     count: THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -584,14 +602,27 @@ function useSidebarThreads(input: {
     visibleSnoozedThreads,
     visibleWorkingThreads,
   } = shelves;
-  const unreadCompletedThreads = activeThreads.filter((thread) => hasUnseenCompletion(thread));
-  const unreadCompletedKeys = new Set(
-    unreadCompletedThreads.map((thread) => threadShellKey(thread)),
-  );
-  const folderActiveThreads =
-    unreadCompletedKeys.size === 0
+  const unreadActiveThreads = activeThreads.filter((thread) => hasUnseenCompletion(thread));
+  const unreadActiveKeys = new Set(unreadActiveThreads.map((thread) => threadShellKey(thread)));
+  const topWorkingThreads = [...workingThreads, ...unreadActiveThreads];
+  const visibleTopWorkingThreads = workingShelfExpanded
+    ? topWorkingThreads
+    : [
+        ...visibleWorkingThreads,
+        ...unreadActiveThreads.filter((thread) => threadShellKey(thread) === routeRowThreadKey),
+      ];
+  const completedThreads =
+    unreadActiveKeys.size === 0
       ? activeThreads
-      : activeThreads.filter((thread) => !unreadCompletedKeys.has(threadShellKey(thread)));
+      : activeThreads.filter((thread) => !unreadActiveKeys.has(threadShellKey(thread)));
+  const renderedCompletedThreads = completedShelfExpanded
+    ? completedThreads.slice(0, completedVisibleCount)
+    : EMPTY_THREADS;
+  const hiddenCompletedCount = Math.max(
+    0,
+    completedThreads.length - renderedCompletedThreads.length,
+  );
+  const folderActiveThreads = completedThreads;
   const projectFolders =
     folderGroups === null
       ? null
@@ -620,8 +651,7 @@ function useSidebarThreads(input: {
           };
         });
   const orderedThreads = [
-    ...visibleWorkingThreads,
-    ...(projectFolders !== null && completedShelfExpanded ? unreadCompletedThreads : []),
+    ...visibleTopWorkingThreads,
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
@@ -664,9 +694,18 @@ function useSidebarThreads(input: {
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
+    topWorkingThreads,
+    visibleTopWorkingThreads,
     completedShelfExpanded,
     toggleCompletedShelf: () => setCompletedShelfExpanded((value) => !value),
-    unreadCompletedThreads,
+    completedThreads,
+    renderedCompletedThreads,
+    hiddenCompletedCount,
+    showMoreCompleted: () =>
+      setCompletedTail((current) => ({
+        scopeKey: current.scopeKey,
+        count: current.count + COMPLETED_SHELF_PAGE_COUNT,
+      })),
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -1379,9 +1418,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    topWorkingThreads,
+    visibleTopWorkingThreads,
     completedShelfExpanded,
     toggleCompletedShelf,
-    unreadCompletedThreads,
+    completedThreads,
+    renderedCompletedThreads,
+    hiddenCompletedCount,
+    showMoreCompleted,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -2339,9 +2383,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       return [];
     }
     const items: SidebarListItem[] = [];
-    if (workingThreads.length > 0) {
+    if (topWorkingThreads.length > 0) {
       items.push({ kind: "marker", marker: "working-header" });
-      items.push(...rowsOf(visibleWorkingThreads, "working"));
+      items.push(...rowsOf(visibleTopWorkingThreads, "working"));
     }
     items.push({ kind: "marker", marker: "pinned-header" });
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
@@ -3743,28 +3787,39 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
+                      options?: {
+                        readonly keyPrefix?: string;
+                        readonly variant?: "slim";
+                        readonly disableSortable?: boolean;
+                      },
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
+                      const rowKey = options?.keyPrefix
+                        ? `${options.keyPrefix}${threadKey}`
+                        : threadKey;
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      const rowVariant = outline
-                        ? "outline"
-                        : folderRow
-                          ? folderRowsMultiline
-                            ? "folder-multiline"
-                            : "folder"
-                          : isCard
-                            ? "card"
-                            : "slim";
+                      const rowVariant =
+                        options?.variant ??
+                        (outline
+                          ? "outline"
+                          : folderRow
+                            ? folderRowsMultiline
+                              ? "folder-multiline"
+                              : "folder"
+                            : isCard
+                              ? "card"
+                              : "slim");
                       return (
                         <MemoSortableThreadRow
-                          key={threadKey}
-                          sortableId={threadKey}
+                          key={rowKey}
+                          sortableId={rowKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
+                            options?.disableSortable === true ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -3980,7 +4035,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (projectFolders !== null && item.marker === "active-placeholder") {
-                        if (unreadCompletedThreads.length > 0) {
+                        if (completedThreads.length > 0) {
                           items.push(
                             <li
                               key="completed-shelf-header"
@@ -3992,7 +4047,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 tone="muted"
                                 accessory={
                                   <span className="font-normal tabular-nums">
-                                    {unreadCompletedThreads.length}
+                                    {completedThreads.length}
                                   </span>
                                 }
                               >
@@ -4001,8 +4056,40 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             </li>,
                           );
                           if (completedShelfExpanded) {
-                            for (const thread of unreadCompletedThreads) {
-                              items.push(renderThreadRow(thread, "active"));
+                            for (const thread of renderedCompletedThreads) {
+                              items.push(
+                                renderThreadRow(thread, "active", undefined, {
+                                  keyPrefix: "completed:",
+                                  variant: "slim",
+                                  disableSortable: true,
+                                }),
+                              );
+                            }
+                            if (hiddenCompletedCount > 0) {
+                              const nextCount = Math.min(
+                                hiddenCompletedCount,
+                                COMPLETED_SHELF_PAGE_COUNT,
+                              );
+                              items.push(
+                                <li key="completed-shelf-more" className="list-none">
+                                  <button
+                                    type="button"
+                                    data-sidebar-row="completed:more"
+                                    data-sidebar-parent="shelf:completed"
+                                    onClick={showMoreCompleted}
+                                    className={REVEAL_ROW_CLASS_NAME}
+                                  >
+                                    <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
+                                    {gt`${plural(
+                                      { count: nextCount },
+                                      {
+                                        one: part`Show ${{ count: nextCount }} more`,
+                                        other: part`Show ${{ count: nextCount }} more`,
+                                      },
+                                    )}`}
+                                  </button>
+                                </li>,
+                              );
                             }
                           }
                         }
@@ -4105,7 +4192,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key="working-shelf-header"
                               marker="working-header"
                               label={gt({ context: "sidebar section" })`Working`}
-                              count={workingThreads.length}
+                              count={topWorkingThreads.length}
                               toggle={{
                                 expanded: workingShelfExpanded,
                                 onToggle: toggleWorkingShelf,
