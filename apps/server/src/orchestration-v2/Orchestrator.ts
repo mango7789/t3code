@@ -16456,6 +16456,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !taskFolder.projectIsWorktree &&
         projection.checkpointScopes.some(
           (scope) =>
+            scope.parentScopeId === targetCheckpoint.scopeId &&
             typeof scope.repositoryPath === "string" &&
             repositoryRewindCheckpoint(
               projection.checkpoints.filter((candidate) => candidate.scopeId === scope.id),
