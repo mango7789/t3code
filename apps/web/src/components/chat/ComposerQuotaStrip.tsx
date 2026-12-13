@@ -39,15 +39,21 @@ function windowMatchesSelectedModel(
 }
 
 function quotaToneClass(remainingPct: number): string {
-  if (remainingPct <= 10) return "text-destructive";
-  if (remainingPct <= 25) return "text-warning";
+  if (remainingPct <= 20) return "text-destructive";
+  if (remainingPct <= 50) return "text-warning";
   return "text-success";
 }
 
 function contextToneClass(usedPct: number): string {
-  if (usedPct >= 80) return "text-destructive";
-  if (usedPct >= 60) return "text-warning";
+  if (usedPct >= 70) return "text-destructive";
+  if (usedPct >= 50) return "text-warning";
   return "text-muted-foreground/80";
+}
+
+function contextTextToneClass(usedPct: number): string {
+  if (usedPct >= 70) return "font-medium text-destructive";
+  if (usedPct >= 50) return "font-medium text-warning";
+  return "text-muted-foreground";
 }
 
 function SingleRing({
@@ -100,11 +106,11 @@ function ConcentricRing({
   readonly outerPct: number;
   readonly innerPct: number | null;
 }) {
-  const outerR = 6.5;
+  const outerR = 6.8;
   const outerC = 2 * Math.PI * outerR;
   const outerDash = outerC * (1 - Math.max(0, Math.min(100, outerPct)) / 100);
 
-  const innerR = 3.6;
+  const innerR = 3.2;
   const innerC = 2 * Math.PI * innerR;
   const innerDash =
     innerPct === null ? innerC : innerC * (1 - Math.max(0, Math.min(100, innerPct)) / 100);
@@ -241,22 +247,17 @@ export function ComposerQuotaStrip({
   return (
     <div
       data-composer-quota-strip="true"
-      className="hidden sm:flex shrink-0 items-center gap-3 text-xs leading-none select-none"
+      className="ms-2 hidden sm:flex shrink-0 items-center gap-5 text-xs leading-none select-none"
     >
       {contextInfo ? (
         <Tooltip>
           <TooltipTrigger
             render={
-              <span className="inline-flex cursor-default items-center gap-1.5 text-muted-foreground" />
+              <span className="inline-flex cursor-default items-center gap-2 text-muted-foreground" />
             }
           >
             <SingleRing percent={contextInfo.pct} colorClass={contextToneClass(contextInfo.pct)} />
-            <span
-              className={cn(
-                "tabular-nums",
-                contextInfo.pct >= 80 && "font-medium text-destructive",
-              )}
-            >
+            <span className={cn("tabular-nums", contextTextToneClass(contextInfo.pct))}>
               {contextInfo.label}
             </span>
           </TooltipTrigger>
@@ -270,7 +271,7 @@ export function ComposerQuotaStrip({
             render={
               <Link
                 to="/usage"
-                className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
+                className="inline-flex items-center gap-2 rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
               />
             }
           >
