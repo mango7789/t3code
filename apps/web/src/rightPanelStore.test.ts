@@ -343,6 +343,23 @@ describe("rightPanelStore", () => {
     expect(activePanel()).toBeNull();
   });
 
+  it("restores explicitly opened details without opening them for other threads", async () => {
+    const inline = (ref: typeof refA) =>
+      selectThreadPanelOpen(
+        useRightPanelStore.getState().threadPanelVisibilityByThreadKey,
+        ref,
+        "inline",
+      );
+    expect(inline(refA)).toBe(false);
+    useRightPanelStore.getState().toggleThreadPanel(refA, "inline");
+    await reloadRightPanelStore();
+    expect(inline(refA)).toBe(true);
+    expect(inline(refB)).toBe(false);
+    useRightPanelStore.getState().toggleThreadPanel(refA, "inline");
+    await reloadRightPanelStore();
+    expect(inline(refA)).toBe(false);
+  });
+
   it("closes an open thread details popover when opening a thread tab while the panel is open", () => {
     const store = useRightPanelStore.getState();
     const popoverOpen = () =>

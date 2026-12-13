@@ -41,6 +41,7 @@ export interface RunSshCommandOptions extends SshAuthOptions {
   readonly timeoutMs?: number;
   /** Keep the end of long failed-command stdout, where the final cause usually is. */
   readonly keepErrorOutputTail?: boolean;
+  readonly privateOutput?: boolean;
 }
 
 function parseSshConfigOutput(stdout: string): Map<string, string> {
@@ -338,7 +339,9 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
 
   const { stdout, stderr } = output;
   if (exitCode !== 0) {
-    const diagnosticStdout = redactSshErrorOutput(stdout, input.keepErrorOutputTail);
+    const diagnosticStdout = input.privateOutput
+      ? ""
+      : redactSshErrorOutput(stdout, input.keepErrorOutputTail);
     yield* Effect.logWarning("ssh.command.failed", {
       ...sshTargetLogFields(target),
       command: ["ssh", ...args],
@@ -391,7 +394,9 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
         onSome: Effect.succeed,
         // The enclosing operation owns the span for this inline handler.
         onNone: Effect.fnUntraced(function* () {
-          const diagnosticStdout = redactSshErrorOutput(output.stdout, input.keepErrorOutputTail);
+          const diagnosticStdout = input.privateOutput
+            ? ""
+            : redactSshErrorOutput(output.stdout, input.keepErrorOutputTail);
           const { stderr } = output;
           yield* Effect.logWarning("ssh.command.timedOut", {
             ...sshTargetLogFields(target),

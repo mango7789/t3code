@@ -143,6 +143,7 @@ import {
   normalizeMarkdownLinkHrefKey,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
+  sshFileCandidate,
   rewriteMarkdownFileUriHref,
   type MarkdownFileLinkMeta,
 } from "../markdown-links";
@@ -242,6 +243,7 @@ import {
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
+import { SshFileLink } from "./chat/SshFileLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
@@ -1088,6 +1090,35 @@ function useChatMarkdownState(
     // A link's own descriptive label, which then renders as the link instead of a chip.
     linkLabel?: ReactNode,
   ) => {
+    const label = fileLinkLabel(
+      {
+        path: fileLinkMeta.filePath,
+        ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
+        ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
+        ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
+      },
+      fileLinkParentSuffixByPath,
+    );
+    const ssh =
+      isClientHost && canUseShellActions && threadRef && window.desktopBridge?.previewSshFile
+        ? sshFileCandidate(fileLinkMeta.filePath, cwd)
+        : null;
+    if (ssh && threadRef) {
+      return (
+        <SshFileLink
+          meta={fileLinkMeta}
+          localPath={ssh.localPath}
+          label={label}
+          threadRef={threadRef}
+          spoken={spoken}
+          copyMarkdown={copyMarkdown}
+          theme={resolvedTheme}
+          onLocal={(path) => openFileInPanel(fileLinkMeta, path)}
+        >
+          {linkLabel}
+        </SshFileLink>
+      );
+    }
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
         meta: fileLinkMeta,
@@ -1124,15 +1155,7 @@ function useChatMarkdownState(
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         line={fileLinkMeta.line}
-        label={fileLinkLabel(
-          {
-            path: fileLinkMeta.filePath,
-            ...(fileLinkMeta.line !== undefined ? { line: fileLinkMeta.line } : {}),
-            ...(fileLinkMeta.column !== undefined ? { column: fileLinkMeta.column } : {}),
-            ...(fileLinkMeta.endLine !== undefined ? { endLine: fileLinkMeta.endLine } : {}),
-          },
-          fileLinkParentSuffixByPath,
-        )}
+        label={label}
         spoken={spoken}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}

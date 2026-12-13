@@ -9,9 +9,9 @@ const tones = {
 } as const;
 
 const shelfTones = {
-  working: "border-info/25 bg-info/12 text-info-foreground hover:bg-info/18",
-  completed: "border-success/25 bg-success/12 text-success-foreground hover:bg-success/18",
-  snoozed: "border-warning/25 bg-warning/12 text-warning-foreground hover:bg-warning/18",
+  working: "border-info/40 bg-info/20 text-info-foreground hover:bg-info/26",
+  completed: "border-success/40 bg-success/20 text-success-foreground hover:bg-success/26",
+  snoozed: "border-warning/40 bg-warning/20 text-warning-foreground hover:bg-warning/26",
   settled:
     "border-sidebar-border/60 bg-muted/75 text-sidebar-muted-foreground hover:bg-sidebar-row-hover",
 } as const;

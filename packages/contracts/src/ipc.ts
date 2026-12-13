@@ -1123,6 +1123,18 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopSshFilePreviewSchema = Schema.NullOr(
+  Schema.Union([
+    Schema.Struct({ kind: Schema.Literal("local") }),
+    Schema.Struct({ kind: Schema.Literal("file"), host: Schema.String, text: Schema.String }),
+    Schema.Struct({
+      kind: Schema.Literal("error"),
+      code: Schema.Literals(["no-hosts", "read-failed", "document-too-large", "text-binary"]),
+    }),
+  ]),
+);
+export type DesktopSshFilePreview = typeof DesktopSshFilePreviewSchema.Type;
+
 export interface DesktopBridge {
   isCustomFrontend?: () => boolean;
   restoreBundledFrontend?: () => Promise<void>;
@@ -1175,6 +1187,7 @@ export interface DesktopBridge {
   setClientSettings: (settings: ClientSettings) => Promise<void>;
   getConnectionCatalog: () => Promise<string | null>;
   setConnectionCatalog: (catalog: string, sshTunnelClaim?: string) => Promise<boolean>;
+  previewSshFile?: (path: string, localPath: string | null) => Promise<DesktopSshFilePreview>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;
   requestSnapShotPermissions: (includeAccessibility: boolean) => Promise<void>;

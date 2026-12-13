@@ -10,6 +10,7 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { Link } from "@tanstack/react-router";
+import { memo } from "react";
 import { useGT } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
@@ -173,27 +174,29 @@ function ConcentricRing({
   );
 }
 
-export function ComposerQuotaStrip({
+export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
   providerStatuses,
   selectedInstanceId,
   selectedModel,
-  contextWindow,
+  usedTokens,
+  maxTokens,
 }: {
   readonly providerStatuses: readonly ServerProvider[];
   readonly selectedInstanceId: ProviderInstanceId | null;
   readonly selectedModel: string | null;
-  readonly contextWindow: ContextWindowSnapshot | null;
+  readonly usedTokens: ContextWindowSnapshot["usedTokens"] | undefined;
+  readonly maxTokens: ContextWindowSnapshot["maxTokens"] | undefined;
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
   const showUsed = useClientSettings((s) => s.usageLimitsShowUsed);
 
   const contextInfo = (() => {
-    if (!contextWindow || !contextWindow.maxTokens || contextWindow.maxTokens <= 0) return null;
-    const rawPct = (contextWindow.usedTokens / contextWindow.maxTokens) * 100;
+    if (usedTokens === undefined || !maxTokens || maxTokens <= 0) return null;
+    const rawPct = (usedTokens / maxTokens) * 100;
     const pct = Math.max(0, Math.min(100, rawPct));
-    const usedText = formatContextWindowTokens(contextWindow.usedTokens, locale);
-    const maxText = formatContextWindowTokens(contextWindow.maxTokens, locale);
+    const usedText = formatContextWindowTokens(usedTokens, locale);
+    const maxText = formatContextWindowTokens(maxTokens, locale);
     return {
       pct,
       label: `${pct.toFixed(1)}%`,
@@ -320,4 +323,4 @@ export function ComposerQuotaStrip({
       </div>
     </TooltipProvider>
   );
-}
+});

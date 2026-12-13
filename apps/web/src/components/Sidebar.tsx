@@ -44,7 +44,6 @@ import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import {
   deriveThreadListShelves,
   partitionThreadList,
-  PROJECT_FOLDER_PREVIEW_COUNT,
   resolveOlderSettledScopes,
   searchThreadList,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -401,7 +400,7 @@ const EMPTY_THREADS: readonly EnvironmentThreadShell[] = [];
 const EMPTY_DRAFT_IDS: readonly DraftId[] = [];
 
 const REVEAL_ROW_CLASS_NAME =
-  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground aria-disabled:cursor-default";
+  "flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:cursor-default";
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
@@ -463,13 +462,51 @@ function resolveDraggedSettledOrder(
   ]).map(threadShellKey);
 }
 
-function routeThreadOnly(
+function splitActiveThreads(
+  active: readonly EnvironmentThreadShell[],
+  working: readonly EnvironmentThreadShell[],
+  enabled: boolean,
+  reading: ScopedThreadRef | null,
+) {
+  const belongsInWorking = (thread: EnvironmentThreadShell) =>
+    thread.hasPendingUserInput ||
+    thread.hasPendingApprovals ||
+    thread.pendingSubagentRequest != null ||
+    (thread.pendingGuestMessageCount ?? 0) > 0 ||
+    (thread.interactionMode === "plan" && thread.hasActionableProposedPlan) ||
+    (thread.group != null && isThreadWorking(thread)) ||
+    (thread.pendingBackgroundTasks?.length ?? 0) > 0 ||
+    (reading !== null &&
+      thread.id === reading.threadId &&
+      thread.environmentId === reading.environmentId) ||
+    hasUnseenCompletion(thread);
+  const firstWorking = enabled ? active.findIndex(belongsInWorking) : -1;
+  if (firstWorking < 0) return { topWorkingThreads: working, completedThreads: active };
+  const topWorkingThreads = [...working, active[firstWorking]!];
+  const completedThreads = active.slice(0, firstWorking);
+  for (let i = firstWorking + 1; i < active.length; i++) {
+    const thread = active[i]!;
+    if (belongsInWorking(thread)) topWorkingThreads.push(thread);
+    else completedThreads.push(thread);
+  }
+  return { topWorkingThreads, completedThreads };
+}
+
+function completedPage(
   threads: readonly EnvironmentThreadShell[],
-  routeThreadKey: string | null,
-): readonly EnvironmentThreadShell[] {
-  if (routeThreadKey === null) return EMPTY_THREADS;
-  const routeThread = threads.find((thread) => threadShellKey(thread) === routeThreadKey);
-  return routeThread === undefined ? EMPTY_THREADS : [routeThread];
+  limit: number,
+  route: ScopedThreadRef | null,
+) {
+  if (threads.length <= limit) return threads;
+  const page = threads.slice(0, limit);
+  // Keep a search result visible without mounting every earlier page.
+  if (route) {
+    const current = threads.find(
+      (thread) => thread.id === route.threadId && thread.environmentId === route.environmentId,
+    );
+    if (current && !page.includes(current)) page.push(current);
+  }
+  return page;
 }
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
@@ -595,55 +632,78 @@ function useSidebarThreads(input: {
     unloadedSettledCount: olderSettledShelf.unloadedCount(partition.visibleThreads),
   });
   useOlderSettledShelfGrowth(olderSettledShelf, shelves.listedSettledThreads);
-  const {
-    settledCount,
-    hiddenSettledCount,
-    renderedSettledThreads,
-    visibleSnoozedThreads,
-    visibleWorkingThreads,
-  } = shelves;
-  const unreadActiveThreads = activeThreads.filter((thread) => hasUnseenCompletion(thread));
-  const unreadActiveKeys = new Set(unreadActiveThreads.map((thread) => threadShellKey(thread)));
-  const topWorkingThreads = [...workingThreads, ...unreadActiveThreads];
+  const { settledCount, hiddenSettledCount, renderedSettledThreads, visibleSnoozedThreads } =
+    shelves;
+  // Opening a result marks it read before the user leaves the page. Only retain rows already in Working.
+  const [previousWorkingKeys, setPreviousWorkingKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const completedRoute =
+    routeRowThreadKey === null ? null : parseScopedThreadKey(routeRowThreadKey);
+  const { topWorkingThreads, completedThreads } = splitActiveThreads(
+    activeThreads,
+    workingThreads,
+    workingShelfEnabled,
+    routeRowThreadKey !== null && previousWorkingKeys.has(routeRowThreadKey)
+      ? completedRoute
+      : null,
+  );
+  if (
+    previousWorkingKeys.size !== topWorkingThreads.length ||
+    topWorkingThreads.some((thread) => !previousWorkingKeys.has(threadShellKey(thread)))
+  ) {
+    setPreviousWorkingKeys(new Set(topWorkingThreads.map(threadShellKey)));
+  }
   const visibleTopWorkingThreads = workingShelfExpanded ? topWorkingThreads : EMPTY_THREADS;
-  const completedThreads =
-    unreadActiveKeys.size === 0
-      ? activeThreads
-      : activeThreads.filter((thread) => !unreadActiveKeys.has(threadShellKey(thread)));
-  const renderedCompletedThreads = completedShelfExpanded
-    ? completedThreads.slice(0, completedVisibleCount)
-    : EMPTY_THREADS;
-  const hiddenCompletedCount = completedShelfExpanded
-    ? Math.max(0, completedThreads.length - renderedCompletedThreads.length)
-    : 0;
-  const folderActiveThreads = completedThreads;
+  const renderedCompletedThreads =
+    folderGroups !== null || !completedShelfExpanded
+      ? EMPTY_THREADS
+      : completedPage(completedThreads, completedVisibleCount, completedRoute);
+  const hiddenCompletedCount =
+    folderGroups === null && completedShelfExpanded
+      ? completedThreads.length - renderedCompletedThreads.length
+      : 0;
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, folderActiveThreads, keepEmpty).map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
-          );
-          const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
-          // A closed folder previews nothing; either way the open thread stays listed.
-          const previewCount = collapsed ? 0 : PROJECT_FOLDER_PREVIEW_COUNT;
-          const tail = folder.threads.slice(previewCount);
-          const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
-          const listsAll = showAll || hidden.length === 0;
-          return {
-            group: folder.group,
-            collapsed,
-            threads: listsAll
-              ? folder.threads
-              : [
-                  ...folder.threads.slice(0, previewCount),
-                  ...routeThreadOnly(tail, routeRowThreadKey),
-                ],
-            hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
-            canShowLess: showAll && hidden.length > 0,
-          };
-        });
+      : !completedShelfExpanded && completedThreads.length > 0
+        ? []
+        : groupSidebarThreadsByProject(folderGroups, completedThreads, keepEmpty).map((folder) => {
+            const collapsed = !resolveProjectExpanded(
+              projectExpandedById,
+              sidebarFolderExpansionKeys(folder.group),
+            );
+            if (collapsed) {
+              return {
+                group: folder.group,
+                collapsed,
+                containsCurrent:
+                  completedRoute !== null &&
+                  folder.threads.some(
+                    (thread) =>
+                      thread.id === completedRoute.threadId &&
+                      thread.environmentId === completedRoute.environmentId,
+                  ),
+                threads: EMPTY_THREADS,
+                hiddenThreads: folder.threads,
+                canShowLess: false,
+              };
+            }
+            const showAll = showAllFolderKeys.has(folder.group.projectKey);
+            const previewCount = COMPLETED_SHELF_INITIAL_COUNT;
+            const preview = completedPage(folder.threads, previewCount, completedRoute);
+            const hasMore = preview.length < folder.threads.length;
+            const hidden = !showAll && hasMore ? folder.threads.slice(previewCount) : EMPTY_THREADS;
+            const extra = preview[previewCount];
+            return {
+              group: folder.group,
+              collapsed,
+              containsCurrent: false,
+              threads: showAll ? folder.threads : preview,
+              hiddenThreads: extra ? hidden.filter((thread) => thread !== extra) : hidden,
+              canShowLess: showAll && hasMore,
+            };
+          });
   const orderedThreads = [
     ...visibleTopWorkingThreads,
     ...pinnedThreads,
@@ -690,16 +750,29 @@ function useSidebarThreads(input: {
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     topWorkingThreads,
     visibleTopWorkingThreads,
+    workingShelfEnabled,
+    completedVisibleCount,
     completedShelfExpanded,
     toggleCompletedShelf: () => setCompletedShelfExpanded((value) => !value),
     completedThreads,
     renderedCompletedThreads,
     hiddenCompletedCount,
-    showMoreCompleted: () =>
-      setCompletedTail((current) => ({
-        scopeKey: current.scopeKey,
-        count: current.count + COMPLETED_SHELF_PAGE_COUNT,
-      })),
+    canShowLessCompleted:
+      completedVisibleCount > COMPLETED_SHELF_INITIAL_COUNT &&
+      renderedCompletedThreads.length > COMPLETED_SHELF_INITIAL_COUNT,
+    showLessCompleted: () =>
+      setCompletedTail({ scopeKey: projectScopeKey, count: COMPLETED_SHELF_INITIAL_COUNT }),
+    showMoreCompleted: () => {
+      const extra = renderedCompletedThreads[completedVisibleCount];
+      const nextLimit = completedVisibleCount + COMPLETED_SHELF_PAGE_COUNT;
+      const includesExtra =
+        extra !== undefined &&
+        completedThreads.slice(completedVisibleCount, nextLimit).includes(extra);
+      setCompletedTail({
+        scopeKey: projectScopeKey,
+        count: includesExtra ? nextLimit + 1 : nextLimit,
+      });
+    },
     projectFolders,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -713,7 +786,6 @@ function useSidebarThreads(input: {
       }),
     renderedSettledThreads,
     visibleSnoozedThreads,
-    visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
     settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
@@ -1414,18 +1486,21 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleWorkingShelf,
     topWorkingThreads,
     visibleTopWorkingThreads,
+    workingShelfEnabled,
+    completedVisibleCount,
     completedShelfExpanded,
     toggleCompletedShelf,
     completedThreads,
     renderedCompletedThreads,
     hiddenCompletedCount,
     showMoreCompleted,
+    showLessCompleted,
+    canShowLessCompleted,
     projectFolders,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
     visibleSnoozedThreads,
-    visibleWorkingThreads,
     orderedThreadKeys: allOrderedThreadKeys,
     threadByKey,
     settledThreadKeys,
@@ -1460,8 +1535,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     useSidebarOutlines({
       sections: [
         ["pinned", pinnedThreads],
-        ["active", projectFolders === null ? activeThreads : []],
-        ["working", workingShelfExpanded ? visibleWorkingThreads : []],
+        ["active", renderedCompletedThreads],
+        ["working", visibleTopWorkingThreads],
         ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
         ["settled", settledShelfExpanded ? renderedSettledThreads : []],
       ],
@@ -2359,8 +2434,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             key,
             section,
             group,
-            // A collapsed group keeps the open thread's row, so the user can see where they are.
-            ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+            ...(outline.collapsed ? { hidden: true } : {}),
           },
         ];
       });
@@ -2385,12 +2459,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const pinnedRows = rowsOf(pinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
-    const activeRows = rowsOf(
-      projectFolders === null ? renderedCompletedThreads : activeThreads,
-      "active",
-    );
     items.push({ kind: "marker", marker: "active-placeholder" });
-    items.push(...activeRows);
+    items.push(...rowsOf(renderedCompletedThreads, "active"));
     if (snoozedThreads.length > 0) {
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
@@ -2449,6 +2519,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Cache on both fields so layout-key changes trigger the effect even when animate is unchanged.
   const listMotionPass = { layoutKey: listMotionLayoutKey, animate: listMotionAnimate };
   const shelfLayoutKey = [
+    projectFolders?.map((folder) => (folder.collapsed ? "1" : "0")).join(""),
+    completedVisibleCount,
+    completedShelfExpanded,
     workingShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
@@ -3784,39 +3857,28 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       section: SidebarSection,
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
-                      options?: {
-                        readonly keyPrefix?: string;
-                        readonly variant?: "slim";
-                        readonly disableSortable?: boolean;
-                      },
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
-                      const rowKey = options?.keyPrefix
-                        ? `${options.keyPrefix}${threadKey}`
-                        : threadKey;
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const outline = outlines.get(threadKey);
-                      const rowVariant =
-                        options?.variant ??
-                        (outline
-                          ? "outline"
-                          : folderRow
-                            ? folderRowsMultiline
-                              ? "folder-multiline"
-                              : "folder"
-                            : isCard
-                              ? "card"
-                              : "slim");
+                      const rowVariant = outline
+                        ? "outline"
+                        : folderRow
+                          ? folderRowsMultiline
+                            ? "folder-multiline"
+                            : "folder"
+                          : isCard
+                            ? "card"
+                            : "slim";
                       return (
                         <MemoSortableThreadRow
-                          key={rowKey}
-                          sortableId={rowKey}
+                          key={threadKey}
+                          sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={
-                            options?.disableSortable === true ||
                             renamingThreadKey === threadKey ||
                             !draggableThreadKeys.has(threadKey) ||
                             optimisticDrop !== null
@@ -3839,9 +3901,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           navigationParent={
                             outline?.id ??
                             folderRow ??
-                            (section === "working" || section === "snoozed" || section === "settled"
-                              ? `shelf:${section}`
-                              : undefined)
+                            (section === "active"
+                              ? "shelf:completed"
+                              : section === "working" ||
+                                  section === "snoozed" ||
+                                  section === "settled"
+                                ? `shelf:${section}`
+                                : undefined)
                           }
                           variantAction={
                             section === "snoozed"
@@ -4025,78 +4091,44 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         continue;
                       }
                       if (item.kind === "thread") {
-                        // Folders draw active rows in their own place below.
-                        if (projectFolders !== null && item.section === "active") continue;
                         if (!item.hidden)
                           items.push(renderThreadRow(threadByKey.get(item.key)!, item.section));
                         continue;
                       }
-                      if (projectFolders !== null && item.marker === "active-placeholder") {
-                        if (completedThreads.length > 0) {
-                          items.push(
-                            <li
-                              key="completed-shelf-header"
-                              className="relative mx-0.5 mt-2.5 mb-1 h-8 list-none"
+                      if (item.marker === "active-placeholder" && completedThreads.length > 0) {
+                        items.push(
+                          <li
+                            key="completed-shelf-header"
+                            data-thread-selection-safe
+                            className="relative mx-0.5 mt-2.5 mb-1 h-8 list-none"
+                          >
+                            <CollapsibleSectionHeader
+                              data-sidebar-row="shelf:completed"
+                              data-testid="sidebar-completed-shelf-toggle"
+                              onClick={toggleCompletedShelf}
+                              expanded={completedShelfExpanded}
+                              variant="shelf"
+                              shelfTone="completed"
+                              leading={
+                                <span
+                                  aria-hidden
+                                  className="size-2 shrink-0 rounded-full bg-success"
+                                />
+                              }
+                              accessory={
+                                <span className="rounded-full bg-success/15 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-success-foreground">
+                                  {completedThreads.length}
+                                </span>
+                              }
                             >
-                              <CollapsibleSectionHeader
-                                onClick={toggleCompletedShelf}
-                                expanded={completedShelfExpanded}
-                                variant="shelf"
-                                shelfTone="completed"
-                                leading={
-                                  <span
-                                    aria-hidden
-                                    className="size-2 shrink-0 rounded-full bg-success"
-                                  />
-                                }
-                                accessory={
-                                  <span className="rounded-full bg-success/15 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-success-foreground">
-                                    {completedThreads.length}
-                                  </span>
-                                }
-                              >
-                                {gt({ context: "subagent status" })`Completed`}
-                              </CollapsibleSectionHeader>
-                            </li>,
-                          );
-                          if (completedShelfExpanded) {
-                            for (const thread of renderedCompletedThreads) {
-                              items.push(
-                                renderThreadRow(thread, "active", undefined, {
-                                  keyPrefix: "completed:",
-                                  variant: "slim",
-                                  disableSortable: true,
-                                }),
-                              );
-                            }
-                            if (hiddenCompletedCount > 0) {
-                              const nextCount = Math.min(
-                                hiddenCompletedCount,
-                                COMPLETED_SHELF_PAGE_COUNT,
-                              );
-                              items.push(
-                                <li key="completed-shelf-more" className="list-none">
-                                  <button
-                                    type="button"
-                                    data-sidebar-row="completed:more"
-                                    data-sidebar-parent="shelf:completed"
-                                    onClick={showMoreCompleted}
-                                    className={REVEAL_ROW_CLASS_NAME}
-                                  >
-                                    <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-                                    {gt`${plural(
-                                      { count: nextCount },
-                                      {
-                                        one: part`Show ${{ count: nextCount }} more`,
-                                        other: part`Show ${{ count: nextCount }} more`,
-                                      },
-                                    )}`}
-                                  </button>
-                                </li>,
-                              );
-                            }
-                          }
-                        }
+                              {workingShelfEnabled
+                                ? gt({ context: "subagent status" })`Completed`
+                                : gt({ context: "sidebar section" })`Active`}
+                            </CollapsibleSectionHeader>
+                          </li>,
+                        );
+                      }
+                      if (projectFolders !== null && item.marker === "active-placeholder") {
                         for (const folder of projectFolders) {
                           const folderRow = sidebarFolderRowId(folder.group.projectKey);
                           const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
@@ -4105,6 +4137,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               key={`project-folder:${folder.group.projectKey}`}
                               group={folder.group}
                               collapsed={folder.collapsed}
+                              containsCurrent={folder.containsCurrent}
+                              parentRow={
+                                completedThreads.length > 0 ? "shelf:completed" : undefined
+                              }
                               hiddenThreads={folder.hiddenThreads}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
@@ -4149,6 +4185,60 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         continue;
                       }
+                      if (
+                        (item.marker === "snoozed-header" ||
+                          (item.marker === "settled-header" && snoozedThreads.length === 0)) &&
+                        (hiddenCompletedCount > 0 || canShowLessCompleted)
+                      ) {
+                        const nextCount = Math.min(
+                          hiddenCompletedCount,
+                          COMPLETED_SHELF_PAGE_COUNT,
+                        );
+                        items.push(
+                          <li key="completed-shelf-more" className="flex list-none">
+                            {nextCount > 0 ? (
+                              <button
+                                type="button"
+                                data-sidebar-row="completed:more"
+                                data-sidebar-parent="shelf:completed"
+                                onClick={showMoreCompleted}
+                                className={REVEAL_ROW_CLASS_NAME}
+                              >
+                                <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
+                                {gt`${plural(
+                                  { count: nextCount },
+                                  {
+                                    one: part`Show ${{ count: nextCount }} more`,
+                                    other: part`Show ${{ count: nextCount }} more`,
+                                  },
+                                )}`}
+                              </button>
+                            ) : null}
+                            {canShowLessCompleted ? (
+                              <button
+                                type="button"
+                                data-sidebar-row="completed:less"
+                                data-sidebar-parent="shelf:completed"
+                                onClick={() => {
+                                  showLessCompleted();
+                                  sidebarContentRef.current
+                                    ?.querySelector<HTMLElement>(
+                                      '[data-sidebar-row="shelf:completed"]',
+                                    )
+                                    ?.focus();
+                                }}
+                                className={REVEAL_ROW_CLASS_NAME}
+                              >
+                                <ChevronDownIcon
+                                  aria-hidden
+                                  className="size-4 shrink-0 rotate-180"
+                                />
+                                {gt`Show less`}
+                              </button>
+                            ) : null}
+                          </li>,
+                        );
+                      }
                       switch (item.marker) {
                         case "pinned-header":
                           items.push(
@@ -4173,34 +4263,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           break;
                         case "active-placeholder":
-                          if (completedThreads.length > 0) {
-                            items.push(
-                              <li
-                                key="completed-shelf-header"
-                                className="relative mx-0.5 mt-2.5 mb-1 h-8 list-none"
-                              >
-                                <CollapsibleSectionHeader
-                                  onClick={toggleCompletedShelf}
-                                  expanded={completedShelfExpanded}
-                                  variant="shelf"
-                                  shelfTone="completed"
-                                  leading={
-                                    <span
-                                      aria-hidden
-                                      className="size-2 shrink-0 rounded-full bg-success"
-                                    />
-                                  }
-                                  accessory={
-                                    <span className="rounded-full bg-success/15 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-success-foreground">
-                                      {completedThreads.length}
-                                    </span>
-                                  }
-                                >
-                                  {gt({ context: "subagent status" })`Completed`}
-                                </CollapsibleSectionHeader>
-                              </li>,
-                            );
-                          }
                           items.push(
                             <SidebarSectionPlaceholder
                               key="active-placeholder"
@@ -4233,36 +4295,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           break;
                         case "snoozed-header":
-                          if (
-                            projectFolders === null &&
-                            completedShelfExpanded &&
-                            hiddenCompletedCount > 0
-                          ) {
-                            const nextCount = Math.min(
-                              hiddenCompletedCount,
-                              COMPLETED_SHELF_PAGE_COUNT,
-                            );
-                            items.push(
-                              <li key="completed-shelf-more" className="list-none">
-                                <button
-                                  type="button"
-                                  data-sidebar-row="completed:more"
-                                  data-sidebar-parent="shelf:completed"
-                                  onClick={showMoreCompleted}
-                                  className={REVEAL_ROW_CLASS_NAME}
-                                >
-                                  <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-                                  {gt`${plural(
-                                    { count: nextCount },
-                                    {
-                                      one: part`Show ${{ count: nextCount }} more`,
-                                      other: part`Show ${{ count: nextCount }} more`,
-                                    },
-                                  )}`}
-                                </button>
-                              </li>,
-                            );
-                          }
                           items.push(
                             <SidebarSectionHeader
                               key="snoozed-shelf-header"
@@ -4278,37 +4310,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                           break;
                         case "settled-header":
-                          if (
-                            projectFolders === null &&
-                            snoozedThreads.length === 0 &&
-                            completedShelfExpanded &&
-                            hiddenCompletedCount > 0
-                          ) {
-                            const nextCount = Math.min(
-                              hiddenCompletedCount,
-                              COMPLETED_SHELF_PAGE_COUNT,
-                            );
-                            items.push(
-                              <li key="completed-shelf-more" className="list-none">
-                                <button
-                                  type="button"
-                                  data-sidebar-row="completed:more"
-                                  data-sidebar-parent="shelf:completed"
-                                  onClick={showMoreCompleted}
-                                  className={REVEAL_ROW_CLASS_NAME}
-                                >
-                                  <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-                                  {gt`${plural(
-                                    { count: nextCount },
-                                    {
-                                      one: part`Show ${{ count: nextCount }} more`,
-                                      other: part`Show ${{ count: nextCount }} more`,
-                                    },
-                                  )}`}
-                                </button>
-                              </li>,
-                            );
-                          }
                           items.push(
                             <SidebarSectionHeader
                               key="settled-shelf-header"

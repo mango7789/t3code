@@ -4,6 +4,16 @@ T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provid
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 
+## 本仓库的定制与上游同步
+
+- `origin/main` 是 [mango7789/t3code](https://github.com/mango7789/t3code)，`upstream/main` 是 [官方 T3 Code](https://github.com/pingdotgg/t3code)。首次分叉点为 `8e055e0507494e70c037387f438346031e7343be`。后续以 `git merge-base HEAD upstream/main` 为准，不重复应用已合入的提交。
+- 用户要求同步时，先用 `git status --short --branch` 确认当前分支和未提交改动，分别 fetch 两个远程的 main，检查 `git log --left-right --oneline HEAD...upstream/main` 及两侧改动范围。保留本地工作和 origin 上已有的提交，在本仓库 main 上用 `git merge upstream/main` 增量合入。不要重置到官方分支、改写已发布历史或强推。
+- 默认保留下面的定制。冲突按文件逐处合并，兼顾官方修复与定制行为，避免整文件选一侧。只有两边行为确实无法兼容时，再列出具体取舍让用户决定。无文本冲突时也要验证重叠功能，尤其是侧栏、输入框和桌面启动。同步后更新这里的长期约定，向用户说明合入范围、冲突处理与验证结果。仅在获准后推送到 origin。
+- 侧栏保留彩色分组、数量和折叠状态。启用「工作中」时，运行中、请求输入或审批、后台任务与监控、未读完成的会话置顶。打开结果时保留在原组，读完并切走才进入「已完成」，与「已搞定」分开。已完成默认显示 10 条，可继续展开和收起。展开时可定位当前会话，手动折叠时完整隐藏，折叠项目或会话组时高亮当前所在的标题。保留中文项目图标自然字宽，新会话默认关闭详情，记住手动开关。卡片和项目模式都要检查重复行、搜索定位与键盘导航。
+- 输入框在模型旁显示上下文和按模型切换的额度。额度外环为周，内环为 5 小时，数字先 5 小时后周。保留阈值配色和快速悬浮提示。流式输出时避免重复挂载和无关刷新。
+- 保留全局正体、macOS arm64 打包流程、预编译语音助手支持、默认关闭官方自动更新和本地钥匙串兼容逻辑。不得把真实凭据或本地密钥写入仓库。
+- 本地 Mac 会话中，Linux 绝对路径保留原路径与行列号。用户点击后通过原生菜单选择 SSH 主机，在 T3 内只读预览。仅用户明确选择时才映射本地同名项目，禁止自动搜索本地同名文件。已连接的远程 T3 环境始终使用原环境。
+
 ## What makes T3 Code special?
 
 We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.

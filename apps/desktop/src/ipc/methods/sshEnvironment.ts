@@ -8,6 +8,7 @@ import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/enviro
 import {
   EnvironmentAuthInvalidError,
   DesktopDiscoveredSshHostSchema,
+  DesktopSshFilePreviewSchema,
   DesktopSshBearerBootstrapInputSchema,
   DesktopSshBearerRequestInputSchema,
   DesktopSshEnvironmentEnsureInputSchema,
@@ -27,6 +28,9 @@ import {
 import { SshHttpBridgeError } from "@t3tools/ssh/errors";
 import { resolveLoopbackSshHttpBaseUrl } from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as ElectronMenu from "../../electron/ElectronMenu.ts";
+import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as Schema from "effect/Schema";
 import * as Electron from "electron";
 
@@ -117,6 +121,40 @@ export const discoverSshHosts = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.sshEnvironment.discoverHosts")(function* () {
     const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
     return yield* sshEnvironment.discoverHosts();
+  }),
+});
+
+const previewPath = Schema.String.check(
+  Schema.isMaxLength(4096),
+  Schema.isPattern(/^\/[^\x00-\x1f\x7f]+$/u),
+);
+
+export const previewSshFile = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_SSH_FILE_CHANNEL,
+  payload: Schema.Struct({ path: previewPath, localPath: Schema.NullOr(previewPath) }),
+  result: DesktopSshFilePreviewSchema,
+  handler: Effect.fn("desktop.ipc.sshEnvironment.previewFile")(function* ({ path, localPath }) {
+    const ssh = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+    const menu = yield* ElectronMenu.ElectronMenu;
+    const window = yield* (yield* ElectronWindow.ElectronWindow).focusedMainOrFirst;
+    if (Option.isNone(window)) return null;
+    const hosts = (yield* ssh.discoverHosts()).filter((host) => host.source === "ssh-config");
+    if (!hosts.length && !localPath) return { kind: "error", code: "no-hosts" } as const;
+    // Only a native menu selection can authorize a read. Markdown cannot choose an SSH destination.
+    const selected = yield* menu.showContextMenu({
+      window: window.value,
+      position: Option.none(),
+      source: Option.none(),
+      items: [
+        { id: "path", label: path, disabled: true },
+        ...hosts.map((host, index) => ({ id: String(index), label: `SSH · ${host.alias}` })),
+        ...(localPath ? [{ id: "local", label: localPath, separatorBefore: true }] : []),
+      ],
+    });
+    if (Option.isNone(selected)) return null;
+    if (selected.value === "local" && localPath) return { kind: "local" } as const;
+    const host = hosts[Number(selected.value)];
+    return host ? yield* ssh.readPreview(host, path) : null;
   }),
 });
 

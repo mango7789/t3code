@@ -1,5 +1,6 @@
 import type {
   DesktopDiscoveredSshHost,
+  DesktopSshFilePreview,
   DesktopSshEnvironmentBootstrap,
   DesktopSshEnvironmentTarget,
   DesktopSshEnvironmentEnsureOptions,
@@ -7,7 +8,7 @@ import type {
 import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 import * as NetService from "@t3tools/shared/Net";
 import * as SshAuth from "@t3tools/ssh/auth";
-import { resolveSshTarget } from "@t3tools/ssh/command";
+import { resolveSshTarget, runSshCommand, shellSingleQuote } from "@t3tools/ssh/command";
 import { discoverSshHosts } from "@t3tools/ssh/config";
 import {
   SshCommandError,
@@ -63,6 +64,10 @@ export class DesktopSshEnvironment extends Context.Service<
     readonly discoverHosts: (input?: {
       readonly homeDir?: string;
     }) => Effect.Effect<readonly DesktopDiscoveredSshHost[], DesktopSshEnvironmentDiscoverError>;
+    readonly readPreview: (
+      target: DesktopDiscoveredSshHost,
+      path: string,
+    ) => Effect.Effect<DesktopSshFilePreview>;
     readonly resolveHost: (
       alias: string,
     ) => Effect.Effect<DesktopSshEnvironmentTarget, SshCommandError | SshInvalidTargetError>;
@@ -194,6 +199,27 @@ export const make = Effect.gen(function* () {
   return DesktopSshEnvironment.of({
     discoverHosts: Effect.fn("desktop.ssh.discoverHosts")(function* (input) {
       return yield* discoverDesktopSshHostsEffect(input);
+    }, Effect.provide(runtimeContext)),
+    readPreview: Effect.fn("desktop.ssh.readPreview")(function* (
+      target,
+      path,
+    ): Effect.fn.Return<DesktopSshFilePreview, never, DesktopSshEnvironmentRuntimeServices> {
+      const limit = 1024 * 1024;
+      // The path travels on stdin, never as shell source or a logged command argument.
+      const script = `IFS= read -r file && test -f "$file" && head -c ${limit + 1} < "$file"`;
+      const result = yield* runSshCommand(target, {
+        preHostArgs: ["-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"],
+        remoteCommandArgs: ["sh", "-c", shellSingleQuote(script)],
+        stdin: path + "\n",
+        timeoutMs: 15000,
+        privateOutput: true,
+      }).pipe(Effect.option);
+      if (Option.isNone(result)) return { kind: "error", code: "read-failed" };
+      const text = result.value.stdout;
+      if (new TextEncoder().encode(text).length > limit)
+        return { kind: "error", code: "document-too-large" };
+      if (text.includes("\0")) return { kind: "error", code: "text-binary" };
+      return { kind: "file", host: target.alias, text };
     }, Effect.provide(runtimeContext)),
     resolveHost: Effect.fn("desktop.ssh.resolveHost")(function* (alias) {
       return yield* resolveSshTarget(alias.trim());

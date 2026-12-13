@@ -125,6 +125,14 @@ describe("ssh command", () => {
         assert.equal(result.failure.message, '{"credential":"[redacted]"}');
         assert.equal(result.failure.stdout, '{"credential":"[redacted]"}\n');
       }
+
+      const preview = yield* runSshCommand(
+        { alias: "devbox", hostname: "devbox", username: null, port: null },
+        { privateOutput: true },
+      ).pipe(Effect.flip);
+      assert.instanceOf(preview, SshCommandError);
+      assert.equal(preview.stdout, "");
+      assert.notInclude(preview.message, "credential");
     }).pipe(Effect.provide(layerProcess));
   });
 

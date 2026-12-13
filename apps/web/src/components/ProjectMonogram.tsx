@@ -13,6 +13,10 @@ export function ProjectMonogram({
   readonly color: ProjectIconColor;
   readonly className?: string | undefined;
 }) {
+  const single = Array.from(monogramSegmenter.segment(text)).length === 1;
+  const wide = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(
+    text,
+  );
   // Wrap the tile to avoid menu/button SVG margin trimming.
   return (
     <span
@@ -32,13 +36,14 @@ export function ProjectMonogram({
       >
         <text
           x="8"
-          y="10.8"
+          y={wide ? 8 : 10.8}
+          dominantBaseline={wide ? "central" : undefined}
           textAnchor="middle"
           fill="currentColor"
-          className="font-mono"
-          fontSize="8.25"
+          className={wide ? "font-sans" : "font-mono"}
+          fontSize={wide ? (single ? 11.5 : 7) : 8.25}
           fontWeight="700"
-          textLength={Array.from(monogramSegmenter.segment(text)).length === 1 ? 6 : 12}
+          textLength={wide ? undefined : single ? 6 : 12}
           lengthAdjust="spacingAndGlyphs"
           textRendering="geometricPrecision"
         >

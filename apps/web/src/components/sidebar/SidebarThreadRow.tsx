@@ -924,7 +924,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     : null;
 
   const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const status = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const rowStatus = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
+  const status =
+    rowStatus === "ready" && (thread.pendingBackgroundTasks?.length ?? 0) > 0
+      ? "working"
+      : rowStatus;
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
   const wokeAtDate = props.wokeAt === null ? null : parseTimestampDate(props.wokeAt);
   const isWoke =
@@ -1181,6 +1185,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
   };
 
+  const needsResponse = status === "input" || status === "approval" || status === "request";
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
     variantAction === "unsettle" &&
@@ -1195,9 +1200,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : shouldRecede
             ? "text-sidebar-muted-foreground/75 hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
             : "bg-transparent text-sidebar-foreground hover:bg-sidebar-row-hover",
-    shouldRecede &&
-      (status === "preparing" || status === "working") &&
-      "opacity-70 transition-opacity hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
+    !isSelected &&
+      props.sweepAction === null &&
+      !hasUnsentDraft &&
+      (needsResponse
+        ? "bg-warning/16 text-sidebar-foreground hover:bg-warning/24"
+        : props.section === "working"
+          ? "bg-info/9 text-sidebar-foreground hover:bg-info/16"
+          : props.section === "active"
+            ? "bg-success/6 text-sidebar-foreground/85 hover:bg-success/13"
+            : undefined),
+    props.isActive &&
+      cn(
+        "ring-1 ring-inset text-sidebar-foreground before:absolute before:inset-y-2 before:start-0 before:w-1 before:rounded-full",
+        needsResponse
+          ? "bg-warning/24 ring-warning/55 before:bg-warning hover:bg-warning/28"
+          : props.section === "active"
+            ? "bg-success/16 ring-success/50 before:bg-success hover:bg-success/20"
+            : "bg-info/18 ring-info/55 before:bg-info hover:bg-info/22",
+      ),
     isFileDragOver && "ring-1 ring-inset ring-primary/70",
     isFileDragOver && !props.isActive && !isSelected && "bg-sidebar-row-hover",
     props.sortable?.isDragging &&

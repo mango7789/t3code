@@ -4,6 +4,7 @@ import {
   isLocalEditorFileHref,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
+  sshFileCandidate,
 } from "./markdown-links";
 import {
   markdownFileCopyPaths,
@@ -86,6 +87,25 @@ describe("resolveInlineCodeFileLinkMeta", () => {
 
 describe("chat file chip paths", () => {
   const cwd = String.raw`C:\Users\alice\project`;
+
+  it("keeps Linux links on their original host path even with a matching Mac checkout", () => {
+    const root = "/Users/me/repo";
+    const path = "/home/dev/repo/src/main.cpp";
+    for (const resolve of [resolveMarkdownFileLinkMeta, resolveInlineCodeFileLinkMeta]) {
+      expect(resolve(path + ":42:3", root)).toMatchObject({
+        filePath: path,
+        targetPath: path + ":42:3",
+        line: 42,
+        column: 3,
+        workspaceLookupPath: null,
+        workspaceRelativePath: null,
+      });
+    }
+    expect(sshFileCandidate(path, root)).toEqual({ localPath: root + "/src/main.cpp" });
+    expect(sshFileCandidate("/home/dev/other/src/main.cpp", root)).toEqual({ localPath: null });
+    expect(sshFileCandidate(path, "/home/dev/repo")).toBeNull();
+    expect(sshFileCandidate(root + "/src/main.cpp", root)).toBeNull();
+  });
 
   it("opens and copies the indexed file for a bare filename, preserving its line and column", async () => {
     const meta = resolveMarkdownFileLinkMeta("user.ts:261:7", cwd);

@@ -477,7 +477,8 @@ export interface ChatComposerProps {
   activeThreadId: ThreadId | null;
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
-  contextWindow?: ContextWindowSnapshot | null;
+  contextUsedTokens?: ContextWindowSnapshot["usedTokens"] | undefined;
+  contextMaxTokens?: ContextWindowSnapshot["maxTokens"] | undefined;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
@@ -4926,12 +4927,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-footer-controls="true"
                     className={cn("relative flex min-w-0 flex-1 items-center justify-end gap-0.5")}
                   >
-                    <ComposerQuotaStrip
-                      providerStatuses={props.providerStatuses}
-                      selectedInstanceId={selectedInstanceId}
-                      selectedModel={selectedModel}
-                      contextWindow={props.contextWindow ?? null}
-                    />
+                    {!hiddenThread ? (
+                      <ComposerQuotaStrip
+                        providerStatuses={props.providerStatuses}
+                        selectedInstanceId={selectedInstanceId}
+                        selectedModel={selectedModel}
+                        usedTokens={props.contextUsedTokens}
+                        maxTokens={props.contextMaxTokens}
+                      />
+                    ) : null}
                     {composerControls}
                   </div>
                   <ComposerFooterPrimaryActions
