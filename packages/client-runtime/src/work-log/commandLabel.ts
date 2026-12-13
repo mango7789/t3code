@@ -2088,28 +2088,65 @@ export function sshCommandHost(command: string): string | null {
     if (!firstCommand.includes("ssh")) continue;
     const words = tokenizeShellCommand(firstCommand);
     if (!words) continue;
-    let i = 0;
-    while (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[i] ?? "")) i++;
-    if (words[i]?.split("/").at(-1) !== "ssh") continue;
-    for (i++; i < words.length; i++) {
-      const word = words[i]!;
-      if (word === "--") continue;
-      if (word.startsWith("-")) {
-        const option = word.replace(/^-[46AaCfKgkMNnqsTtvXxYy]+/u, "-");
-        if (/^-[GQV]/u.test(option)) break;
-        if (/^-[BbcDEeFIiJLlmOoPpRSWw]$/u.test(option)) i++;
-        continue;
-      }
-      const alias = /^(?:[\w.-]+@)?([\w][\w.-]{0,254})$/u.exec(word)?.[1];
-      if (alias) host = alias;
-      break;
-    }
+    const destination = sshDestination(words);
+    if (destination) host = destination.host;
   }
   return host;
 }
 
+function sshDestination(words: readonly string[]) {
+  let i = 0;
+  while (/^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[i] ?? "")) i++;
+  if (words[i]?.split("/").at(-1) !== "ssh") return null;
+  for (i++; i < words.length; i++) {
+    const word = words[i]!;
+    if (word === "--") continue;
+    if (word.startsWith("-")) {
+      const option = word.replace(/^-[46AaCfKgkMNnqsTtvXxYy]+/u, "-");
+      if (/^-[GQV]/u.test(option)) return null;
+      if (/^-[BbcDEeFIiJLlmOoPpRSWw]$/u.test(option)) i++;
+      continue;
+    }
+    const host = /^(?:[\w.-]+@)?([\w][\w.-]{0,254})$/u.exec(word)?.[1];
+    return host ? { host, index: i } : null;
+  }
+  return null;
+}
+
+function unwrapShellLayers(command: string): string {
+  let text = command.trim();
+  for (let i = 0; i < 4; i++) {
+    const next = withoutShellWrapper(text);
+    if (next === text) break;
+    text = next;
+  }
+  return text;
+}
+
+/** Only split a single SSH invocation. Local pipes, redirections and follow-up commands
+ * must never appear to run on the remote host. */
+export function commandPresentation(command: string): { host?: string; code: string } {
+  const code = commandDisplayText(command);
+  if (
+    code.length <= 32768 &&
+    /^(?:\S*\/)?ssh\s/u.test(code) &&
+    splitFirstShellCommand(code).separator === null
+  ) {
+    const redirects = new Map<number, boolean>();
+    const words = tokenizeShellCommand(code, redirects);
+    const destination = words && sshDestination(words);
+    if (words && destination && redirects.size === 0) {
+      const remote = words.slice(destination.index + 1).join(" ");
+      if (remote.trim() && !remote.startsWith("-")) {
+        return { host: destination.host, code: commandDisplayText(remote) };
+      }
+    }
+  }
+  return { code };
+}
+
 export function commandDisplayText(command: string): string {
-  return withVisibleControlCharacters(withoutShellWrapper(command));
+  return withVisibleControlCharacters(unwrapShellLayers(command));
 }
 
 export function withVisibleControlCharacters(text: string): string {

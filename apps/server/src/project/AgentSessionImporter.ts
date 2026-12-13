@@ -174,10 +174,9 @@ const make = Effect.gen(function* () {
     ) {
       return yield* new AgentSessionImportProjectChangedError({ projectId: input.projectId });
     }
-    // Imports run in full access, except under a policy ceiling: then in the project's default,
-    // which the policy keeps under it, so imported threads never sit above the ceiling.
-    const runtimeMode =
-      ceiling === undefined
+    const runtimeMode = input.historySource
+      ? "approval-required"
+      : ceiling === undefined
         ? DEFAULT_RUNTIME_MODE
         : yield* settingsService.getSettings.pipe(
             Effect.mapError(
@@ -214,7 +213,12 @@ const make = Effect.gen(function* () {
         ),
       );
     })).flat();
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const outcomes = scanner.recentThreads(
+      project.workspaceRoot,
+      completedSources,
+      input.historySource,
+      input.unassignedOnly,
+    );
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;

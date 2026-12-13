@@ -992,12 +992,13 @@ function EditableFileSurface({
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const removeReviewComment = useComposerDraftStore((store) => store.removeReviewComment);
-  const promptCommentIds = new Set(
+  const promptComments = new Map(
     useComposerDraftStore(
       (store) =>
         store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
-    ).map((comment) => comment.id),
+    ).map((comment) => [comment.id, comment.text]),
   );
+  const promptCommentIds = new Set(promptComments.keys());
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
@@ -1077,7 +1078,7 @@ function EditableFileSurface({
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
-        if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
+        if (entry.kind !== "comment" || !promptComments.has(entry.id)) continue;
         addReviewComment(
           composerDraftTarget,
           buildFileReviewComment({
@@ -1085,7 +1086,7 @@ function EditableFileSurface({
             filePath: relativePath,
             startLine: entry.startLine,
             endLine: entry.endLine,
-            text: entry.text,
+            text: promptComments.get(entry.id) ?? entry.text,
             contents: file.contents,
           }),
         );
@@ -1341,6 +1342,7 @@ function EditableFileSurface({
                 <div className="py-1">
                   {entries.map((entry) => (
                     <DiffCommentAnnotation
+                      enterToSave
                       key={entry.id}
                       environmentId={environmentId}
                       projectId={projectId}
@@ -1352,7 +1354,7 @@ function EditableFileSurface({
                       ])}
                       kind={entry.kind}
                       rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine, messages)}
-                      text={entry.text}
+                      text={promptComments.get(entry.id) ?? entry.text}
                       onCancel={() => removeAnnotationEntry(entry.id)}
                       onComment={(text) => submitAnnotationEntry(entry.id, text)}
                       onDelete={() => removeAnnotationEntry(entry.id)}

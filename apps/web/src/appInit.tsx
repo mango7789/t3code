@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { CHAT_WIDTH_PERCENT } from "@t3tools/contracts/settings";
 import { msg, onCurrentMessagesChange } from "gt-react";
 
+import { setCodeColorScheme } from "./themePalette";
 import { applyAppearanceContrast } from "./appearanceContrast";
 import {
   appearanceFontStack,
@@ -124,6 +125,9 @@ function startClientAppearance(): void {
         root.style.removeProperty("--glass-blur");
       }
     }
+    if (previous?.codeColorScheme !== settings.codeColorScheme) {
+      setCodeColorScheme(settings.codeColorScheme);
+    }
     if (previous?.fontFamilySidebar !== settings.fontFamilySidebar) {
       root.style.setProperty(
         "--sidebar-family",
@@ -135,6 +139,8 @@ function startClientAppearance(): void {
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||
+      previous.fontFamilyChat !== settings.fontFamilyChat ||
+      previous.fontSizeChat !== settings.fontSizeChat ||
       previous.fontFamilyCode !== settings.fontFamilyCode ||
       previous.fontFamilyComposer !== settings.fontFamilyComposer ||
       previous.fontSizeInterface !== settings.fontSizeInterface ||
@@ -145,6 +151,8 @@ function startClientAppearance(): void {
     ) {
       applyAppearanceFontVariables(root, {
         sans: settings.fontFamilySans,
+        chat: settings.fontFamilyChat,
+        sizeChat: settings.fontSizeChat,
         code: settings.fontFamilyCode,
         composer: settings.fontFamilyComposer,
         sizeInterface: settings.fontSizeInterface,

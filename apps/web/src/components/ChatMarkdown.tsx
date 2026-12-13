@@ -141,6 +141,8 @@ import { chatMarkdownClipboardPayload } from "../markdown-clipboard";
 import {
   isLocalEditorFileHref,
   normalizeMarkdownLinkHrefKey,
+  replyAppBundleRoot,
+  resolveReplyBundleLink,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   sshFileCandidate,
@@ -587,6 +589,7 @@ function resolveFileLinkSources(
   key: string,
   cwd: string | undefined,
   imageBaseDir: string | undefined,
+  agentReply: boolean,
 ) {
   const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
@@ -598,6 +601,17 @@ function resolveFileLinkSources(
   for (const span of spans) {
     const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd);
     if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
+  }
+  if (agentReply && !imageBaseDir && inlineCodeFileLinkMetaByText.size) {
+    const bundle = replyAppBundleRoot([
+      ...markdownFileLinkMetaByHref.values(),
+      ...inlineCodeFileLinkMetaByText.values(),
+    ]);
+    if (bundle) {
+      for (const [span, meta] of inlineCodeFileLinkMetaByText) {
+        inlineCodeFileLinkMetaByText.set(span, resolveReplyBundleLink(span, meta, bundle, cwd));
+      }
+    }
   }
   const fileLinkParentSuffixByPath = buildFileLinkParentSuffixByPath([
     ...[...markdownFileLinkMetaByHref.values()].map((meta) => meta.filePath),
@@ -853,7 +867,7 @@ function useChatMarkdownState(
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
   const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, isStreaming ? (streamingBlocks ?? splitMarkdownBlocks(text) ?? [text]) : null)}`;
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
-    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir);
+    resolveFileLinkSources(fileLinksKey, cwd, imageBaseDir, agentDirectories !== undefined);
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -968,13 +982,16 @@ function useChatMarkdownState(
     const ownMatch = pickWorkspaceLinkMatch(workspaceRelativePath, cwd, own.entries);
     if (ownMatch !== null) return ownMatch;
     const threadProjectId = threadRef ? readThreadShell(threadRef)?.projectId : undefined;
-    const otherRoots = projects.flatMap((project) =>
-      project.environmentId === environmentId &&
-      project.id !== threadProjectId &&
-      project.workspaceRoot !== cwd
-        ? [project.workspaceRoot]
-        : [],
-    );
+    // An assistant's shortened path is scoped to its workspace and observed working folders.
+    const otherRoots = agentDirectories
+      ? []
+      : projects.flatMap((project) =>
+          project.environmentId === environmentId &&
+          project.id !== threadProjectId &&
+          project.workspaceRoot !== cwd
+            ? [project.workspaceRoot]
+            : [],
+        );
     const agentRoots = (agentDirectories?.() ?? []).filter((root) => root !== cwd);
     if (otherRoots.length === 0 && agentRoots.length === 0) return null;
     // Another project's file never replaces a thread-local file the search missed.

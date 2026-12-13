@@ -647,6 +647,12 @@ type MessagesTimelineRowContent =
       images: ReadonlyArray<ViewedImage>;
     }
   | {
+      kind: "turn-changes";
+      id: string;
+      createdAt: string;
+      summary: TurnDiffSummary;
+    }
+  | {
       kind: "turn-fold";
       agents?: TurnAgents | undefined;
       deferredWorkItemIds?: ReadonlyArray<string>;
@@ -1926,7 +1932,7 @@ export function deriveMessagesTimelineRows(
   const revertTurnCountByUserMessageId = input.supportsConversationRollback
     ? deriveRevertTurnCountByUserMessageId({
         timelineEntries: input.timelineEntries,
-        checkpoints: input.turnDiffSummaries,
+        checkpoints: input.turnDiffSummaries.filter((summary) => !summary.recovered),
         historyGaps: input.historyGaps,
         threadStartCheckpointAvailable: input.threadStartCheckpointAvailable === true,
         unsettledRunId,
@@ -2856,6 +2862,40 @@ export function deriveMessagesTimelineRows(
     }
   }
 
+  // A shutdown may leave tools and a checkpoint without a final assistant message.
+  for (const row of nextRows) {
+    if (row.kind === "message" && row.turnChanges) changesByRun.delete(row.turnChanges.runId);
+  }
+  if (changesByRun.size) {
+    for (let i = nextRows.length - 1; i >= 0 && changesByRun.size; i--) {
+      const row = nextRows[i]!;
+      const runId =
+        row.kind === "message"
+          ? row.message.runId
+          : row.kind === "work"
+            ? row.groupedEntries.at(-1)?.runId
+            : row.kind === "event"
+              ? row.projectedItem.item.runId
+              : "runId" in row
+                ? row.runId
+                : null;
+      if (!runId) continue;
+      const summary = changesByRun.get(runId);
+      if (!summary) continue;
+      changesByRun.delete(runId);
+      if (
+        runIdIsActiveResponse(runId) ||
+        (!summary.recovered && !summary.files.length && !summary.repositories?.length)
+      )
+        continue;
+      nextRows.splice(i + 1, 0, {
+        kind: "turn-changes",
+        id: `turn-changes:${runId}`,
+        createdAt: summary.completedAt,
+        summary,
+      });
+    }
+  }
   const result = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
@@ -3229,12 +3269,15 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return a.snapshot === bw.snapshot && a.embedded === bw.embedded;
     }
 
+    case "turn-changes":
+      return b.kind === "turn-changes" && a.summary === b.summary;
     case "assistant-meta": {
       const bm = b as typeof a;
       return (
         a.createdAt === bm.createdAt &&
         a.projectedItem === bm.projectedItem &&
         a.message === bm.message &&
+        a.turnChanges === bm.turnChanges &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming
       );
@@ -3351,6 +3394,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       const bm = b as typeof a;
       return (
         a.message === bm.message &&
+        a.turnChanges === bm.turnChanges &&
         a.projectedItem === bm.projectedItem &&
         a.showAssistantMeta === bm.showAssistantMeta &&
         a.assistantMetaBelow === bm.assistantMetaBelow &&

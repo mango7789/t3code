@@ -1,3 +1,4 @@
+import { restartDiffSources } from "@t3tools/contracts";
 import type {
   CheckpointId,
   CheckpointRef,
@@ -36,6 +37,7 @@ export function findRevertCheckpoint(
 }
 
 export interface ThreadCheckpointSummary {
+  readonly recovered?: true;
   readonly checkpointId?: CheckpointId;
   readonly scopeId?: CheckpointScopeId;
   readonly runId: RunId;
@@ -61,7 +63,7 @@ export interface ThreadCheckpointSummary {
 
 export function deriveThreadCheckpointSummaries(
   projection: Pick<OrchestrationV2ThreadProjection, "checkpoints" | "messages"> &
-    Partial<Pick<OrchestrationV2ThreadProjection, "checkpointScopes">>,
+    Partial<Pick<OrchestrationV2ThreadProjection, "checkpointScopes" | "runs">>,
 ): ReadonlyArray<ThreadCheckpointSummary> {
   const repositoriesByRun =
     projection.checkpointScopes === undefined
@@ -72,7 +74,12 @@ export function deriveThreadCheckpointSummaries(
         });
   let assistantMessageIdsByRun: Map<RunId, MessageId | null | undefined> | undefined;
   let nextMessageIndex = -1;
-  return projection.checkpoints.flatMap((checkpoint) => {
+  const recovered = restartDiffSources(projection);
+  return projection.checkpoints.flatMap((record) => {
+    const source = recovered.get(record);
+    const checkpoint = source
+      ? { ...record, runId: source, appRunOrdinal: record.ordinalWithinScope }
+      : record;
     // A revert keeps the checkpoints of the turns it discarded, marked stale.
     if (
       checkpoint.appRunOrdinal === null ||
@@ -83,6 +90,7 @@ export function deriveThreadCheckpointSummaries(
     const messages = projection.messages;
     if (assistantMessageIdsByRun === undefined) {
       assistantMessageIdsByRun = new Map();
+      for (const id of recovered.values()) assistantMessageIdsByRun.set(id, undefined);
       for (const entry of projection.checkpoints) {
         if (entry.appRunOrdinal !== null && entry.runId !== null) {
           assistantMessageIdsByRun.set(entry.runId, undefined);
@@ -108,6 +116,7 @@ export function deriveThreadCheckpointSummaries(
     const repositories = repositoriesByRun?.get(checkpoint.runId);
     return [
       {
+        ...(source ? { recovered: true as const } : {}),
         checkpointId: checkpoint.id,
         scopeId: checkpoint.scopeId,
         runId: checkpoint.runId,

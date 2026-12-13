@@ -1,3 +1,4 @@
+import { indexTurnEdits } from "../lib/turnFiles";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -4195,6 +4196,12 @@ export default function ChatView(props: ChatViewProps) {
                   )}
                   runningRunId={activeRunningTurnId}
                   turnDiffSummaries={turnDiffSummaries}
+                  turnEdits={indexTurnEdits(serverVisibleTurnItems, activeWorkspaceRoot)}
+                  diffRoot={
+                    activeThreadWorktreePath ??
+                    activeProject?.repositoryIdentity?.rootPath ??
+                    activeWorkspaceRoot
+                  }
                   activeThreadEnvironmentId={
                     displayedThreadRef?.environmentId ?? activeThread.environmentId
                   }

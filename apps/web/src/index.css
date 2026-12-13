@@ -298,8 +298,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-message-action-foreground: var(--message-action-foreground);
   --color-message-action-hover: var(--message-action-hover);
   --color-sidebar: var(--sidebar);
-  --color-sidebar-steps: color-mix(in srgb, var(--color-violet-500) 13%, transparent);
-  --color-sidebar-steps-foreground: light-dark(var(--color-violet-700), var(--color-violet-300));
   --color-sidebar-cache: light-dark(var(--color-emerald-600), var(--color-emerald-400));
   --color-sidebar-foreground: var(--contrast-sidebar-foreground);
   --color-sidebar-muted-foreground: var(--contrast-sidebar-muted-foreground);
@@ -2061,6 +2059,13 @@ code {
 
 /* Chat markdown rendering */
 
+.chat-message-body {
+  --message-size: var(--font-size-chat, var(--text-sm));
+  --message-marker: var(--list-marker-chat, var(--list-marker-sans, 0px));
+  font-family: var(--font-chat, var(--font-sans));
+  font-size: var(--message-size);
+}
+
 .chat-markdown > :first-child {
   margin-top: 0;
 }
@@ -2093,21 +2098,21 @@ code {
 }
 
 :is(.chat-markdown, .composer-tiptap) h1 {
-  font-size: 1.25rem;
+  font-size: calc(var(--message-size, 0.875rem) * 20 / 14);
 }
 
 :is(.chat-markdown, .composer-tiptap) h2 {
-  font-size: 1.125rem;
+  font-size: calc(var(--message-size, 0.875rem) * 18 / 14);
 }
 
 :is(.chat-markdown, .composer-tiptap) h3 {
-  font-size: 1rem;
+  font-size: calc(var(--message-size, 0.875rem) * 16 / 14);
 }
 
 :is(.chat-markdown, .composer-tiptap) h4,
 :is(.chat-markdown, .composer-tiptap) h5,
 :is(.chat-markdown, .composer-tiptap) h6 {
-  font-size: 0.875rem;
+  font-size: var(--message-size, 0.875rem);
 }
 
 :is(.chat-markdown, .composer-tiptap) h6 {
@@ -2127,7 +2132,7 @@ code {
    measured per font in appearanceFonts. ChatMarkdown widens it inline for
    multi-digit markers; setting it here stops a nested ol inheriting that. */
 :is(.chat-markdown, .composer-tiptap) ol {
-  --list-gutter: max(1.25rem, var(--list-marker-sans, 0px));
+  --list-gutter: max(1.25rem, var(--message-marker, var(--list-marker-sans, 0px)));
   padding-inline-start: var(--list-gutter, 1.25rem);
   list-style-type: decimal;
 }
@@ -2502,8 +2507,7 @@ code {
   border-collapse: collapse;
   overflow-wrap: normal;
   word-break: normal;
-  /* One step under 15px prose. */
-  font-size: 0.875rem;
+  font-size: var(--message-size, 0.875rem);
 }
 
 /* Top-aligned so wrapped rows share a first line, and the outer columns sit
@@ -2618,31 +2622,16 @@ code {
 .sidebar-statistics > span {
   display: grid;
   align-items: center;
-  grid-template-columns: minmax(0, 1fr) 5em 3.6em 2.95em;
-  gap: 0.3em;
+  grid-template-columns: minmax(0, 1.3fr) minmax(3.6em, 1fr) minmax(3em, 1fr);
+  gap: 0.45em;
+  padding-inline-end: min(14%, max(0px, 100% - 12em));
 }
 
-@container (width < 16.6em) {
+@container (width < 11.5em) {
   .sidebar-statistics > span {
-    grid-template-columns: minmax(0, 1fr) 4.9em 3.6em 2.9em;
-    gap: 0.2em;
-  }
-}
-
-@container (width < 13.4em) {
-  .sidebar-statistics > span {
-    grid-template-columns: minmax(0, 1fr) 4.9em 3.6em;
+    grid-template-columns: minmax(0, 1fr) 3.6em;
   }
   .sidebar-statistics > span > :last-child {
-    display: none;
-  }
-}
-
-@container (width < 11em) {
-  .sidebar-statistics > span {
-    grid-template-columns: minmax(0, 1fr) 4.9em;
-  }
-  .sidebar-statistics > span > :nth-child(3) {
     display: none;
   }
 }

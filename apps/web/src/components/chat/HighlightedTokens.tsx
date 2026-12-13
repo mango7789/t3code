@@ -15,7 +15,7 @@ function syntaxTokenStyle(token: SyntaxToken): CSSProperties {
   const fontStyle = token.fontStyle ?? 0;
   return {
     ...(token.color ? { color: token.color } : {}),
-    ...(fontStyle & 1 ? { fontStyle: "italic" } : {}),
+    fontStyle: "normal",
     ...(fontStyle & 2 ? { fontWeight: 700 } : {}),
     ...(fontStyle & 4 ? { textDecoration: "underline" } : {}),
   };

@@ -90,6 +90,19 @@ const themePreviewListeners = new Set<() => void>();
 let themePreviewAppearance: ThemeAppearance | null = null;
 
 const themeSyntaxListeners = new Set<() => void>();
+let codeColorScheme: import("@t3tools/contracts/settings").ClientSettings["codeColorScheme"] =
+  "auto";
+
+export function getCodeColorScheme() {
+  return codeColorScheme;
+}
+
+export function setCodeColorScheme(scheme: typeof codeColorScheme) {
+  if (scheme === codeColorScheme) return;
+  codeColorScheme = scheme;
+  notifyThemeSyntaxListeners();
+}
+
 let appliedThemeSyntax: ThemeDefinition["syntax"];
 
 export function getAppliedThemeSyntax(appearance: ThemeAppearance): ThemeSyntax | undefined {

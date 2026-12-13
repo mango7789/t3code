@@ -1,3 +1,4 @@
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { T, Var, useGT } from "gt-react";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type {
@@ -36,7 +37,11 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { FileReadResult } from "./FileReadResult";
 import { FileSearchResults } from "./FileSearchResults";
-import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPanel";
+import {
+  CommandOutputPanel,
+  renderDiffOutput,
+  useCommandOutputStreaming,
+} from "./CommandOutputPanel";
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
@@ -127,7 +132,7 @@ function StructuredValue({
           </Suspense>
         </RenderErrorBoundary>
       ) : (
-        fallback
+        (renderDiffOutput(text) ?? fallback)
       )}
     </Tag>
   );
@@ -424,7 +429,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
 
       {item.type === "command_execution" ? (
         <ToolCallBody
-          command={item.input}
+          {...(props.rowLabel === commandDisplayText(item.input) ? {} : { command: item.input })}
           exitCode={item.exitCode}
           {...outputState}
           onImageExpand={props.onImageExpand}

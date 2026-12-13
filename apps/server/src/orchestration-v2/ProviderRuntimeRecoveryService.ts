@@ -252,6 +252,47 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // A prepared restart already queues the continuation before reconciliation. Put its
+  // snapshot first on the same thread lane, including after a crash during shutdown.
+  const interruptedCapture = Effect.fn("ProviderRuntimeRecoveryService.interruptedCapture")(
+    function* (
+      projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+      run: OrchestrationV2ThreadProjection["runs"][number],
+    ) {
+      if (
+        run.status !== "running" ||
+        !run.startedAt ||
+        !run.rootNodeId ||
+        !run.providerThreadId ||
+        run.checkpointId !== null ||
+        latestStartedRun(projection.runs, run.providerThreadId)?.id !== run.id
+      )
+        return;
+      const scopeId = projection.nodes.find(
+        (node) => node.id === run.rootNodeId && node.runId === run.id,
+      )?.checkpointScopeId;
+      if (!scopeId) return;
+      const id = `effect:checkpoint.capture:${run.id}`;
+      const previous = yield* outbox.get(id).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderRuntimeRecoveryError({
+              operation: "reconcile",
+              threadId: projection.thread.id,
+              cause,
+            }),
+        ),
+      );
+      if (Option.isSome(previous)) return;
+      return {
+        id,
+        commandId: CommandId.make(`command:${id}`),
+        threadId: projection.thread.id,
+        request: { type: "checkpoint.capture", runId: run.id, scopeId },
+      } satisfies EffectOutbox.PendingOrchestrationEffectV2;
+    },
+  );
+
   const reconcileProjection = Effect.fn("ProviderRuntimeRecoveryService.reconcileProjection")(
     function* (
       stored: ProjectionStore.ProjectionRuntimeRecoveryState,
@@ -1050,6 +1091,10 @@ export const make = Effect.gen(function* () {
             },
           ]
         : [];
+      for (const run of runs) {
+        const capture = yield* interruptedCapture(projection, run);
+        if (capture) effects.unshift(capture);
+      }
       const stoppedSessions = projection.providerSessions.filter(
         (candidate) => candidate.status !== "stopped" && candidate.status !== "error",
       ).length;
@@ -1231,11 +1276,13 @@ export const make = Effect.gen(function* () {
             yield* DateTime.now,
           );
           if (!run) return;
+          const capture = yield* interruptedCapture(projection, run);
           const commandId = CommandId.make(`command:restart-prepare:${run.id}`);
           yield* eventSink.writeWithEffects({
             commandId,
             events: [],
             effects: [
+              ...(capture ? [capture] : []),
               {
                 id: `effect:restart-continuation:${run.id}`,
                 commandId,

@@ -1,6 +1,6 @@
 import {
   commandHighlightLanguage,
-  withVisibleControlCharacters,
+  commandPresentation,
 } from "@t3tools/client-runtime/work-log/command-label";
 import { Suspense, use } from "react";
 
@@ -47,18 +47,35 @@ function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "d
   );
 }
 
-export function ShellCommandBlock({ command }: { command: string }) {
+export function ShellCommandBlock({
+  command,
+  compact = false,
+}: {
+  command: string;
+  compact?: boolean;
+}) {
   const resolvedTheme = useRenderedAppearance();
-  const code = withVisibleControlCharacters(command.trim());
+  const { host, code } = commandPresentation(command);
   if (!code) return null;
-  const plain = <PlainWords code={code} />;
+  const visible = compact ? code.slice(0, 384) : code;
+  const plain = compact ? visible : <PlainWords code={visible} />;
   return (
-    <div className="text-foreground/85">
-      <RenderErrorBoundary fallback={plain} resetKeys={[code]}>
-        <Suspense fallback={plain}>
-          <HighlightedCommand code={code} theme={resolvedTheme} />
-        </Suspense>
-      </RenderErrorBoundary>
-    </div>
+    <span className="text-foreground/85">
+      {host ? (
+        <span className="mr-2 rounded bg-primary/10 px-1 py-px font-medium text-primary">
+          {host}
+        </span>
+      ) : null}
+      {visible.length > 16384 ? (
+        visible
+      ) : (
+        <RenderErrorBoundary fallback={plain} resetKeys={[code]}>
+          <Suspense fallback={plain}>
+            <HighlightedCommand code={visible} theme={resolvedTheme} />
+          </Suspense>
+        </RenderErrorBoundary>
+      )}
+      {code.slice(visible.length)}
+    </span>
   );
 }

@@ -105,10 +105,6 @@ export const DIFF_VIEW_UNSAFE_CSS = `${DIFF_SURFACE_THEME_UNSAFE_CSS}
   font-family: var(--font-sans) !important;
   font-size: 12px !important;
   line-height: 1 !important;
-  /* Collapsed items are never remeasured: the painted header must match diffHeaderHeight.
-     Center controls in that height instead of adding padding to their intrinsic height. */
-  height: 32px !important;
-  min-height: 32px !important;
   padding-block: 0 !important;
   padding-inline: 8px 12px !important;
 }
@@ -227,6 +223,7 @@ type StyledDiffCodeViewProps<LAnnotation> = (
   readonly options?: StyledDiffCodeViewOptions<LAnnotation>;
   readonly viewerRef?: Ref<CodeViewHandle<LAnnotation, undefined>>;
   readonly unsafeCSSExtra?: string;
+  readonly headerHeight?: number | undefined;
 };
 
 export function StyledDiffCodeView<LAnnotation = undefined>({
@@ -234,6 +231,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   viewerRef,
   className,
   unsafeCSSExtra,
+  headerHeight = 32,
   ...props
 }: StyledDiffCodeViewProps<LAnnotation>) {
   const gt = useGT();
@@ -256,11 +254,11 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
         }
         options={{
           ...options,
-          unsafeCSS: unsafeCSSExtra
-            ? `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}\n${unsafeCSSExtra}`
-            : `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}`,
+          unsafeCSS: `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}\n${unsafeCSSExtra ?? ""}
+            [data-diffs-header] { height: ${headerHeight}px !important; min-height: ${headerHeight}px !important; }`,
           itemMetrics: {
-            diffHeaderHeight: 32,
+            // Collapsed headers are never remeasured. Keep their CSS and scroll metrics in sync.
+            diffHeaderHeight: headerHeight,
             hunkSeparatorHeight: 24,
             // Zero both spacing and paddingTop; Pierre's expanded-file fallback otherwise adds an 8px header
             // gap.

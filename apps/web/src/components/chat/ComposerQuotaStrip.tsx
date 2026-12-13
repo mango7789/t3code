@@ -74,8 +74,8 @@ function Meter({ value, tone }: { value: number; tone: string }) {
 function Reading({ label, value }: { label: React.ReactNode; value: React.ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3">
-      <span className="text-muted-foreground">{label}</span>
-      <span className="font-medium">{value}</span>
+      <span className="min-w-0 text-muted-foreground">{label}</span>
+      <span className="shrink-0 text-right font-medium whitespace-nowrap">{value}</span>
     </div>
   );
 }
@@ -113,29 +113,96 @@ function SpeedHistory({
     if (!item || item.providerThreadId !== latest.providerThreadId || item.model !== latest.model)
       continue;
     const sample = turnRate(item);
-    if (sample) samples.push(sample);
+    if (sample && item.completedAt)
+      samples.push({ ...sample, id: item.id, time: DateTime.toEpochMillis(item.completedAt) });
   }
   if (samples.length < 2) return null;
   const peak = Math.max(...samples.map((item) => item.speed));
   const average =
     samples.reduce((sum, item) => sum + item.output, 0) /
     samples.reduce((sum, item) => sum + item.duration, 0);
-  const points = samples
-    .reverse()
-    .map(({ speed }, i) => [(i * 216) / (samples.length - 1), 30 - (28 * speed) / peak].join(","))
-    .join(" ");
+  samples.sort((a, b) => a.time - b.time);
+  const start = samples[0]!.time;
+  const end = samples.at(-1)!.time;
+  const span = end - start;
+  const sameDay = new Date(start).toDateString() === new Date(end).toDateString();
+  const clock = new Intl.DateTimeFormat(locale, {
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+    ...(span < 120_000 ? { second: "2-digit" } : {}),
+    ...(!sameDay ? { month: "numeric", day: "numeric" } : {}),
+  });
+  const step = Math.max(0.1, 10 ** Math.floor(Math.log10(peak)) / 2);
+  const ceiling = Math.ceil(peak / step) * step;
+  const ticks = [ceiling, ceiling / 2, 0];
+  const points = samples.map(({ id, speed, time }) => ({
+    id,
+    x: span ? ((time - start) / span) * 192 : 96,
+    y: 64 - (64 * speed) / ceiling,
+  }));
+  const times = [
+    ...new Set(
+      (sameDay ? [start, start + span / 2, end] : [start, end]).map((time) => clock.format(time)),
+    ),
+  ];
   return (
     <div className="space-y-1 border-t pt-2">
-      <svg aria-hidden="true" viewBox="-2 0 220 32" className="w-full text-info">
-        <polyline
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-          points={points}
-        />
-      </svg>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 pb-1 text-2xs text-muted-foreground">
+        <div className="flex h-20 flex-col justify-between text-right leading-4">
+          {ticks.map((tick, index) => (
+            <span key={tick}>
+              {tick.toLocaleString(locale, { maximumFractionDigits: 2 })}
+              {index === 0 ? " TPS" : null}
+            </span>
+          ))}
+        </div>
+        <svg
+          aria-hidden="true"
+          viewBox="-3 -8 198 80"
+          preserveAspectRatio="none"
+          className="h-20 w-full text-info"
+        >
+          {[0, 32, 64].map((y) => (
+            <line
+              key={y}
+              x1="0"
+              x2="192"
+              y1={y}
+              y2={y}
+              stroke="currentColor"
+              className="text-border"
+            />
+          ))}
+          <polyline
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinejoin="round"
+            strokeLinecap="round"
+            points={points.map(({ x, y }) => x + "," + y).join(" ")}
+          />
+          {points.map(({ x, y, id }, i) => (
+            <circle
+              key={id}
+              cx={x}
+              cy={y}
+              r={i === points.length - 1 ? 3 : 2}
+              fill="currentColor"
+            />
+          ))}
+        </svg>
+        <div
+          className={cn(
+            "col-start-2 flex whitespace-nowrap",
+            times.length === 1 ? "justify-center" : "justify-between",
+          )}
+        >
+          {times.map((time) => (
+            <span key={time}>{time}</span>
+          ))}
+        </div>
+      </div>
       <Reading
         label={gt`Average`}
         value={average.toLocaleString(locale, { maximumFractionDigits: 1 }) + " TPS"}
@@ -299,6 +366,13 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
     const secondDisp = innerPct !== null ? outerDisp : null;
 
     const driverName = providerClients.get(provider.driver)?.label ?? String(provider.driver);
+    const windows = innerWin ? [innerWin, outerWin] : [outerWin];
+    const separator = " · ";
+    const [family] = outerWin.label.split(separator);
+    const prefix = family + separator;
+    const grouped =
+      family &&
+      windows.every((win) => win.label.startsWith(prefix) && win.label.length > prefix.length);
     return {
       outerPct,
       innerPct,
@@ -307,7 +381,11 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
       secondPct,
       secondDisp,
       driverName,
-      windows: innerWin ? [innerWin, outerWin] : [outerWin],
+      group: grouped && family !== driverName ? family : null,
+      windows: windows.map((win) => ({
+        win,
+        label: grouped ? win.label.slice(prefix.length) : win.label,
+      })),
     };
   })();
 
@@ -343,7 +421,7 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
               </span>
             </TooltipTrigger>
             <TooltipPopup>
-              <div className={cardClass}>
+              <div className={cn(cardClass, "w-64")}>
                 <div className="truncate font-medium">{turn.model}</div>
                 <Reading
                   label={gt`Latest turn`}
@@ -434,7 +512,7 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
               </span>
             </TooltipTrigger>
             <TooltipPopup>
-              <div className={cardClass}>
+              <div className="flex w-max max-w-full min-w-56 flex-col gap-2 p-1 tabular-nums">
                 <Reading
                   label={activeQuota.driverName}
                   value={
@@ -443,7 +521,10 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
                       : gt({ context: "remaining usage" })`Left`
                   }
                 />
-                {activeQuota.windows.map((win) => {
+                {activeQuota.group ? (
+                  <div className="truncate font-medium">{activeQuota.group}</div>
+                ) : null}
+                {activeQuota.windows.map(({ win, label }) => {
                   const pct = remainingPercent(win);
                   const display = usageLimitDisplayPercent(pct, showUsed);
                   const resetsAt =
@@ -457,7 +538,10 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
                       : null;
                   return (
                     <div key={win.kind + win.label} className="space-y-1">
-                      <Reading label={win.label} value={display + "%"} />
+                      <Reading
+                        label={<span className="block truncate">{label}</span>}
+                        value={display + "%"}
+                      />
                       <Meter value={display} tone={quotaToneClass(pct)} />
                       {resetsAt ? (
                         <div className="text-muted-foreground">{gt`Resets ${{ resetsAt }}`}</div>

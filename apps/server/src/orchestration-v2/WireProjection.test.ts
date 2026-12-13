@@ -249,6 +249,26 @@ describe("orchestration V2 wire projection", () => {
     ).toBeLessThan(270_000);
   });
 
+  it("indexes only successful write scripts with explicit before/after patches", () => {
+    const item = {
+      ...base,
+      type: "command_execution" as const,
+      status: "completed" as const,
+      input: "Path('/other/AGENTS.md').write_text(new); print(unified_diff(old, new))",
+      output: "--- /other/AGENTS.md\n+++ /other/AGENTS.md\n@@ -1 +1 @@\n-old\n+new\n",
+      exitCode: 0,
+    };
+    const projected = projectTurnItemForWire(item);
+    expect(projected).toMatchObject({ writtenPatchPaths: ["/other/AGENTS.md"] });
+    expect(projected).not.toHaveProperty("output");
+    expect(projectTurnItemForWire({ ...item, exitCode: 1 })).not.toHaveProperty(
+      "writtenPatchPaths",
+    );
+    expect(projectTurnItemForWire({ ...item, input: "git diff" })).not.toHaveProperty(
+      "writtenPatchPaths",
+    );
+  });
+
   it("keeps failure evidence without retaining command output", () => {
     const item = {
       ...base,

@@ -60,6 +60,8 @@ export function appearanceFontStack(custom: string, defaultStack: string): strin
 
 export interface AppearanceFontPreferences {
   readonly sans: string;
+  readonly chat: string;
+  readonly sizeChat: number | null;
   readonly code: string;
   readonly composer: string;
   readonly sizeInterface: number;
@@ -76,6 +78,7 @@ export function applyAppearanceFontVariables(
 ): void {
   const families: ReadonlyArray<readonly [variable: string, custom: string, fallback: string]> = [
     ["--font-sans", preferences.sans, DEFAULT_SANS_FONT_STACK],
+    ["--font-chat", preferences.chat, "var(--font-sans)"],
     ["--font-mono", preferences.code, DEFAULT_CODE_FONT_STACK],
     ["--font-composer", preferences.separate ? preferences.composer : "", "var(--font-sans)"],
   ];
@@ -88,17 +91,25 @@ export function applyAppearanceFontVariables(
     }
   }
 
-  const markerWidth = probeWidth(
-    appearanceFontStack(preferences.sans, DEFAULT_SANS_FONT_STACK),
-    LIST_MARKER_PROBE_TEXT,
-  );
-  if (markerWidth === null) {
-    root.style.removeProperty("--list-marker-sans");
-  } else {
-    root.style.setProperty("--list-marker-sans", `${(markerWidth / PROBE_FONT_SIZE).toFixed(3)}em`);
+  const sans = appearanceFontStack(preferences.sans, DEFAULT_SANS_FONT_STACK);
+  for (const [variable, stack] of [
+    ["--list-marker-sans", sans],
+    ["--list-marker-chat", preferences.chat ? appearanceFontStack(preferences.chat, sans) : null],
+  ] as const) {
+    const markerWidth = stack ? probeWidth(stack, LIST_MARKER_PROBE_TEXT) : null;
+    if (markerWidth === null) {
+      root.style.removeProperty(variable);
+    } else {
+      root.style.setProperty(variable, `${(markerWidth / PROBE_FONT_SIZE).toFixed(3)}em`);
+    }
   }
 
   root.style.fontSize = `${clampInterfaceFontSize(preferences.sizeInterface)}px`;
+  if (preferences.sizeChat === null) {
+    root.style.removeProperty("--font-size-chat");
+  } else {
+    root.style.setProperty("--font-size-chat", `${preferences.sizeChat}px`);
+  }
   root.style.setProperty(
     "--font-size-prompt",
     preferences.separate ? `${clampPromptFontSize(preferences.sizePrompt)}px` : "var(--text-sm)",

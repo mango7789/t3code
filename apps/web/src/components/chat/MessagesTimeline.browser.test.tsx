@@ -36,6 +36,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
+import { useDiffPanelStore } from "../../diffPanelStore";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import { useTimelineFollow } from "./useTimelineFollow";
@@ -2530,4 +2531,105 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("git status");
   });
+});
+
+it("keeps the project and global files with the same name in a single turn card", async () => {
+  setup();
+  const runId = RunId.make("run-1");
+  const path = "/home/me/.agents/AGENTS.md";
+  const props = baseProps();
+  const target = {
+    threadId: ThreadId.make("thread-1"),
+    itemId: TurnItemId.make("edit"),
+    revision: CREATED_AT,
+  };
+  await using screen = await renderTimeline([message("Done", { role: "assistant", runId })], {
+    ...props,
+    workspaceRoot: "/home/me/repo",
+    turnEdits: new Map([[runId, [{ target, paths: [path, "/home/me/repo/AGENTS.md"] }]]]),
+    turnDiffSummaries: [
+      {
+        runId,
+        completedAt: CREATED_AT,
+        assistantMessageId: MessageId.make("message-1"),
+        checkpointTurnCount: 1,
+        checkpointRef: CheckpointRef.make("refs/t3/1"),
+        status: "ready",
+        files: [{ path: "AGENTS.md", kind: "modified", additions: 2, deletions: 1 }],
+      },
+    ],
+  });
+  expect(screen.buttons(/Changes/)).toHaveLength(1);
+  await click(screen.button(/Changes.*2/));
+  expect(screen.buttons(/AGENTS.md/)).toHaveLength(2);
+  expect(screen.text()).toContain("~/repo/AGENTS.md");
+  expect(screen.text()).toContain("~/.agents/AGENTS.md");
+  await click(screen.button(/\.agents\/AGENTS.md/));
+  expect(useDiffPanelStore.getState().byThreadKey[props.routeThreadKey]).toMatchObject({
+    kind: "turn",
+    turnId: runId,
+    filePath: path,
+  });
+});
+
+it("refreshes the final reply when its checkpoint arrives and when it is removed", async () => {
+  setup();
+  const runId = RunId.make("run-1");
+  const edit = (id: string) =>
+    work(id, {
+      runId,
+      itemType: "file_change",
+      label: "Edit",
+      tone: "info",
+      projectedItem: v2Item("file_change", {
+        id,
+        fileName: "src/main.ts",
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        additions: 12,
+        deletions: 4,
+      }),
+    });
+  const entries = [edit("first"), edit("second"), message("Done", { role: "assistant", runId })];
+  const props = { ...baseProps(), onOpenToolDiff: vi.fn() };
+  const timeline = (turnDiffSummaries: TimelineProps["turnDiffSummaries"]) => (
+    <MessagesTimeline {...props} timelineEntries={entries} turnDiffSummaries={turnDiffSummaries} />
+  );
+  await using screen = await renderElement(timeline([]));
+  const checkpoint = {
+    runId,
+    completedAt: CREATED_AT,
+    assistantMessageId: MessageId.make("message-1"),
+    checkpointTurnCount: 1,
+    checkpointRef: CheckpointRef.make("refs/t3/1"),
+    status: "ready" as const,
+    files: [
+      { path: "src/main.ts", kind: "modified", additions: 3, deletions: 1 },
+      { path: "src/app.ts", kind: "modified", additions: 5, deletions: 2 },
+    ],
+  };
+  expect(screen.buttons(/Changes/)).toHaveLength(0);
+  await screen.rerender(timeline([checkpoint]));
+  expect(screen.buttons(/Changes/)).toHaveLength(1);
+  await click(screen.button(/Changes.*2.*[+]8−3/));
+  expect(screen.buttons(/src\/main.ts/)).toHaveLength(1);
+  await click(screen.button(/src\/main.ts.*[+]3−1/));
+  expect(useDiffPanelStore.getState().byThreadKey[props.routeThreadKey]).toMatchObject({
+    kind: "turn",
+    turnId: runId,
+    filePath: "src/main.ts",
+  });
+  expect(props.onOpenToolDiff).not.toHaveBeenCalled();
+  await screen.rerender(
+    <MessagesTimeline
+      {...props}
+      timelineEntries={entries.slice(0, 2)}
+      turnDiffSummaries={[{ ...checkpoint, assistantMessageId: null }]}
+    />,
+  );
+  expect(screen.buttons(/Changes/)).toHaveLength(1);
+  await screen.rerender(timeline([{ ...checkpoint, files: [] }]));
+  expect(screen.buttons(/Changes/)).toHaveLength(0);
+  await screen.rerender(timeline([]));
+
+  expect(screen.buttons(/Changes/)).toHaveLength(0);
 });

@@ -319,7 +319,13 @@ export function isSnoozed(
 
 const ProjectionCheckpointContext = Schema.Struct({
   runs: Schema.Array(
-    OrchestrationV2RunJsonSchema.mapFields(({ id, ordinal, status }) => ({ id, ordinal, status })),
+    OrchestrationV2RunJsonSchema.mapFields(({ id, ordinal, status }) => ({
+      id,
+      ordinal,
+      status,
+      rootNodeId: Schema.optionalKey(Schema.NullOr(NodeId)),
+      restartContinuationOfRunId: Schema.optionalKey(Schema.NullOr(RunId)),
+    })),
   ),
   checkpointScopes: Schema.Array(
     OrchestrationV2CheckpointScopeJsonSchema.mapFields(({ id, runId, kind, cwd }) => ({
@@ -337,6 +343,7 @@ const ProjectionCheckpointContext = Schema.Struct({
       ({ scopeId, runId, ordinalWithinScope, appRunOrdinal, status, ref }) => ({
         scopeId,
         runId,
+        nodeId: Schema.optionalKey(NodeId),
         ordinalWithinScope,
         appRunOrdinal,
         status,
@@ -7697,7 +7704,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             // Select checkpoint metadata only; diffs need neither transcripts nor large run/checkpoint JSON.
             const [runs, checkpointScopes, checkpoints] = yield* Effect.all([
               sql`
-              SELECT run_id AS id, ordinal, status
+              SELECT run_id AS id, ordinal, status,
+                json_extract(payload_json, '$.rootNodeId') AS "rootNodeId",
+                json_extract(payload_json, '$.restartContinuationOfRunId') AS "restartContinuationOfRunId"
               FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
               ORDER BY ordinal ASC
@@ -7713,6 +7722,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             `,
               sql`
               SELECT scope_id AS "scopeId", run_id AS "runId",
+                node_id AS "nodeId",
                 ordinal_within_scope AS "ordinalWithinScope",
                 app_run_ordinal AS "appRunOrdinal", status,
                 json_extract(payload_json, '$.ref') AS ref

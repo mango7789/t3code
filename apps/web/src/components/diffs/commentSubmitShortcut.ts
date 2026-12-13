@@ -21,3 +21,7 @@ export function isCommentSubmitShortcut(
     (allowEmpty || value.trim().length > 0)
   );
 }
+
+export function isDraftCommentEnter(event: CommentSubmitShortcutEvent) {
+  return event.key === "Enter" && !event.shiftKey && !event.altKey;
+}

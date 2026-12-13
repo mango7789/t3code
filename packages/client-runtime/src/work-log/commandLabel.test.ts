@@ -4,8 +4,24 @@ import {
   commandDisplayText,
   commandHighlightLanguage,
   commandProgramName,
+  commandPresentation,
   sshCommandHost,
 } from "./commandLabel.ts";
+
+it.each([
+  ["/bin/zsh -lc 'git diff --stat'", { code: "git diff --stat" }],
+  [
+    '/bin/zsh -lc \'ssh -p 22 user@144 "bash -lc \\"pwd && ls\\""\'',
+    { host: "144", code: "pwd && ls" },
+  ],
+  ["ssh lab 'cat /etc/os-release' | head", { code: "ssh lab 'cat /etc/os-release' | head" }],
+  ["ssh lab pwd > local.txt", { code: "ssh lab pwd > local.txt" }],
+  ["ssh 30 uptime && pwd", { code: "ssh 30 uptime && pwd" }],
+  ["ssh $SERVER pwd", { code: "ssh $SERVER pwd" }],
+  ["ssh 30", { code: "ssh 30" }],
+])("presents the command and its execution host for %s", (command, expected) => {
+  expect(commandPresentation(command)).toEqual(expected);
+});
 
 it.each([
   ["ssh 30 uptime", "30"],

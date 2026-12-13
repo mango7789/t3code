@@ -2,6 +2,12 @@
 
 Use a separate thread for each task. Choose **New worktree** when a task needs its own Git branch and working directory; threads sharing a checkout share its branch, so T3 Code blocks branch switches while one is running.
 
+## Import history
+
+In web or desktop **Settings → Threads → Import history**, select Codex or Antigravity on the environment that holds your sessions. Enable the provider and sign in with your own account first. Choose the folders you want and click **Import**. For Antigravity sessions without a folder, select an existing project or leave them skipped. The import can create projects for selected folders. Imported threads start with approval required.
+
+Manual import includes older sessions. The timeline shows up to 200 messages per thread. To continue, open the thread and send a message with the original provider. Codex uses its local session ID. Antigravity works from a private snapshot of the original session database, so later changes in the two apps are independent. This uses Antigravity desktop history, not Gemini CLI or web chats. Sessions with missing records may be skipped. Imports process up to 100 transcripts per project per pass. Repeat the import to pick up the next batch.
+
 ## Start a thread
 
 - **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
@@ -33,11 +39,13 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 
 ## Sidebar layout and organization
 
-In two-line project rows, the second line shows the environment, steps, tokens, cache hit rate and agent icon. The purple badge counts commands, tool calls, file changes, searches and subagent calls. Hover over a thread to see turns, tokens and cache hit rate. Each user message counts as a turn. Tokens include input and output from finished main-agent turns. Hover to see the reported count when only part of the usage is available. For servers without sidebar totals, opening or hovering over a thread fills in the statistics from its loaded history. The cache hit rate is cached input divided by total input. A dash means there is no reliable rate.
+In two-line project rows, the second line shows the environment, tokens, cache hit rate and agent icon. Hover over a thread to see turns and steps. Steps include commands, tool calls, file changes, searches and subagent calls. Each user message counts as a turn. Tokens include input and output from finished main-agent turns. Hover to see the reported count when only part of the usage is available. For servers without sidebar totals, opening or hovering over a thread fills in the statistics from its loaded history. The cache hit rate is cached input divided by total input. A dash means there is no reliable rate.
 
-On desktop, a local thread shows its machine name. After a successful SSH command or remote file preview, its row shows the most recent server alias, such as `30`. Open an older thread to pick up a destination from its recently loaded commands. This label does not move the thread or change where later commands run. To run the whole session on a remote machine, start a thread in that machine's project.
+The machine name and icon show where the thread runs. A thread on your Mac keeps its Mac label when you run an SSH command or preview a remote file. To run the whole session on a remote machine, start a thread in that machine's project.
 
-Use **Settings → Appearance → Typography** to change the sidebar font and size. Under **Chat width**, **Custom** lets you type a percentage or drag the slider between **Comfortable** and **Wide**. Choose **Full** to use all available space.
+In **Settings → Appearance → Typography**, use **Sidebar font** for the thread list and **Chat font** for your messages and agent replies. Set the chat size to **Auto** to follow the interface size. Command previews and code blocks use the monospace font. Choose **Code colors** to change syntax highlighting for commands, code blocks, diffs, and file previews. Select **Auto** to follow the app theme. Expand a command to read the full script and output. A host label identifies a single SSH command. Red and green lines in a diff show removals and additions.
+
+Under **Chat width**, **Custom** lets you type a percentage or drag the slider between **Comfortable** and **Wide**. Choose **Full** to use all available space.
 
 - **Resize or hide** (web/desktop): Drag the sidebar's right edge past its minimum width to hide it; hover the left window edge and click or drag the handle to bring it back.
 - **Drop files onto a thread** (web/desktop): Drag files from your computer onto any thread row to open it and attach them to its composer.

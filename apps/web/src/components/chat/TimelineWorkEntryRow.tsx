@@ -64,6 +64,8 @@ import { orchestrationEnvironment } from "../../state/orchestration";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuerySelector } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
+import { ShellCommandBlock } from "./ShellCommandBlock";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
@@ -449,6 +451,10 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
   const item = workEntry.projectedItem?.item;
+  const commandLabel =
+    displayLabel === undefined &&
+    workEntry.command &&
+    previewText === commandDisplayText(workEntry.command);
   const labelOnly = item !== undefined && inspectorRepeatsLabel(item, previewText);
   // An opened edit row wraps a cut-off file name, since its panel no longer repeats the path.
   const opensFileName = expanded && item?.type === "file_change";
@@ -461,7 +467,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     measure();
     return observeResize(label, measure);
   }, [labelOnly, expanded, opensFileName, labelCutOff, previewText]);
-  const wrapLabel = expanded && (labelOnly || (opensFileName && labelCutOff));
+  const wrapLabel = expanded && (commandLabel || labelOnly || (opensFileName && labelCutOff));
   const selectableLabel = wrapLabel || opensFileName;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
@@ -754,6 +760,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
                 selectableLabel && "select-text!",
+                displayLabel === undefined &&
+                  workEntry.command?.trim() &&
+                  "font-mono text-(length:--font-size-code,var(--text-2xs))",
                 headingClass,
               )}
             >
@@ -771,6 +780,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 />
               ) : threadLabel ? (
                 <ThreadReadLabel label={threadLabel} linked={ctx.threadRef !== null} />
+              ) : commandLabel ? (
+                <ShellCommandBlock command={previewText} compact={!expanded} />
               ) : (
                 previewText
               )}

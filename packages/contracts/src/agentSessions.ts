@@ -2,7 +2,7 @@ import * as Schema from "effect/Schema";
 import { IsoDateTime, NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 
-export const AgentSessionSource = Schema.Literals(["claudeAgent", "codex", "pi"]);
+export const AgentSessionSource = Schema.Literals(["claudeAgent", "codex", "pi", "antigravity"]);
 export type AgentSessionSource = typeof AgentSessionSource.Type;
 
 export const AgentSessionImportSource = Schema.Struct({
@@ -20,7 +20,10 @@ export const AgentSessionImportSource = Schema.Struct({
 });
 export type AgentSessionImportSource = typeof AgentSessionImportSource.Type;
 
-export const AgentSessionScanInput = Schema.Struct({});
+const HistorySource = Schema.Literals(["codex", "antigravity"]);
+export const AgentSessionScanInput = Schema.Struct({
+  historySource: Schema.optional(HistorySource),
+});
 export type AgentSessionScanInput = typeof AgentSessionScanInput.Type;
 
 export const AgentSessionProjectGit = Schema.Struct({
@@ -43,6 +46,8 @@ export type AgentSessionProjectCandidate = typeof AgentSessionProjectCandidate.T
 
 export const AgentSessionScanResult = Schema.Struct({
   candidates: Schema.Array(AgentSessionProjectCandidate),
+  historySource: Schema.optional(HistorySource),
+  unassigned: Schema.optional(NonNegativeInt),
   scannedAt: IsoDateTime,
   truncated: Schema.optional(Schema.Boolean),
 });
@@ -50,6 +55,8 @@ export type AgentSessionScanResult = typeof AgentSessionScanResult.Type;
 
 export const AgentSessionImportInput = Schema.Struct({
   projectId: ProjectId,
+  historySource: Schema.optional(HistorySource),
+  unassignedOnly: Schema.optional(Schema.Boolean),
   expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
 });
 export type AgentSessionImportInput = typeof AgentSessionImportInput.Type;

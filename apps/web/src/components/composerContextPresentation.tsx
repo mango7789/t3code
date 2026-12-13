@@ -1,3 +1,6 @@
+import { Button } from "./ui/button";
+import { Textarea } from "./ui/textarea";
+import { isDraftCommentEnter } from "./diffs/commentSubmitShortcut";
 import ChatMarkdown from "./ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
@@ -19,7 +22,7 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { videoMimeType } from "@t3tools/shared/video";
 import { MessageCircleIcon, MousePointerClickIcon, QuoteIcon } from "lucide-react";
-import { createContext, type ReactElement, type ReactNode, use } from "react";
+import { createContext, useState, type ReactElement, type ReactNode, use } from "react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import { ComposerContextActionsContext } from "./composerContextActions";
@@ -443,6 +446,16 @@ function previewAnnotationTooltip(
 const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
 
 function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentContext }) {
+  const gt = useGT();
+  const { editReviewComment } = use(ComposerContextActionsContext);
+  const [draft, setDraft] = useState<string | null>(null);
+  const canEdit =
+    editReviewComment && isUserAuthoredReviewComment(comment) && !!comment.text.trim();
+  function save() {
+    if (!draft?.trim()) return;
+    editReviewComment?.(comment.id, draft);
+    setDraft(null);
+  }
   const messages = useMessages();
   const sectionTitle = resolveReviewCommentSectionTitle(comment);
   const previewName =
@@ -454,11 +467,43 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
       <div className="space-y-1">
         <div className="truncate text-xs font-medium text-foreground">{comment.filePath}</div>
         <div className="text-secondary-label text-2xs">
-          {reviewCommentSectionText(sectionTitle, messages)} ·{" "}
+          {!comment.region && sectionTitle !== comment.rangeLabel && (
+            <>{reviewCommentSectionText(sectionTitle, messages)} · </>
+          )}
           {reviewCommentRangeText(comment.rangeLabel, messages)}
         </div>
       </div>
-      {comment.text.trim() ? (
+      {canEdit && draft !== null ? (
+        <>
+          <Textarea
+            autoFocus
+            aria-label={gt`Edit comment`}
+            rows={3}
+            value={draft}
+            onChange={(event) => setDraft(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (isDraftCommentEnter(event)) {
+                event.preventDefault();
+                if (!event.repeat) save();
+              }
+              if (event.key === "Escape") {
+                event.preventDefault();
+                setDraft(null);
+              }
+            }}
+          />
+          <div className="flex justify-end gap-1">
+            <Button
+              size="xs"
+              variant="ghost-muted"
+              onClick={() => setDraft(null)}
+            >{gt`Cancel`}</Button>
+            <Button size="xs" disabled={!draft.trim()} onClick={save}>{gt`Save`}</Button>
+          </div>
+        </>
+      ) : comment.text.trim() ? (
         <ChatMarkdown
           text={comment.text.trim()}
           cwd={undefined}
@@ -467,7 +512,14 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
           extensions={isUserAuthoredReviewComment(comment) ? USER_MESSAGE_MARKDOWN : undefined}
         />
       ) : null}
-      {comment.diff.trim() ? (
+      {canEdit && draft === null && (
+        <Button
+          size="xs"
+          variant="outline"
+          onClick={() => setDraft(comment.text)}
+        >{gt`Edit comment`}</Button>
+      )}
+      {!comment.region && comment.diff.trim() ? (
         <div className="flex h-64 min-h-0 flex-col overflow-hidden rounded-md border border-border">
           <ReadOnlySourcePreview name={previewName} text={comment.diff} />
         </div>

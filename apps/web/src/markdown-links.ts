@@ -90,6 +90,38 @@ export function resolveInlineCodeFileLinkMeta(
   );
 }
 
+// Short paths in a macOS bundle can start at either the app or its Contents folder.
+// An embedded plug-in can have its own Contents/MacOS with an identically named file.
+export function replyAppBundleRoot(links: Iterable<MarkdownFileLinkMeta>): string | null {
+  let root: string | null = null;
+  for (const link of links) {
+    if (link.sshHost || link.workspaceLookupPath !== null || !link.filePath.startsWith("/"))
+      continue;
+    const index = link.filePath.indexOf(".app/Contents/");
+    if (index < 0 || link.filePath.startsWith("//") || link.filePath.includes("/../")) continue;
+    const app = link.filePath.slice(0, index + 4);
+    if (root && root !== app) return null;
+    root = app;
+  }
+  return root;
+}
+
+export function resolveReplyBundleLink(
+  source: string,
+  meta: MarkdownFileLinkMeta,
+  root: string,
+  cwd: string | undefined,
+): MarkdownFileLinkMeta {
+  const path = meta.workspaceLookupPath;
+  if (!path || path.split("/").some((part) => !part || part === ".." || part === ".")) return meta;
+  const base = path.startsWith("Contents/")
+    ? root
+    : /^(?:PlugIns|MacOS|Resources|Frameworks|SharedSupport|XPCServices|Helpers)\//u.test(path)
+      ? root + "/Contents"
+      : null;
+  return base ? (resolveMarkdownFileLinkMeta(source, cwd, base) ?? meta) : meta;
+}
+
 function resolveInlineCodeFileLinkMetaUncached(
   codeText: string,
   cwd: string | undefined,

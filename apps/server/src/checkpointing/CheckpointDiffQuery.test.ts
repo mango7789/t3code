@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
-import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@t3tools/contracts";
+import { CheckpointRef, CheckpointScopeId, NodeId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -142,6 +142,36 @@ function makeProjectionAfterStoppedRun(stoppedRunCheckpoint: boolean) {
     ],
   } satisfies ProjectionCheckpointContext;
 }
+
+it.effect.each([false, true])(
+  "only uses a restart baseline from the exact continuation node (matched: %s)",
+  (matched) => {
+    const projection = makeProjectionAfterStoppedRun(false);
+    const rootNodeId = NodeId.make("node:continuation");
+    const layer = layerFor({
+      projection: Effect.succeed({
+        ...projection,
+        runs: projection.runs.map((run) =>
+          run.ordinal === 2
+            ? { ...run, status: "cancelled" as const }
+            : run.ordinal === 3
+              ? { ...run, rootNodeId, restartContinuationOfRunId: secondRunId }
+              : run,
+        ),
+        checkpoints: projection.checkpoints.map((checkpoint) => ({
+          ...checkpoint,
+          nodeId: matched ? rootNodeId : NodeId.make("node:unrelated"),
+        })),
+      }),
+    });
+    return Effect.gen(function* () {
+      const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+      const result = query.getTurnDiff({ threadId, fromTurnCount: 1, toTurnCount: 2 });
+      if (matched) assert.strictEqual((yield* result).diff, "diff");
+      else assert.instanceOf(yield* Effect.flip(result), CheckpointRefUnavailableError);
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 it.effect.each([false, true])(
   "diffs a stopped run and the turn after it from their checkpoints (stopped run captured: %s)",

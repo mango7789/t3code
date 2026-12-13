@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   trimAsciiWhitespace,
+  type AgentSessionScanInput,
   type AgentSessionProjectCandidate,
   type AgentSessionProjectGit,
   type AgentSessionScanResult,
@@ -52,6 +53,9 @@ import {
   createTranscriptJsonSelector,
   TranscriptJsonLimitError,
 } from "./AgentSessionJson.ts";
+
+import { scanAntigravity, readAntigravity, type HistoryEntry } from "./AntigravityHistory.ts";
+type HistorySource = AgentSessionScanInput["historySource"];
 
 const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
 
@@ -254,10 +258,15 @@ export type AgentSessionRecentThread =
 export class AgentSessionScanner extends Context.Service<
   AgentSessionScanner,
   {
+    readonly scanHistory: (
+      source: HistorySource,
+    ) => Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
     readonly scan: Effect.Effect<AgentSessionScanResult, AgentSessionScanError>;
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      historySource?: HistorySource,
+      unassignedOnly?: boolean,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
@@ -265,6 +274,7 @@ export class AgentSessionScanner extends Context.Service<
 type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
 
 interface RawCandidate {
+  readonly entry?: HistoryEntry;
   readonly cwd: string;
   readonly source: AgentSessionSource;
   readonly providerInstanceId: ProviderInstanceId;
@@ -1960,7 +1970,9 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
+  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* (
+    historySource?: HistorySource,
+  ) {
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
@@ -1985,7 +1997,31 @@ export const make = Effect.gen(function* () {
     let truncated = false;
     let metadataTruncated = false;
 
+    if (historySource === "antigravity") {
+      const config = settings.providerInstances[ProviderInstanceId.make(historySource)];
+      if (config?.driver === "antigravity" && resolveProviderInstanceEnabled(config)) {
+        const entries = yield* Effect.tryPromise({
+          try: () => scanAntigravity(homeDir, path),
+          catch: (cause) => new AgentSessionScanError({ operation: "read-projects", cause }),
+        });
+        truncated = entries.length > MAX_TRANSCRIPTS_PER_SOURCE;
+        for (const entry of entries.slice(0, MAX_TRANSCRIPTS_PER_SOURCE)) {
+          const mtimeMs = Date.parse(entry.updatedAt);
+          raw.push({
+            entry,
+            cwd: entry.cwd,
+            source: historySource,
+            providerInstanceId: ProviderInstanceId.make(historySource),
+            homePath: homeDir,
+            threadCount: 1,
+            lastActiveAtMs: mtimeMs,
+            transcripts: [{ filePath: entry.filePath, mtimeMs }],
+          });
+        }
+      }
+    }
     for (const source of ["claudeAgent", "codex", "pi"] as const) {
+      if (historySource && source !== historySource) continue;
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -2134,13 +2170,20 @@ export const make = Effect.gen(function* () {
       metadataTruncated ||= metadataBudget.truncated;
     }
 
-    return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
+    return {
+      historySource,
+      candidates: raw,
+      truncated: truncated || metadataTruncated,
+      metadataTruncated,
+    };
   });
 
   let cachedCandidates: Effect.Success<ReturnType<typeof collectCandidates>> | null = null;
 
-  const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
-    cachedCandidates = yield* collectCandidates();
+  const scanHistory = Effect.fn("AgentSessionScanner.scanHistory")(function* (
+    historySource: HistorySource,
+  ) {
+    cachedCandidates = yield* collectCandidates(historySource);
     const { candidates: raw, truncated } = cachedCandidates;
 
     const merged = new Map<
@@ -2232,6 +2275,7 @@ export const make = Effect.gen(function* () {
 
     return {
       candidates,
+      ...(historySource ? { historySource, unassigned: raw.filter((c) => !c.cwd).length } : {}),
       scannedAt: DateTime.formatIso(yield* DateTime.now),
       ...(truncated ? { truncated: true } : {}),
     };
@@ -2240,6 +2284,8 @@ export const make = Effect.gen(function* () {
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
+    historySource: HistorySource,
+    unassignedOnly: boolean,
   ) {
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
     const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
@@ -2248,13 +2294,21 @@ export const make = Effect.gen(function* () {
     }
     const rootIdentity = yield* directoryIdentity(root);
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
+    const cutoffMs = historySource ? 0 : nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
-    if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
-      cachedCandidates = yield* collectCandidates();
+    if (
+      cachedCandidates === null ||
+      cachedCandidates.historySource !== historySource ||
+      cachedCandidates.metadataTruncated
+    ) {
+      cachedCandidates = yield* collectCandidates(historySource);
     }
-    const { candidates } = cachedCandidates;
+    const candidates = unassignedOnly
+      ? cachedCandidates.candidates
+          .filter((c) => c.entry && !c.cwd)
+          .map((c) => ({ ...c, cwd: root }))
+      : cachedCandidates.candidates;
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
@@ -2469,6 +2523,43 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           bytesRemaining -= identity.size;
+          const entry = candidate.entry;
+          if (entry) {
+            transcriptsRemaining--;
+            const history = yield* Effect.tryPromise({
+              try: () =>
+                readAntigravity(
+                  entry,
+                  homeDir,
+                  serverConfig.stateDir,
+                  candidate.providerInstanceId,
+                  path,
+                ),
+              catch: (cause) => new TranscriptParseError({ filePath: entry.filePath, cause }),
+            }).pipe(Effect.orElseSucceed(() => null));
+            if (!history) return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
+            const source = {
+              ...identity,
+              provider: candidate.source,
+              providerInstanceId: candidate.providerInstanceId,
+              providerSessionId: entry.id,
+            };
+            return Option.some<AgentSessionRecentThread>({
+              _tag: "Importable",
+              source,
+              worktree: entry.cwd ? yield* rootWorktree(entry.cwd) : null,
+              thread: {
+                ...history,
+                source: candidate.source,
+                providerInstanceId: candidate.providerInstanceId,
+                providerSessionId: entry.id,
+                title: entry.title || history.messages[0]?.text.slice(0, 80) || "Antigravity",
+                model: null,
+                createdAt: history.messages[0]?.createdAt ?? entry.updatedAt,
+                updatedAt: entry.updatedAt,
+              },
+            });
+          }
           const snapshot = yield* readTranscript(
             transcript.filePath,
             identity,
@@ -2568,9 +2659,14 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+    historySource,
+    unassignedOnly = false,
+  ) =>
+    Stream.unwrap(
+      prepareRecentThreads(workspaceRoot, completedSources, historySource, unassignedOnly),
+    );
 
-  return AgentSessionScanner.of({ scan, recentThreads });
+  return AgentSessionScanner.of({ scan: scanHistory(undefined), scanHistory, recentThreads });
 });
 
 export const layer = Layer.effect(AgentSessionScanner, make).pipe(

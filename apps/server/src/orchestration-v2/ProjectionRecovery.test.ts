@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  CheckpointScopeId,
   ContextTransferId,
   EventId,
   MessageId,
@@ -138,6 +139,57 @@ const createRun = Effect.fn(function* (
   });
   return runId;
 });
+
+it.effect.each(["startup", "shutdown"] as const)(
+  "%s captures a cancelled root run exactly once before work resumes",
+  (trigger) =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const now = yield* DateTime.now;
+      const threadId = yield* createThread(`snapshot:${trigger}`);
+      const rootNodeId = NodeId.make(`node:${threadId}`);
+      const providerThreadId = ProviderThreadId.make(`provider-thread:${threadId}`);
+      const scopeId = CheckpointScopeId.make(`scope:${threadId}`);
+      const runId = yield* createRun(threadId, "running", { rootNodeId, providerThreadId });
+      yield* projections.apply({
+        id: EventId.make(`event:${threadId}:node`),
+        type: "node.updated",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        driver,
+        occurredAt: now,
+        payload: {
+          id: rootNodeId,
+          threadId,
+          runId,
+          parentNodeId: null,
+          rootNodeId,
+          kind: "root_turn",
+          status: "running",
+          countsForRun: true,
+          providerThreadId,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: scopeId,
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      yield* recovery.reconcile(trigger);
+      yield* recovery.reconcile("startup");
+      const effects = yield* outbox.listByCommandId(
+        CommandId.make(`command:effect:checkpoint.capture:${runId}`),
+      );
+      assert.deepEqual(
+        effects.map((e) => e.request),
+        [{ type: "checkpoint.capture", runId, scopeId }],
+      );
+    }).pipe(Effect.provide(layerRecoveryTest)),
+);
 
 it.effect.each(["startup", "shutdown"] as const)(
   "%s cancels queued buffered wakes and holds durable messages",

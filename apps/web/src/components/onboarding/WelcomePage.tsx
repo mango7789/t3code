@@ -2084,12 +2084,15 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
   claudeAgent: "Claude Code",
   codex: "Codex",
   pi: "Pi",
+  antigravity: "Antigravity",
 };
 // The scan reads only agents that are turned on, so name only those.
 function useImportSourcesLabel(environmentId: EnvironmentId) {
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
-  const sources = AgentSessionSource.literals.filter((source) =>
-    providers?.some((provider) => provider.enabled && provider.driver === source),
+  const sources = AgentSessionSource.literals.filter(
+    (source) =>
+      source !== "antigravity" &&
+      providers?.some((provider) => provider.enabled && provider.driver === source),
   );
   return {
     count: sources.length,
@@ -2120,19 +2123,21 @@ function ImportRowMeta({
         : relative.value;
   return (
     <span className="ml-auto grid shrink-0 grid-cols-[1rem_1rem_1rem_2.5rem_2.25rem] items-center gap-x-1 text-xs text-muted-foreground tabular-nums">
-      {AgentSessionSource.literals.map((source) => (
-        <span key={source} className="flex size-4 items-center justify-center">
-          {sources?.includes(source) ? (
-            <span role="img" aria-label={IMPORT_SOURCE_NAMES[source]}>
-              <ProviderInstanceIcon
-                driverKind={ProviderDriverKind.make(source)}
-                displayName={IMPORT_SOURCE_NAMES[source]}
-                iconClassName="size-3"
-              />
-            </span>
-          ) : null}
-        </span>
-      ))}
+      {AgentSessionSource.literals
+        .filter((source) => source !== "antigravity")
+        .map((source) => (
+          <span key={source} className="flex size-4 items-center justify-center">
+            {sources?.includes(source) ? (
+              <span role="img" aria-label={IMPORT_SOURCE_NAMES[source]}>
+                <ProviderInstanceIcon
+                  driverKind={ProviderDriverKind.make(source)}
+                  displayName={IMPORT_SOURCE_NAMES[source]}
+                  iconClassName="size-3"
+                />
+              </span>
+            ) : null}
+          </span>
+        ))}
       <span className="text-right">{threadCount}</span>
       <span className="text-right whitespace-nowrap">{age}</span>
     </span>

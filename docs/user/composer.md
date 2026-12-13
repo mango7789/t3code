@@ -218,7 +218,7 @@ On web and desktop, HTML and PDF files open rendered (HTML previews are sandboxe
 
 ## Comment on a file preview
 
-On web and desktop, open an image, PDF, PowerPoint (.pptx), or Word (.docx) file in the right panel. Choose **Annotate preview** and drag over the area you want to discuss. Enter a comment beside the selection and choose **Add to chat**. Repeat to mark more areas. Select a numbered marker to edit a comment in your draft.
+On web and desktop, open an image, PDF, PowerPoint (.pptx), or Word (.docx) file in the right panel. Choose **Annotate preview** and drag over the area you want to discuss. Type a comment beside the selection and press **Enter** to add it to the draft. **Shift+Enter** inserts a new line. The same shortcuts work for local code and diff comments. Repeat to mark more areas. Before sending, select a numbered marker or open the comment chip in the composer and choose **Edit comment**. Press **Enter** to save without sending the chat message.
 
 The draft includes the file reference, the page or slide where applicable, and the region coordinates. When the preview allows copying and chat accepts attachments, it also includes a cropped image. Review the comments and attachments before sending. The original file stays unchanged.
 

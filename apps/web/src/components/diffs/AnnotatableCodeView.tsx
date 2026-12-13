@@ -107,6 +107,7 @@ interface AnnotatableCodeViewProps {
   onScroll?: CodeViewProps<DiffCommentAnnotationGroup, undefined>["onScroll"];
   className?: string;
   renderCodeViewFooter?: () => ReactNode;
+  headerHeight?: number;
   unsafeCSSExtra?: string;
   renderHeaderMetadata?: (fileDiff: FileDiffMetadata) => ReactNode;
   renderHeaderFilenameSuffix: (fileDiff: FileDiffMetadata) => ReactNode;
@@ -139,6 +140,7 @@ export function AnnotatableCodeView({
   onScroll,
   className,
   renderCodeViewFooter,
+  headerHeight,
   unsafeCSSExtra,
   renderHeaderMetadata,
   renderHeaderFilenameSuffix,
@@ -308,6 +310,7 @@ export function AnnotatableCodeView({
   return (
     <StyledDiffCodeView<DiffCommentAnnotationGroup>
       key={codeViewKey}
+      headerHeight={headerHeight}
       {...(viewerRef ? { viewerRef } : {})}
       {...(onScroll ? { onScroll } : {})}
       {...(className ? { className } : {})}
@@ -349,6 +352,7 @@ export function AnnotatableCodeView({
           >
             {annotation.metadata.entries.map((entry) => (
               <DiffCommentAnnotation
+                enterToSave
                 key={entry.id}
                 environmentId={environmentId}
                 projectId={projectId}

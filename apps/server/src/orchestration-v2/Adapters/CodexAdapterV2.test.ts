@@ -729,7 +729,6 @@ function codexReplayPreamble(input: {
           clientInfo: { name: "T3 Code", title: "T3 Code", version: packageJson.version },
           capabilities: {
             experimentalApi: true,
-            optOutNotificationMethods: ["turn/diff/updated"],
             extensions: {
               "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
             },
@@ -13174,6 +13173,41 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           harness.terminalEvents().map((event) => event.status),
           ["completed"],
         );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("attaches only the final aggregate patch to the existing edit", () =>
+      Effect.gen(function* () {
+        const update = (text: string): CodexReplay.CodexAppServerReplayEntry => ({
+          type: "emit_inbound",
+          label: "turn diff",
+          frame: {
+            method: "turn/diff/updated",
+            params: {
+              threadId: nativeThreadId,
+              turnId: nativeTurnId,
+              diff: `--- a//w/b.ts\n+++ b//w/b.ts\n@@ -1 +1 @@\n-old\n+${text}\n`,
+            },
+          },
+        });
+        const { harness } = yield* startApprovalTurn("file-change-final-diff", [
+          fileChange("started", nativeTurnId, "patch-b", [updateB]),
+          fileChange("completed", nativeTurnId, "patch-b", [updateB]),
+          update("middle"),
+          update("final"),
+          turnCompleted(nativeTurnId),
+        ]);
+        yield* harness.firstTerminal;
+        const changes = harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "file_change"
+            ? [event.turnItem]
+            : [],
+        );
+        assert.lengthOf(changes, 2);
+        assert.equal(changes[0]?.id, changes[1]?.id);
+        assert.deepEqual(changes[1]?.turnDiffPaths, ["/w/b.ts"]);
+        assert.include(changes[1]?.turnDiffStr ?? "", "+final");
+        assert.equal(changes[1]?.diffStr, updateB.diff);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
     );
 

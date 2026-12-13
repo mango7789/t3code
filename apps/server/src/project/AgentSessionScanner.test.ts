@@ -317,6 +317,93 @@ const awaitGateReader = (gatePath: string) =>
 
 it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
   describe("scan", () => {
+    it.effect(
+      "keeps the original Antigravity id and snapshots the session only on explicit import",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fs = yield* FileSystem.FileSystem;
+          const home = yield* makeTempDir("t3-history-");
+          const workspace = path.join(home, "workspace");
+          const dir = path.join(home, ".gemini", "antigravity");
+          const id = "020e7f00-dce6-406b-8ec6-ed90498945d6";
+          const then = Date.parse("2025-01-01T00:00:00Z");
+          yield* TestClock.setTime(Date.parse("2026-01-01T00:00:00Z"));
+          yield* fs.makeDirectory(workspace);
+          yield* fs.makeDirectory(path.join(dir, "conversations"), { recursive: true });
+          const summary = new NodeSqlite.DatabaseSync(path.join(dir, "conversation_summaries.db"));
+          summary.exec(
+            "CREATE TABLE conversation_summaries(conversation_id,title,last_modified_time,project_id,workspace_uris,nesting_depth)",
+          );
+          summary
+            .prepare("INSERT INTO conversation_summaries VALUES(?,?,?,? ,?,0)")
+            .run(
+              id,
+              "History",
+              "2025-01-01 00:00:00+00:00",
+              "p",
+              JSON.stringify([(yield* path.toFileUrl(workspace)).href]),
+            );
+          summary.close();
+          const db = new NodeSqlite.DatabaseSync(path.join(dir, "conversations", id + ".db"));
+          db.exec(
+            "CREATE TABLE trajectory_metadata_blob(data); INSERT INTO trajectory_metadata_blob VALUES(1)",
+          );
+          db.close();
+          yield* writeTranscript({
+            filePath: path.join(dir, "brain", id, ".system_generated", "logs", "transcript.jsonl"),
+            contents: JSON.stringify({
+              type: "USER_INPUT",
+              content: "<USER_REQUEST>Hello</USER_REQUEST>",
+            }),
+            mtimeMs: then,
+          });
+          const base = path.join(home, "state");
+          const input = {
+            claudeHomePath: path.join(home, "claude"),
+            codexHomePath: path.join(home, "codex"),
+            configBaseDir: base,
+            providerInstances: {
+              [ProviderInstanceId.make("antigravity")]: {
+                driver: ProviderDriverKind.make("antigravity"),
+                enabled: true,
+              },
+            },
+          };
+          yield* Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            const scan = yield* scanner.scanHistory("antigravity");
+            expect(scan.candidates).toHaveLength(1);
+            const read = () =>
+              scanner.recentThreads(workspace, [], "antigravity").pipe(Stream.runCollect);
+            const result = yield* read();
+            expect(result).toMatchObject([
+              {
+                _tag: "Importable",
+                thread: { providerSessionId: id, messages: [{ text: "Hello" }] },
+              },
+            ]);
+            const files = NodeFS.readdirSync(base, { recursive: true, encoding: "utf8" }).filter(
+              (f) => f.endsWith(id + ".db"),
+            );
+            expect(files).toHaveLength(1);
+            const copied = new NodeSqlite.DatabaseSync(path.join(base, files[0]!));
+            try {
+              copied.exec("UPDATE trajectory_metadata_blob SET data=2");
+              yield* read();
+              expect(copied.prepare("SELECT data FROM trajectory_metadata_blob").get()?.data).toBe(
+                2,
+              );
+            } finally {
+              copied.close();
+            }
+          }).pipe(
+            Effect.provide(layerScannerTest(input)),
+            Effect.provideService(HostProcess.HomeDirectory, home),
+          );
+        }),
+    );
+
     it.effect("reads Claude project cwds from transcripts, newest first", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;

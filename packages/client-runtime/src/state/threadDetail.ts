@@ -554,7 +554,12 @@ export function createEnvironmentThreadDetailAtoms<E>(
         projection.messages !== previous?.messages
       ) {
         const { checkpoints, checkpointScopes, messages } = projection;
-        const next = deriveThreadCheckpointSummaries({ checkpoints, checkpointScopes, messages });
+        const next = deriveThreadCheckpointSummaries({
+          checkpoints,
+          checkpointScopes,
+          messages,
+          runs: projection.runs,
+        });
         // The same checkpoints give the same summaries; messages only pick each assistant message.
         if (
           checkpoints !== previous?.checkpoints ||

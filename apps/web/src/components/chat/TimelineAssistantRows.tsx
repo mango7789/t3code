@@ -1,3 +1,10 @@
+import { useCheckpointDiff } from "../../state/queries";
+import { recoveredDiffFiles } from "../../lib/diffRendering";
+import { absoluteDiffPath, extraTurnFiles, shortDiffPath } from "../../lib/turnFiles";
+import { useRecordedEdits } from "../../state/recordedEdits";
+import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
+import { parseSshFileHref } from "../../markdown-links";
+import { SshFileLink } from "./SshFileLink";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -6,18 +13,14 @@ import {
   readAloudHighlightRoot,
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
-import { MessageId, type TurnItemId } from "@t3tools/contracts";
+import { MessageId, type RunId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { agentWorkingDirectories } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage, type TurnDiffSummary } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import {
-  turnChanges,
-  repositoryFilePath,
-  turnHasChanges,
-} from "@t3tools/client-runtime/state/thread-repositories";
+import { turnChanges, repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
@@ -84,6 +87,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             listRef={ctx.listRef}
           >
             <ChatMarkdown
+              className="chat-message-body"
               text={messageText}
               renderInsights
               previewMarkdownFences
@@ -114,7 +118,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
         ) : null}
         {row.showAssistantMeta ? (
           <>
-            {row.turnChanges ? <TurnChangesCard summary={row.turnChanges} /> : null}
+            {row.message.runId && !row.message.streaming ? (
+              <TurnChangesCard runId={row.message.runId} summary={row.turnChanges} />
+            ) : null}
             <AssistantMessageMeta
               className="mt-1.5"
               projectedItem={row.projectedItem}
@@ -149,6 +155,7 @@ export function SentMessageTimelineRow({
         listRef={ctx.listRef}
       >
         <ChatMarkdown
+          className="chat-message-body"
           text={row.text}
           previewMarkdownFences
           cwd={ctx.markdownCwd}
@@ -224,67 +231,175 @@ function ChangeCounts({ additions, deletions }: { additions: number; deletions: 
   );
 }
 
-function TurnChangesCard({ summary }: { summary: TurnDiffSummary }) {
+function RemoteWrite({ path }: { path: string }) {
+  const { threadRef, canOperateThread, resolvedTheme } = use(TimelineRowCtx);
+  const local = useIsClientHostEnvironment(threadRef?.environmentId ?? null);
+  const meta = parseSshFileHref(path);
+  return (
+    <div className="break-all px-2 py-1.5 font-mono" dir="ltr">
+      {meta && threadRef && local && canOperateThread && window.desktopBridge?.previewSshFile ? (
+        <SshFileLink
+          meta={meta}
+          threadRef={threadRef}
+          localPath={null}
+          onLocal={() => {}}
+          theme={resolvedTheme}
+          label={path}
+          spoken={false}
+          copyMarkdown={path}
+        >
+          {path}
+        </SshFileLink>
+      ) : (
+        path
+      )}
+    </div>
+  );
+}
+
+export function TurnChangesCard(props: { runId: RunId; summary: TurnDiffSummary | undefined }) {
+  if (props.summary?.recovered) return <RestartChangesCard summary={props.summary} />;
+  return <TurnChangesContent {...props} />;
+}
+
+function RestartChangesCard({ summary }: { summary: TurnDiffSummary }) {
   const { threadRef } = use(TimelineRowCtx);
+  const result = useCheckpointDiff({
+    environmentId: threadRef?.environmentId ?? null,
+    threadId: threadRef?.threadId ?? null,
+    fromTurnCount: summary.checkpointTurnCount - 1,
+    toTurnCount: summary.checkpointTurnCount,
+    ignoreWhitespace: false,
+    cacheScope: `turn:${summary.runId}`,
+  });
+  if (!result.data && !result.error) return null;
+  return (
+    <TurnChangesContent
+      runId={summary.runId}
+      summary={{ ...summary, files: recoveredDiffFiles(result.data?.diff) }}
+    />
+  );
+}
+
+function TurnChangesContent({
+  runId,
+  summary,
+}: {
+  runId: RunId;
+  summary: TurnDiffSummary | undefined;
+}) {
+  const { threadRef, turnEdits, diffRoot, workspaceRoot, markdownCwd } = use(TimelineRowCtx);
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
-  if (!threadRef || !turnHasChanges(summary)) return null;
-  const { rootFiles, repositories, totals } = turnChanges(summary);
-  if (!totals.count) return null;
+  const cwd = workspaceRoot ?? markdownCwd;
+  const root = diffRoot ?? cwd;
+  const extras = extraTurnFiles(turnEdits?.get(runId), summary, root);
+  const [requested, setRequested] = useState(false);
+  const recorded = useRecordedEdits(
+    threadRef?.environmentId,
+    cwd,
+    extras,
+    requested ||
+      (extras.size > 0 &&
+        extras.size <= 4 &&
+        Array.from(extras.values()).every((history) => history.length <= 4)),
+  );
+  if (!threadRef) return null;
+  const { rootFiles, repositories, totals } = turnChanges(summary ?? { files: [] });
+  let additions = totals.additions,
+    deletions = totals.deletions,
+    complete = true;
+  const supplemental = [];
+  for (const [path, edits] of extras) {
+    const patch = recorded.files.get(path);
+    if (patch?.patch === "") continue;
+    const stats = patch ?? (edits.length === 1 ? edits[0]?.stats : undefined);
+    if (stats) {
+      additions += stats.additions;
+      deletions += stats.deletions;
+    } else complete = false;
+    supplemental.push({ path, stats, previewOnly: edits.some((edit) => edit.pathOnly) });
+  }
+  const count = totals.count + supplemental.length;
+  if (!count) return null;
   const open = (file?: string) => {
     const store = useDiffPanelStore.getState();
-    if (file === undefined) store.selectTurnRepository(threadRef, summary.runId, null);
-    else store.selectTurn(threadRef, summary.runId, file);
+    if (file === undefined) store.selectTurnRepository(threadRef, runId, null);
+    else store.selectTurn(threadRef, runId, file);
     useRightPanelStore.getState().open(threadRef, "diff");
   };
-  const fileRow = (file: TurnDiffSummary["files"][number], folder = "", key = "") => {
-    const path = repositoryFilePath(folder, file.path);
-    return (
-      <button
-        key={key + ":" + file.path}
-        type="button"
-        className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-        onClick={() => open(path)}
+  const fileRow = (
+    path: string,
+    displayPath: string,
+    stats?: { additions: number; deletions: number },
+  ) => (
+    <button
+      key={displayPath}
+      type="button"
+      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+      onClick={() => open(path)}
+    >
+      <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <SharedTooltipTrigger
+        render={<span dir="ltr" className="min-w-0 flex-1 wrap-anywhere font-mono" />}
+        label={
+          <span dir="ltr" className="wrap-anywhere">
+            {displayPath}
+          </span>
+        }
       >
-        <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        <span dir="ltr" className="min-w-0 flex-1 break-all font-mono">
-          {path}
-        </span>
-        <ChangeCounts additions={file.additions} deletions={file.deletions} />
-      </button>
-    );
-  };
+        {shortDiffPath(displayPath, cwd)}
+      </SharedTooltipTrigger>
+      {stats ? (
+        <ChangeCounts additions={stats.additions} deletions={stats.deletions} />
+      ) : (
+        <ArrowUpRightIcon className="size-3.5 shrink-0" />
+      )}
+    </button>
+  );
   return (
     <div className="mt-2 max-w-xl overflow-hidden rounded-xl border border-border/70 bg-card text-xs">
       <div className="flex items-center gap-1 p-1">
         <button
           type="button"
           aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => {
+            setRequested(true);
+            setExpanded(!expanded);
+          }}
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           <FilesIcon className="size-4 text-muted-foreground" />
           <span className="truncate font-medium">{gt`Changes`}</span>
-          <span className="rounded-md bg-muted px-1.5 tabular-nums">{totals.count}</span>
-          <ChangeCounts additions={totals.additions} deletions={totals.deletions} />
+          <span className="rounded-md bg-muted px-1.5 tabular-nums">{count}</span>
+          {complete ? <ChangeCounts additions={additions} deletions={deletions} /> : null}
           <ChevronDownIcon
             className={cn("ms-auto size-3.5 text-muted-foreground", expanded && "rotate-180")}
           />
         </button>
-        <Button variant="ghost" size="xs" onClick={() => open()}>
-          {gt`Open diff`}
-          <ArrowUpRightIcon className="size-3.5" />
-        </Button>
+        {totals.count || supplemental.some((file) => !file.previewOnly) ? (
+          <Button variant="ghost" size="xs" onClick={() => open()}>
+            {gt`Open diff`}
+            <ArrowUpRightIcon className="size-3.5" />
+          </Button>
+        ) : null}
       </div>
       {expanded ? (
         <div className="max-h-60 overflow-auto border-t p-1">
-          {rootFiles.map((file) => fileRow(file))}
+          {rootFiles.map((file) => fileRow(file.path, absoluteDiffPath(file.path, root), file))}
           {repositories.map((repo) =>
             repo.files.map((file) =>
-              fileRow(file, repo.relativePath ?? repo.name, repo.repositoryPath),
+              fileRow(
+                repositoryFilePath(repo.relativePath ?? repo.name, file.path),
+                absoluteDiffPath(file.path, repo.cwd),
+                file,
+              ),
             ),
           )}
-          {summary.filesTotal || repositories.some((repo) => repo.filesTotal) ? (
+          {supplemental.map(({ path, stats, previewOnly }) =>
+            previewOnly ? <RemoteWrite key={path} path={path} /> : fileRow(path, path, stats),
+          )}
+          {summary?.filesTotal || repositories.some((repo) => repo.filesTotal) ? (
             <Button variant="ghost" size="xs" onClick={() => open()}>{gt`Show more`}</Button>
           ) : null}
         </div>
@@ -300,7 +415,9 @@ export function AssistantMetaTimelineRow({
 }) {
   return (
     <div className="px-1">
-      {row.turnChanges ? <TurnChangesCard summary={row.turnChanges} /> : null}
+      {row.message.runId && !row.message.streaming ? (
+        <TurnChangesCard runId={row.message.runId} summary={row.turnChanges} />
+      ) : null}
       <AssistantMessageMeta
         className="mt-0.5"
         projectedItem={row.projectedItem}

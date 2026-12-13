@@ -1,3 +1,4 @@
+import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { msg } from "gt-react";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import {
@@ -126,10 +127,11 @@ ${{ input: JSON.stringify(input, null, 2) }}`),
   }
   const command = workEntry.command?.trim();
   const raw = workEntryRawCommand(workEntry);
-  if (command === visibleLabel.trim()) {
-    seen.add(command);
-  } else {
-    addBlock(raw ?? command);
+  const source = raw ?? command;
+  if (source) {
+    addBlock(commandDisplayText(source));
+    seen.add(source);
+    if (command) seen.add(command);
   }
   const detail = workEntry.detail?.trim();
   if (detail !== viewedImagePath?.trim()) {

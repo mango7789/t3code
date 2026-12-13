@@ -82,6 +82,9 @@ export function hasChangedBackgroundActivitySettings(
 type TypographySettings = Pick<
   UnifiedSettings,
   | "fontFamilySans"
+  | "fontFamilyChat"
+  | "fontSizeChat"
+  | "codeColorScheme"
   | "fontFamilySidebar"
   | "fontSizeSidebar"
   | "fontFamilyComposer"
@@ -103,6 +106,10 @@ export function getChangedTypographySettingLabels(
     settings.fontSizeInterface !== DEFAULT_UNIFIED_SETTINGS.fontSizeInterface
       ? [resolve(msg("Interface font"))]
       : []),
+    ...(settings.fontFamilyChat !== DEFAULT_UNIFIED_SETTINGS.fontFamilyChat ||
+    settings.fontSizeChat !== DEFAULT_UNIFIED_SETTINGS.fontSizeChat
+      ? [resolve(msg("Chat font"))]
+      : []),
     ...(settings.fontFamilySidebar !== DEFAULT_UNIFIED_SETTINGS.fontFamilySidebar ||
     settings.fontSizeSidebar !== DEFAULT_UNIFIED_SETTINGS.fontSizeSidebar
       ? [resolve(msg("Sidebar font"))]
@@ -110,6 +117,9 @@ export function getChangedTypographySettingLabels(
     ...(settings.fontFamilyComposer !== DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer ||
     settings.fontSizePrompt !== DEFAULT_UNIFIED_SETTINGS.fontSizePrompt
       ? [resolve(msg("Prompt font"))]
+      : []),
+    ...(settings.codeColorScheme !== DEFAULT_UNIFIED_SETTINGS.codeColorScheme
+      ? [resolve(msg("Code colors"))]
       : []),
     ...(settings.fontFamilyCode !== DEFAULT_UNIFIED_SETTINGS.fontFamilyCode ||
     settings.fontSizeCode !== DEFAULT_UNIFIED_SETTINGS.fontSizeCode

@@ -2,11 +2,13 @@ import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
+  MAX_CHAT_FONT_SIZE,
   MAX_CODE_FONT_SIZE,
   MAX_INTERFACE_FONT_SIZE,
   MAX_PROMPT_FONT_SIZE,
   MAX_SIDEBAR_FONT_SIZE,
   MAX_TERMINAL_FONT_SIZE,
+  MIN_CHAT_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
   MIN_PROMPT_FONT_SIZE,
@@ -80,7 +82,7 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
     <FontFamilySettingsRow
       {...searchableSetting("interface-font")}
       resetLabel={gt`Reset interface font to default`}
-      description={gt`Everything outside code blocks and the terminal.`}
+      description={gt`Menus, buttons, and other interface text.`}
       defaultFamily={defaults.sans}
       defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilySans}
       value={settings.fontFamilySans}
@@ -100,6 +102,44 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
         onChange: (fontSizeInterface) => updateSettings({ fontSizeInterface }),
       }}
       {...(preview !== undefined ? { preview } : {})}
+    />
+  );
+}
+
+function ChatFontRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const defaults = useFontDefaultFamilies();
+  return (
+    <FontFamilySettingsRow
+      {...searchableSetting("chat-font")}
+      resetLabel={gt`Reset chat font to default`}
+      defaultFamily={defaults.interfaceFamily}
+      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyChat}
+      value={settings.fontFamilyChat}
+      onValueChange={(fontFamilyChat) => updateSettings({ fontFamilyChat })}
+      onReset={() =>
+        updateSettings({
+          fontFamilyChat: DEFAULT_UNIFIED_SETTINGS.fontFamilyChat,
+          fontSizeChat: DEFAULT_UNIFIED_SETTINGS.fontSizeChat,
+        })
+      }
+      size={{
+        label: gt`Chat font size`,
+        min: MIN_CHAT_FONT_SIZE,
+        max: MAX_CHAT_FONT_SIZE,
+        value: settings.fontSizeChat,
+        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeChat,
+        onChange: (fontSizeChat) => updateSettings({ fontSizeChat }),
+        onAuto: () => updateSettings({ fontSizeChat: null }),
+      }}
+      preview={
+        <div className="chat-message-body mt-1 mb-2 rounded-lg border border-border bg-background px-3 py-2 leading-relaxed wrap-anywhere">
+          {gt`Your messages and agent replies look like this.`}
+        </div>
+      }
     />
   );
 }
@@ -166,6 +206,47 @@ function PromptFontRow() {
         onChange: (fontSizePrompt) => updateSettings({ fontSizePrompt }),
       }}
       preview={<PromptFontPreview />}
+    />
+  );
+}
+
+function CodeColorsRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const { codeColorScheme } = useScopedSettings();
+  const update = useUpdateScopedSettings();
+  const labels = {
+    auto: gt`Auto`,
+    "quiet-light": "Quiet Light",
+    "dark-modern": "Dark Modern",
+    "one-dark-pro": "One Dark Pro",
+    "github-light": "GitHub Light",
+    "github-dark": "GitHub Dark",
+    dracula: "Dracula",
+  };
+  return (
+    <SettingsRow
+      {...searchableSetting("code-colors")}
+      control={
+        <Select
+          value={codeColorScheme}
+          onValueChange={(scheme) => {
+            if (scheme && Object.hasOwn(labels, scheme))
+              update({ codeColorScheme: scheme as keyof typeof labels });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Code colors`}>
+            <SelectValue>{labels[codeColorScheme]}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {Object.entries(labels).map(([id, label]) => (
+              <SelectItem key={id} value={id}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
     />
   );
 }
@@ -323,7 +404,9 @@ function FontSettingsGroup() {
   return (
     <>
       <InterfaceFontRow />
+      <ChatFontRow />
       <PromptFontRow />
+      <CodeColorsRow />
       <CodeFontRow />
       <TerminalFontRow />
     </>
@@ -360,6 +443,8 @@ function SimpleFontRows() {
   return (
     <>
       <InterfaceFontRow preview={<PromptFontPreview />} />
+      <ChatFontRow />
+      <CodeColorsRow />
       <CodeFontRow
         title={gt`Monospace font`}
         resetLabel={gt`Reset monospace font to default`}
@@ -448,8 +533,9 @@ function FontFamilySettingsRow({
     label: string;
     min: number;
     max: number;
-    value: number;
-    defaultValue: number;
+    value: number | null;
+    defaultValue: number | null;
+    onAuto?: () => void;
     onChange: (v: number) => void;
   };
 }) {
@@ -576,9 +662,10 @@ function FontFamilySettingsRow({
     <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
       <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">{familyControl}</div>
       <Select
-        value={String(size.value)}
+        value={size.value === null ? "auto" : String(size.value)}
         onValueChange={(next) => {
           if (typeof next !== "string") return;
+          if (next === "auto") return size.onAuto?.();
           const parsed = Number(next);
           if (Number.isInteger(parsed) && parsed >= size.min && parsed <= size.max) {
             size.onChange(parsed);
@@ -586,9 +673,10 @@ function FontFamilySettingsRow({
         }}
       >
         <SelectTrigger size="sm" className="w-22 shrink-0" aria-label={size.label}>
-          <SelectValue>{size.value} px</SelectValue>
+          <SelectValue>{size.value === null ? gt`Auto` : `${size.value} px`}</SelectValue>
         </SelectTrigger>
         <SelectPopup align="end" alignItemWithTrigger={false}>
+          {size.onAuto ? <SelectItem hideIndicator value="auto">{gt`Auto`}</SelectItem> : null}
           {Array.from({ length: size.max - size.min + 1 }, (_, index) => size.min + index).map(
             (px) => (
               <SelectItem hideIndicator key={px} value={String(px)}>

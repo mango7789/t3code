@@ -4,6 +4,7 @@ import {
   type CodexSteerUpdate,
 } from "./CodexSteerReceipts.ts";
 import { pipe } from "effect/Function";
+import { parsePatch } from "diff";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
@@ -212,6 +213,17 @@ function quotedPatchPath(path: string): string {
   return quoted.startsWith('"') ? quoted : `"${quoted}"`;
 }
 
+function providerDiffPaths(patch: string) {
+  try {
+    return parsePatch(patch).flatMap((file) => {
+      const path = file.newFileName === "/dev/null" ? file.oldFileName : file.newFileName;
+      return path && file.hunks.length ? [path.replace(/^[ab]\//, "")] : [];
+    });
+  } catch {
+    return [];
+  }
+}
+
 // Diff parsers split at Git headers once one exists, so each file of a multi-file patch needs its own.
 function codexFileChangePatch(
   changes: ReadonlyArray<CodexSchema.V2ItemCompletedNotification__FileUpdateChange>,
@@ -372,7 +384,6 @@ export const CODEX_PROMPT_SUGGESTION_PROMPT =
   "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing.";
 const CODEX_CLIENT_CAPABILITIES = {
   experimentalApi: true,
-  optOutNotificationMethods: ["turn/diff/updated"],
   extensions: { [MCP_APP_EXTENSION_ID]: { mimeTypes: [MCP_APP_MIME_TYPE] } },
 } as const;
 
@@ -1556,6 +1567,8 @@ function failureResetAt(
 }
 
 interface ActiveCodexTurnContext extends CodexSteerState {
+  latestDiff?: string;
+  lastEdit?: Extract<OrchestrationV2TurnItem, { type: "file_change" }>;
   promptPending?: boolean;
   hookStopReason?: string;
   appliedServiceTier?: string;
@@ -5803,6 +5816,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie),
         );
 
+        yield* client.handleServerNotification("turn/diff/updated", (payload) =>
+          Effect.gen(function* () {
+            const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
+            if (!context || context.providerThread.nativeThreadRef?.nativeId !== payload.threadId)
+              return;
+            // Each notification replaces the whole turn. Only persist the final snapshot.
+            if (Buffer.byteLength(payload.diff) <= 256 * 1024) context.latestDiff = payload.diff;
+            else delete context.latestDiff;
+          }),
+        );
+
         yield* client.handleServerNotification("turn/plan/updated", (payload) =>
           Effect.gen(function* () {
             const context = yield* awaitActiveTurn(payload.turnId);
@@ -6701,6 +6725,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const artifacts = yield* buildFileChangeArtifacts(context, payload.item);
               if (artifacts === null) {
                 return;
+              }
+              if (
+                artifacts.turnItem.type === "file_change" &&
+                artifacts.turnItem.status === "completed"
+              ) {
+                context.lastEdit = artifacts.turnItem;
               }
               yield* emitProviderEvent({
                 type: "node.updated",
@@ -8492,6 +8522,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const nativeStatus = mapCodexTurnStatus(payload.turn.status);
+            const { lastEdit, latestDiff } = context;
+            delete context.latestDiff;
+            delete context.lastEdit;
+            if (
+              lastEdit &&
+              latestDiff &&
+              context.providerThread.nativeThreadRef?.nativeId === payload.threadId
+            ) {
+              const paths = providerDiffPaths(latestDiff);
+              if (paths.length) {
+                yield* emitProviderEvent({
+                  type: "turn_item.updated",
+                  driver: CODEX_PROVIDER,
+                  turnItem: {
+                    ...lastEdit,
+                    updatedAt: yield* DateTime.now,
+                    turnDiffPaths: paths,
+                    turnDiffStr: latestDiff,
+                  },
+                });
+              }
+            }
             const status =
               nativeStatus === "completed" &&
               (yield* Ref.get(interruptingNativeTurns)).has(payload.turn.id)

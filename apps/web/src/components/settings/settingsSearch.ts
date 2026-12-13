@@ -472,6 +472,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("typography family size system sans")],
   },
   {
+    id: "chat-font",
+    title: msg("Chat font"),
+    to: "/settings/appearance",
+    searchTerms: [msg("typography family size system sans"), msg("Chat font size")],
+  },
+  {
     id: "sidebar-font",
     title: msg("Sidebar font"),
     to: "/settings/appearance",
@@ -482,6 +488,11 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Prompt font"),
     to: "/settings/appearance",
     searchTerms: [msg("typography family size composer input")],
+  },
+  {
+    id: "code-colors",
+    title: msg("Code colors"),
+    to: "/settings/appearance",
   },
   {
     id: "code-font",
@@ -1022,6 +1033,13 @@ const SETTINGS_SEARCH_ITEMS = [
       msg({ context: "settings section about creating worktrees" })`Creation`,
       msg("new worktrees start remote origin latest fetched branch local"),
     ],
+  },
+  {
+    id: "import-history",
+    title: msg("Import history"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: [msg("Codex Antigravity Gemini")],
   },
   {
     id: "add-project-starts-in",

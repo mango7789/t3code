@@ -319,6 +319,11 @@ it.effect(
       const unowned = candidate(CODEX_MODEL_SELECTION, "unowned");
       unowned.thread.omittedMessageCount = 1;
       unowned.worktree = { path: "/workspace/project/.claude/worktrees/feat", branch: "feat" };
+      const agy = candidate(
+        { instanceId: ProviderInstanceId.make("antigravity"), model: "antigravity-default" },
+        "020e7f00-dce6-406b-8ec6-ed90498945d6",
+        "antigravity",
+      );
       const unownedPi = candidate(PI_MODEL_SELECTION, "unowned-pi", "pi");
       const importer = yield* makeImporter([
         active,
@@ -328,9 +333,10 @@ it.effect(
         otherInstance,
         unowned,
         unownedPi,
+        agy,
       ]);
 
-      expect(yield* importer.run).toEqual({ importedCount: 3, skippedCount: 0 });
+      expect(yield* importer.run).toEqual({ importedCount: 4, skippedCount: 0 });
       for (const source of [active, archived, deleted, ownedPi]) {
         const threadId = importId(source);
         expect(yield* Effect.option(projections.getThread(threadId))).toEqual(Option.none());
@@ -348,8 +354,10 @@ it.effect(
             "event" in stored ? [stored.event.threadId] : [],
           ),
         ),
-      ).toEqual(new Set([importId(otherInstance), importId(unowned), importId(unownedPi)]));
-      for (const source of [otherInstance, unowned, unownedPi]) {
+      ).toEqual(
+        new Set([importId(otherInstance), importId(unowned), importId(unownedPi), importId(agy)]),
+      );
+      for (const source of [otherInstance, unowned, unownedPi, agy]) {
         const threadId = importId(source);
         const records = yield* projections.getThreadRecords(threadId, [
           "messages",

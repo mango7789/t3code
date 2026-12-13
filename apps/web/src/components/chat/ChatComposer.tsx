@@ -948,6 +948,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
   const composerContextActions = {
+    editReviewComment: (id: string, text: string) => {
+      const store = useComposerDraftStore.getState();
+      const comment = store
+        .getComposerDraft(composerDraftTarget)
+        ?.reviewComments.find((record) => record.id === id);
+      if (comment && text.trim())
+        store.addReviewComment(
+          composerDraftTarget,
+          { ...comment, text: text.trim() },
+          { appendReference: false },
+        );
+    },
     environmentId,
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,

@@ -18,7 +18,7 @@ import {
 } from "~/speech/useTextFieldSpeech";
 import { markdownProseDirection } from "~/textDirection";
 
-import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
+import { isCommentSubmitShortcut, isDraftCommentEnter } from "./commentSubmitShortcut";
 
 interface DiffCommentSecondaryAction {
   readonly label: string;
@@ -43,6 +43,7 @@ interface DiffCommentAnnotationProps {
   submitLabel?: string;
   pending?: boolean;
   secondaryAction?: DiffCommentSecondaryAction;
+  enterToSave?: boolean;
   focusOnMount?: boolean;
   /** Set only for pull request comments, where `@` completes the repository's users. */
   completionScope?: PullRequestCompletionScope | null;
@@ -63,6 +64,7 @@ export function DiffCommentAnnotation({
   submitLabel,
   pending = false,
   secondaryAction,
+  enterToSave = false,
   focusOnMount = true,
   completionScope = null,
 }: DiffCommentAnnotationProps) {
@@ -125,7 +127,9 @@ export function DiffCommentAnnotation({
     else finish(displayedText);
   };
 
-  const shortcut = `${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter`;
+  const shortcut = enterToSave
+    ? "Enter"
+    : `${isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter`;
 
   // Pierre hides native carets and selection; textarea comments need their own visible feedback.
   const renderDraft = (speech?: TextFieldSpeech) => (
@@ -169,6 +173,18 @@ export function DiffCommentAnnotation({
             // Unclaimed, an IME Escape would close the right panel sheet or leave the pull requests page.
             if (event.nativeEvent.isComposing || event.keyCode === 229) {
               event.stopPropagation();
+              return;
+            }
+            if (enterToSave && isDraftCommentEnter(event)) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (
+                !event.repeat &&
+                !pending &&
+                !speech?.preparing &&
+                (trimmedText || speech?.blocksSubmission)
+              )
+                submit(speech, onComment);
               return;
             }
             if (isCommentSubmitShortcut(event, trimmedText, pending, speech?.blocksSubmission)) {

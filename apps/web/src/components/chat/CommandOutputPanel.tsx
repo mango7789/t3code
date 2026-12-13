@@ -12,6 +12,65 @@ import type { TurnItemSource } from "./timelineRowContext";
 
 const FOLLOW_SLACK_PX = 8;
 
+// Limit highlighting to unified diff hunks. Shell traces and ordinary +/- log lines
+// outside the declared ranges keep their original formatting.
+export function renderDiffOutput(text: string) {
+  if (!text.includes("@@ -") || text.length > 524288) return null;
+  const parts = [];
+  let before = 0;
+  let after = 0;
+  let start = 0;
+  let style = "";
+  const plain = text.replace(/\u001b\[[\d;:]*m/gu, "");
+  for (const match of plain.matchAll(/[^\n]*\n|[^\n]+$/gu)) {
+    const line = match[0];
+    const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/u.exec(line);
+    let next = "";
+    if (header) {
+      before = Number(header[1] ?? 1);
+      after = Number(header[2] ?? 1);
+      next = "text-primary";
+    } else if (line.startsWith("-") && before > 0) {
+      before--;
+      next = "bg-diff-deletion/10 text-diff-deletion-foreground";
+    } else if (line.startsWith("+") && after > 0) {
+      after--;
+      next = "bg-diff-addition/10 text-diff-addition-foreground";
+    } else if (line.startsWith(" ") && before > 0 && after > 0) {
+      before--;
+      after--;
+    } else if (!line.startsWith("\\ ")) {
+      before = after = 0;
+      if (/^(?:diff --git |--- |\+\+\+ )/u.test(line)) next = "text-foreground";
+    }
+    if (next === style) continue;
+    if (match.index > start) {
+      parts.push(
+        style ? (
+          <span key={start} className={style}>
+            {plain.slice(start, match.index)}
+          </span>
+        ) : (
+          plain.slice(start, match.index)
+        ),
+      );
+    }
+    start = match.index;
+    style = next;
+  }
+  if (!style && !parts.length) return null;
+  parts.push(
+    style ? (
+      <span key={start} className={style}>
+        {plain.slice(start)}
+      </span>
+    ) : (
+      plain.slice(start)
+    ),
+  );
+  return parts;
+}
+
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
   return (
     useServerConfigs().get(environmentId)?.environment.capabilities.commandOutputStreaming === true
@@ -71,7 +130,8 @@ export function CommandOutputPanel(props: {
     );
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
-  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
+  const diff = renderDiffOutput(text);
+  const spans = diff ? [] : terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
   return (
     <div
       ref={scrollRef}
@@ -87,17 +147,18 @@ export function CommandOutputPanel(props: {
           <T>Earlier output not shown</T>
         </div>
       ) : null}
-      {spans.map((span, index) =>
-        span.style === null ? (
-          span.text
-        ) : (
-          // Spans never reorder and are rebuilt on each update.
-          // oxlint-disable-next-line react/no-array-index-key
-          <span key={index} style={span.style}>
-            {span.text}
-          </span>
-        ),
-      )}
+      {diff ??
+        spans.map((span, index) =>
+          span.style === null ? (
+            span.text
+          ) : (
+            // Spans never reorder and are rebuilt on each update.
+            // oxlint-disable-next-line react/no-array-index-key
+            <span key={index} style={span.style}>
+              {span.text}
+            </span>
+          ),
+        )}
     </div>
   );
 }

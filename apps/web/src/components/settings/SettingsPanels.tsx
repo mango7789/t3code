@@ -131,6 +131,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { HistoryImport } from "./HistoryImport";
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
@@ -801,6 +802,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       ...RESET_THREAD_DETAILS_ITEMS,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
+      fontFamilyChat: DEFAULT_UNIFIED_SETTINGS.fontFamilyChat,
+      fontSizeChat: DEFAULT_UNIFIED_SETTINGS.fontSizeChat,
+      codeColorScheme: DEFAULT_UNIFIED_SETTINGS.codeColorScheme,
       fontFamilySidebar: DEFAULT_UNIFIED_SETTINGS.fontFamilySidebar,
       fontSizeSidebar: DEFAULT_UNIFIED_SETTINGS.fontSizeSidebar,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
@@ -2052,6 +2056,7 @@ function ScopedCompactIdleThreadsRow() {
 }
 
 export function ThreadsSettingsPanel() {
+  const primaryId = usePrimaryEnvironmentId();
   const setting = useSearchableSetting();
   const messages = useMessages();
   const gt = useGT();
@@ -2117,6 +2122,12 @@ export function ThreadsSettingsPanel() {
 
   return (
     <SettingsPageContainer>
+      {!isProjectScope && (environmentId ?? primaryId) && (
+        <HistoryImport
+          key={environmentId ?? primaryId}
+          environmentId={(environmentId ?? primaryId)!}
+        />
+      )}
       <SettingsSection id="new-projects" title={gt`New projects`}>
         <SettingsRow
           serverScoped

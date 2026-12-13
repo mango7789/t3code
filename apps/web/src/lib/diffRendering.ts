@@ -14,10 +14,11 @@ import { useSyncExternalStore } from "react";
 import { m, type MessageResolver } from "../i18n/messages";
 import {
   getAppliedThemeSyntax,
+  getCodeColorScheme,
   notifyThemeSyntaxListeners,
   subscribeToThemeSyntax,
 } from "../themePalette";
-import { READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
+import { readableOnLightCode, READABLE_LIGHT_THEME_NAME } from "./readableSyntaxTheme";
 
 // Light mode uses a darker pierre-light so syntax stays readable on every code surface.
 export const DIFF_THEME_NAMES = {
@@ -41,11 +42,76 @@ function syntaxThemeName(theme: "light" | "dark", syntax: ThemeSyntax): string {
   return name;
 }
 
+const quietLight = {
+  foreground: "#333333",
+  comment: "#aaaaaa",
+  keyword: "#4b69c6",
+  tag: "#4b69c6",
+  type: "#7a3e9d",
+  variable: "#7a3e9d",
+  property: "#7a3e9d",
+  function: "#aa3731",
+  constructor: "#aa3731",
+  string: "#448c27",
+  number: "#9c5d27",
+  constant: "#9c5d27",
+  boolean: "#9c5d27",
+  operator: "#777777",
+  punctuation: "#777777",
+};
+
+async function presetSyntax(
+  scheme: Exclude<ReturnType<typeof getCodeColorScheme>, "auto">,
+  theme: "light" | "dark",
+): Promise<ThemeSyntax> {
+  const color = (value: string) => {
+    if (theme === "light") return { color: readableOnLightCode(value) };
+    if (scheme !== "quiet-light" && scheme !== "github-light") return { color: value };
+    const channels = value
+      .slice(1, 7)
+      .match(/../gu)
+      ?.map((hex) => Number.parseInt(hex, 16));
+    return {
+      color:
+        channels?.length === 3
+          ? "#" +
+            channels
+              .map((c) =>
+                Math.round(128 + (c * 127) / 255)
+                  .toString(16)
+                  .padStart(2, "0"),
+              )
+              .join("")
+          : value,
+    };
+  };
+  if (scheme === "quiet-light") {
+    return Object.fromEntries(
+      Object.entries(quietLight).map(([key, value]) => [key, color(value)]),
+    );
+  }
+  // VS Code's Dark Modern inherits the Dark+ syntax palette.
+  const source = scheme === "dark-modern" ? "dark-plus" : scheme;
+  const { zed } = await getResolvedOrResolveTheme(source, "highlights");
+  if (!zed) throw new Error(`Missing code colors for ${source}`);
+  const syntax: Record<string, ThemeSyntax[string]> = {};
+  for (const [key, style] of Object.entries(zed.style.syntax ?? {})) {
+    const value = typeof style === "string" ? style : style.color;
+    if (value) syntax[key] = color(value);
+  }
+  const foreground = zed.style["editor.foreground"];
+  if (foreground && (theme === "dark" || scheme === "github-light"))
+    syntax.foreground = color(foreground);
+  return syntax;
+}
+
 // Imported syntax colors become a Highlights palette once it resolves; until then code keeps Pierre.
 export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
-  const syntax = getAppliedThemeSyntax(theme);
-  if (!syntax) return DIFF_THEME_NAMES[theme];
-  const name = syntaxThemeName(theme, syntax);
+  const scheme = getCodeColorScheme();
+  const custom = getAppliedThemeSyntax(theme);
+  const name =
+    scheme !== "auto" ? `t3-code-${scheme}-${theme}` : custom && syntaxThemeName(theme, custom);
+  if (!name) return DIFF_THEME_NAMES[theme];
   if (hasResolvedThemes([name], "highlights")) return name;
   if (!registeredSyntaxThemes.has(name)) {
     registeredSyntaxThemes.add(name);
@@ -54,6 +120,7 @@ export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
       async () => {
         const base = await getResolvedOrResolveTheme(DIFF_THEME_NAMES[theme], "highlights");
         if (!base.zed) throw new Error(`${DIFF_THEME_NAMES[theme]} has no Highlights palette`);
+        const syntax = scheme === "auto" ? custom! : await presetSyntax(scheme, theme);
         const foreground = syntax.foreground?.color;
         return {
           ...base.zed,
@@ -128,6 +195,16 @@ export type RenderablePatch =
 export interface DiffLineStat {
   additions: number;
   deletions: number;
+}
+
+export function recoveredDiffFiles(diff: string | undefined) {
+  const patch = getRenderablePatch(diff, "restart-diff");
+  if (patch?.kind !== "files") return [];
+  return patch.files.map((file) => ({
+    path: resolveFileDiffPath(file),
+    kind: file.type,
+    ...getDiffLineStat([file]),
+  }));
 }
 
 export function getDiffLineStat(files: ReadonlyArray<FileDiffMetadata>): DiffLineStat {

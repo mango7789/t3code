@@ -26,6 +26,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, render } from "../../test/render";
 import { makeThreadFixture } from "~/test-fixtures";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 
 type ResultAtom<A> = Atom.Atom<AsyncResult.AsyncResult<A, Error>>;
 
@@ -41,6 +42,7 @@ const state = vi.hoisted(() => ({
     trackedFolders?: ReadonlyArray<unknown>;
   },
   toolCallItem: null as unknown,
+  visibleItems: [] as unknown[],
   config: null as unknown as Atom.Atom<null>,
   status: null as unknown as ResultAtom<VcsStatusResult>,
   statusByCwd: new Map<string, ResultAtom<VcsStatusResult>>(),
@@ -79,8 +81,13 @@ vi.mock("~/state/entities", () => ({
   useQuietThreadShell: () => state.thread,
   useProject: () => state.project,
   useThreadCheckpointSummaries: () => state.checkpoints,
-  useQuietThreadVisibleTurnItems: () => [],
+  useQuietThreadVisibleTurnItems: () => state.visibleItems,
   useQuietThreadProjection: () => null,
+}));
+vi.mock("~/state/orchestration", () => ({
+  orchestrationEnvironment: {
+    turnItem: () => Atom.make(AsyncResult.success({ item: state.toolCallItem })),
+  },
 }));
 vi.mock("~/state/filesystem", () => ({
   useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
@@ -165,7 +172,6 @@ vi.mock(import("~/assets/assetUrls"), async (original) => ({
   },
 }));
 vi.mock("./diffs/DiffFileTree", () => ({ DiffFileTree: () => null }));
-vi.mock("./DiffFilePathCopyButton", () => ({ DiffFilePathCopyButton: () => null }));
 
 import DiffPanel from "./DiffPanel";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -220,6 +226,7 @@ function setup(failedBaseRef: string | null) {
   state.statusByCwd.clear();
   state.taskFolder = null;
   state.toolCallItem = null;
+  state.visibleItems = [];
   state.checkpoints = [];
   state.checkpointDiff = null;
   state.checkpointDiffReads = 0;
@@ -327,7 +334,7 @@ it.each([
       </div>
     </RegistryContext.Provider>,
   );
-  await userEvent.click(screen.getByText(path, { exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: `${repository}/${path}`, exact: true }));
   const { activeSurfaceId } = selectThreadRightPanelState(
     useRightPanelStore.getState().byThreadKey,
     context.threadRef,
@@ -405,7 +412,9 @@ it.each([{ checkout: "the thread folder", repository: null }])(
         </div>
       </RegistryContext.Provider>,
     );
-    await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: `${cwd}/${path}`, exact: true }))
+      .toBeVisible();
     const readsBeforeCommit = reads;
     // The commit leaves nothing uncommitted, and status says so.
     context.registry.set(status, dirty(0));
@@ -487,10 +496,49 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
       </div>
     </RegistryContext.Provider>,
   );
-  await expect.element(screen.getByText("first.txt", { exact: true }).first()).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: `${cwd}/first.txt`, exact: true }).first())
+    .toBeVisible();
   await expect
     .element(screen.getByText("This preview exceeds the size limit. Changes shown are incomplete."))
     .toBeVisible();
+});
+
+it("reveals and copies the absolute file of a turn without a checkpoint", async () => {
+  using context = setup(null);
+  const runId = RunId.make("external");
+  const path = "/home/me/.agents/AGENTS.md";
+  const item = {
+    type: "file_change",
+    fileName: path,
+    runId,
+    status: "completed",
+    updatedAt: DateTime.makeUnsafe(0),
+  };
+  state.visibleItems = [
+    { item, sourceThreadId: context.threadRef.threadId, sourceItemId: TurnItemId.make("edit") },
+  ];
+  state.toolCallItem = { ...item, diffStr: "@@ -1 +1 @@\n-before\n+after\n" };
+  useDiffPanelStore.getState().selectTurn(context.threadRef, runId, path);
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <SharedTooltipProvider>
+        <div className="flex h-[600px] flex-col">
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
+        </div>
+      </SharedTooltipProvider>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: path, exact: true })).toBeVisible();
+  using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+  await userEvent.click(screen.getByRole("button", { name: "Copy file path" }));
+  expect(write).toHaveBeenCalledWith(path);
+  expect(state.checkpointDiffReads).toBe(0);
 });
 
 it("opens a tool call diff expanded and uses the path its agent recorded", async () => {
@@ -529,7 +577,9 @@ it("opens a tool call diff expanded and uses the path its agent recorded", async
   await expect
     .element(screen.getByRole("button", { name: "Collapse src/a.ts", exact: true }))
     .toHaveAttribute("aria-expanded", "true");
-  await userEvent.click(screen.getByText("src/a.ts", { exact: true }));
+  await userEvent.click(
+    screen.getByRole("button", { name: "/repo/apps/web/src/a.ts", exact: true }),
+  );
   await vi.waitFor(() =>
     expect(
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, context.threadRef),
@@ -701,7 +751,9 @@ it("skips diff, patch, status, checkpoint, and ref queries while hidden and load
     useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
   });
 
-  await expect.element(screen.getByText(path, { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: `${cwd}/${path}`, exact: true }))
+    .toBeVisible();
   expect(previewReads).toBeGreaterThan(0);
   expect(patchReads).toBeGreaterThan(0);
   expect(statusReads).toBeGreaterThan(0);

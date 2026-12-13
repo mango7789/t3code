@@ -1,5 +1,6 @@
 import {
   CHECKPOINT_DIFF_TRUNCATED_MARKER,
+  restartDiffSources,
   type CheckpointRef,
   OrchestrationGetTurnDiffResult,
   type OrchestrationGetFullThreadDiffInput,
@@ -309,6 +310,16 @@ export const make = Effect.gen(function* () {
           checkpoint.runId !== null &&
           turnRunIds.has(checkpoint.runId),
       );
+      if (
+        input.fromTurnCount === input.toTurnCount - 1 &&
+        !turnCheckpoints.some((c) => c.appRunOrdinal === input.toTurnCount)
+      ) {
+        for (const [checkpoint, runId] of restartDiffSources(projection)) {
+          if (checkpoint.ordinalWithinScope === input.toTurnCount) {
+            turnCheckpoints.push({ ...checkpoint, runId, appRunOrdinal: input.toTurnCount });
+          }
+        }
+      }
       const readyCheckpoints = turnCheckpoints.filter(
         (checkpoint) => checkpoint.status === "ready",
       );

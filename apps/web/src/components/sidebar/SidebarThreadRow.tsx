@@ -1,6 +1,5 @@
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useThreadStatistics } from "~/state/threadStatistics";
-import { useSidebarEnvironmentLabel } from "~/state/threadSshHost";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -56,7 +55,6 @@ import {
   CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
-  WorkflowIcon,
   GitBranchIcon,
   MessageCircleQuestionIcon,
   PinIcon,
@@ -257,6 +255,11 @@ const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
 const DIMMED_PROJECT_ICON_CLASS_NAME =
   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
 
+function sidebarProviderIconClass(driver: string) {
+  if (driver === "codex") return "text-foreground opacity-85";
+  return driver === "antigravity" ? "opacity-85" : "opacity-60";
+}
+
 function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
@@ -268,9 +271,10 @@ function SidebarProviderStack(props: {
     return (
       <ProviderInstanceIcon
         driverKind={ProviderDriverKind.make(currentInstanceId)}
+        model={props.thread.modelSelection.model}
         displayName={currentInstanceId}
         size="compact"
-        iconClassName="opacity-60"
+        iconClassName={sidebarProviderIconClass(currentInstanceId)}
       />
     );
   }
@@ -281,13 +285,14 @@ function SidebarProviderStack(props: {
   const current = (
     <ProviderInstanceIcon
       driverKind={currentEntry.driverKind}
+      model={props.thread.modelSelection.model}
       displayName={currentEntry.displayName}
       accentColor={currentEntry.accentColor}
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
       size="compact"
-      iconClassName="opacity-60"
+      iconClassName={sidebarProviderIconClass(currentEntry.driverKind)}
     />
   );
   if (stack.length === 1) {
@@ -317,8 +322,8 @@ function SidebarProviderStack(props: {
   );
 }
 
-function compactCount(value: number, minimum: number) {
-  if (value < minimum) return String(value);
+function compactCount(value: number) {
+  if (value < 1000) return String(value);
   for (const [scale, unit] of [
     [1e12, "T"],
     [1e9, "B"],
@@ -338,21 +343,11 @@ function ThreadStatistics({
   machine,
 }: {
   thread: SidebarThreadSummary;
-  label?: string;
-  machine?: EnvironmentMachineKind;
+  label: string;
+  machine: EnvironmentMachineKind;
 }) {
-  const gt = useGT();
-  const counts = thread.activityCounts;
-  const steps = counts ? gt`${{ steps: counts.steps }} steps` : "–";
-  if (!label)
-    return counts ? (
-      <span>
-        {gt`${{ turns: counts.turns }} turns`} / {steps}
-      </span>
-    ) : null;
   const usage = thread.reportedUsage;
   const total = usage ? usage.input + usage.output : 0;
-  const compact = compactCount(total, 1000);
   const hitRate =
     usage && usage.input > 0 && usage.cached !== null
       ? Math.round((100 * usage.cached) / usage.input)
@@ -361,24 +356,12 @@ function ThreadStatistics({
     <span className="sidebar-statistics min-w-0 grow-[100] basis-0 text-secondary-label tabular-nums leading-4">
       <span>
         <span className="flex min-w-0 items-center gap-1">
-          <EnvironmentMachineIcon
-            kind={machine ?? "laptop"}
-            className="size-3 shrink-0 text-icon-muted"
-          />
+          <EnvironmentMachineIcon kind={machine} className="size-3 shrink-0 text-icon-muted" />
           <span className="truncate" dir={textDirection(label)}>
             {label}
           </span>
         </span>
-        <span
-          aria-label={steps}
-          className="flex min-w-0 items-center justify-between gap-0.5 rounded bg-sidebar-steps px-0.75 text-sidebar-steps-foreground"
-        >
-          <WorkflowIcon aria-hidden className="size-3 shrink-0" />
-          <span className="whitespace-nowrap text-end">
-            {counts ? compactCount(counts.steps, 10000) : "–"}
-          </span>
-        </span>
-        <span className="whitespace-nowrap text-end">{usage ? compact : "–"}</span>
+        <span className="whitespace-nowrap text-end">{usage ? compactCount(total) : "–"}</span>
         <span className={hitRate === null ? "text-end" : "text-end text-sidebar-cache"}>
           {hitRate === null ? "–" : `${hitRate}%`}
         </span>
@@ -485,7 +468,12 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
-        {thread.activityCounts ? <ThreadStatistics thread={thread} /> : null}
+        {thread.activityCounts ? (
+          <span>
+            {gt`${{ turns: thread.activityCounts.turns }} turns`} /{" "}
+            {gt`${{ steps: thread.activityCounts.steps }} steps`}
+          </span>
+        ) : null}
         <div className="flex flex-wrap gap-x-3 tabular-nums text-foreground/75">
           <span>
             {usage?.partial ? gt`Reported tokens` : gt`Tokens`}{" "}
@@ -520,6 +508,7 @@ function SidebarThreadTooltip({
           <div className="flex min-w-0 items-center gap-2">
             <ProviderInstanceIcon
               driverKind={driverKind}
+              model={thread.modelSelection.model}
               displayName={
                 providerEntry?.displayName ?? thread.runtime?.providerName ?? modelInstanceId
               }
@@ -529,7 +518,7 @@ function SidebarThreadTooltip({
               showBadge={showInstanceBadge && providerEntry?.accentColor !== undefined}
               badgeContent="none"
               badgeClassName="h-2 min-w-2 px-0"
-              iconClassName="size-3 shrink-0 opacity-60"
+              iconClassName={cn("size-3 shrink-0", sidebarProviderIconClass(driverKind))}
             />
             <div className="min-w-0 truncate text-foreground/75">
               {showInstanceBadge && providerEntry
@@ -950,9 +939,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const thread = useThreadStatistics(rowThread);
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-  const environmentLabel = useSidebarEnvironmentLabel(threadRef, props.environmentLabel);
-  const environmentMachine =
-    environmentLabel === props.environmentLabel ? props.environmentMachine : "server";
+  const { environmentLabel, environmentMachine } = props;
   const threadKey = scopedThreadKey(threadRef);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
@@ -2451,9 +2438,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     isActive: props.isRouteActive,
   });
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-  const environmentLabel = useSidebarEnvironmentLabel(threadRef, props.environmentLabel);
-  const environmentMachine =
-    environmentLabel === props.environmentLabel ? props.environmentMachine : "server";
+  const { environmentLabel, environmentMachine } = props;
   // Results only drag out as chat context; the row keeps its own listbox attributes.
   const { listeners: dragListeners, setNodeRef: setDragNodeRef } = useDraggable({
     id: scopedThreadKey(threadRef),

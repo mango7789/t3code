@@ -473,6 +473,27 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
   return item.type === "checkpoint" ? capCheckpointFiles(item) : item;
 }
 
+// A read-only diff can contain unrelated work. Only recover explicit write scripts
+// that report their before/after patch and identify the target in the command.
+function writtenPatchPaths(input: string, output: string | undefined) {
+  if (!output || !input.includes("unified_diff(") || !/\.write_(?:bytes|text)\(/.test(input))
+    return [];
+  const paths = new Set<string>();
+  for (const match of output.matchAll(
+    /^--- [^\n]+\n\+\+\+ (?:b\/)?([^\n\t]+)(?:\t[^\n]*)?\n@@ /gm,
+  )) {
+    const path = match[1]!;
+    if (path === "/dev/null" || path.length > 4096) continue;
+    if (/^(?:ssh:\/\/|\/|[A-Za-z]:[\\/])/.test(path) && input.includes(path)) {
+      paths.add(path);
+    } else if (input.includes("Path.home()") && input.includes("~/" + path)) {
+      paths.add("~/" + path);
+    }
+    if (paths.size >= 128) break;
+  }
+  return [...paths];
+}
+
 function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "notification": {
@@ -491,14 +512,24 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       // A successful search can print "ENOENT" or "exit code 2", so output text
       // decides only when the provider reported no exit code.
       const failed = commandIndicatesFailure(item);
+      const paths =
+        !failed && item.status === "completed" && item.exitCode === 0
+          ? writtenPatchPaths(item.input, output)
+          : [];
+      const directory =
+        item.input.includes("ssh ") && /(?:^|\n)pwd(?:[;\n]|$)/.test(item.input)
+          ? output?.match(/^\/[^\r\n]{1,4095}(?=\r?\n|$)/)?.[0]
+          : undefined;
       return {
         ...projected,
+        ...(directory && item.exitCode === 0 ? { reportedDirectory: directory } : {}),
+        ...(paths.length ? { writtenPatchPaths: paths } : {}),
         ...(failed ? { outputIndicatesFailure: true } : {}),
         ...(output?.trim() ? { outputOmitted: true } : {}),
       };
     }
     case "file_change": {
-      const { diffStr, oldStr: _old, newStr: _new, ...projected } = item;
+      const { diffStr, oldStr: _old, newStr: _new, turnDiffStr: _turnDiff, ...projected } = item;
       return item.status === "failed" && diffStr?.trim()
         ? { ...projected, diffStr: truncateDetail(diffStr) }
         : projected;
@@ -624,6 +655,9 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
     case "file_change":
       return {
         ...projectTurnItemForWire(item),
+        ...(item.turnDiffStr === undefined
+          ? {}
+          : { turnDiffStr: truncateDetail(item.turnDiffStr, MAX_ON_DEMAND_BYTES) ?? "" }),
         ...(item.diffStr === undefined
           ? {}
           : { diffStr: truncateDetail(item.diffStr, MAX_ON_DEMAND_BYTES) }),

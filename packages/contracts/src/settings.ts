@@ -190,6 +190,12 @@ export const InterfaceFontSize = Schema.Int.check(
 export type InterfaceFontSize = typeof InterfaceFontSize.Type;
 export const DEFAULT_INTERFACE_FONT_SIZE: InterfaceFontSize = 16;
 
+export const MIN_CHAT_FONT_SIZE = 11;
+export const MAX_CHAT_FONT_SIZE = 24;
+const ChatFontSize = Schema.NullOr(
+  Schema.Int.check(Schema.isBetween({ minimum: MIN_CHAT_FONT_SIZE, maximum: MAX_CHAT_FONT_SIZE })),
+);
+
 export const MIN_SIDEBAR_FONT_SIZE = 11;
 export const MAX_SIDEBAR_FONT_SIZE = 16;
 const SidebarFontSize = Schema.Int.check(
@@ -535,6 +541,17 @@ export const ClientSettingsSchema = Schema.Struct({
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
   ),
+  fontFamilyChat: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  codeColorScheme: Schema.Literals([
+    "auto",
+    "quiet-light",
+    "dark-modern",
+    "one-dark-pro",
+    "github-light",
+    "github-dark",
+    "dracula",
+  ]).pipe(Schema.withDecodingDefault(Effect.succeed("auto" as const))),
+  fontSizeChat: ChatFontSize.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   fontSizeSidebar: SidebarFontSize.pipe(Schema.withDecodingDefault(Effect.succeed(13))),
   fontFamilySidebar: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   fontSizePrompt: PromptFontSize.pipe(

@@ -2,8 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   isLocalEditorFileHref,
+  replyAppBundleRoot,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
+  resolveReplyBundleLink,
   sshFileCandidate,
 } from "./markdown-links";
 import {
@@ -60,6 +62,39 @@ describe("relative links inside a rendered host file", () => {
 });
 
 describe("resolveInlineCodeFileLinkMeta", () => {
+  it("keeps a plug-in and its host app's identically named files distinct", () => {
+    const cwd = "/Users/me/project";
+    const root = "/Applications/Example App.app";
+    const plugin = "PlugIns/Example.bundle/Contents/MacOS/config.ini";
+    const host = "Contents/MacOS/config.ini:12:3";
+    const absolute = resolveMarkdownFileLinkMeta(
+      "file:///Applications/Example%20App.app/Contents/" + plugin,
+      cwd,
+    )!;
+    const resolve = (source: string) =>
+      resolveReplyBundleLink(source, resolveInlineCodeFileLinkMeta(source, cwd)!, root, cwd);
+    expect(replyAppBundleRoot([absolute])).toBe(root);
+    expect(resolve(plugin).filePath).toBe(absolute.filePath);
+    expect(resolve(host)).toMatchObject({
+      targetPath: root + "/" + host,
+      workspaceLookupPath: null,
+      line: 12,
+      column: 3,
+    });
+    expect(resolve("./" + host).filePath).toBe(cwd + "/Contents/MacOS/config.ini");
+    expect(
+      replyAppBundleRoot([
+        absolute,
+        resolveMarkdownFileLinkMeta("/Other.app/Contents/a.ini", cwd)!,
+      ]),
+    ).toBeNull();
+    expect(
+      replyAppBundleRoot([
+        resolveMarkdownFileLinkMeta("ssh://dev/Remote.app/Contents/a.ini", cwd)!,
+      ]),
+    ).toBeNull();
+  });
+
   it("links bare filenames only when a line suffix marks them as file references", () => {
     expect(resolveInlineCodeFileLinkMeta("script.ts:10", "/Users/julius/project")).toMatchObject({
       targetPath: "/Users/julius/project/script.ts:10",

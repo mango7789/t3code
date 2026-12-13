@@ -1,3 +1,4 @@
+import { isDraftCommentEnter } from "../diffs/commentSubmitShortcut";
 import { T, useGT } from "gt-react";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { createContext, use, useState, useRef, type PointerEvent } from "react";
@@ -238,6 +239,10 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell") {
   }
   function submit() {
     if (!target || !selection || !text.trim()) return;
+    if (selection.editing && !marks.some((mark) => mark.id === selection.editing)) {
+      cancel();
+      return;
+    }
     const { index, label, excerpt, crop } = selection;
     const id = selection.editing ?? nextFileCommentId();
     useComposerDraftStore.getState().addReviewComment(target.draft, {
@@ -305,15 +310,14 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell") {
           value={text}
           onChange={(e) => setText(e.currentTarget.value)}
           onKeyDown={(e) => {
+            e.stopPropagation();
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === "Escape") {
-              e.stopPropagation();
               cancel();
             }
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            if (isDraftCommentEnter(e)) {
               e.preventDefault();
-              e.stopPropagation();
-              submit();
+              if (!e.repeat) submit();
             }
           }}
         />
@@ -322,7 +326,9 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell") {
           <Button size="xs" variant="ghost-muted" onClick={cancel}>
             <T>Cancel</T>
           </Button>
-          <Button size="xs" disabled={!text.trim()} onClick={submit}>{gt`Add to chat`}</Button>
+          <Button size="xs" disabled={!text.trim()} onClick={submit}>
+            {selection.editing ? gt`Save` : gt`Add to chat`}
+          </Button>
         </div>
       </div>
     ) : null;

@@ -1788,6 +1788,74 @@ export function isIntermediateCheckpointBaseline(
   );
 }
 
+/** Older servers left a cancelled turn without a capture. Its immediate restart's
+ * baseline closes the gap for display only. Never promote it to a rollback point. */
+export function restartDiffSources<
+  T extends Pick<
+    OrchestrationV2Checkpoint,
+    "scopeId" | "runId" | "status" | "ordinalWithinScope" | "appRunOrdinal"
+  > & { readonly nodeId?: NodeId; readonly conversationOnly?: boolean | undefined },
+>(projection: {
+  readonly checkpoints: readonly T[];
+  readonly checkpointScopes?:
+    | readonly {
+        readonly id: CheckpointScopeId;
+        readonly kind: string;
+        readonly repositoryPath?: string | null | undefined;
+      }[]
+    | undefined;
+  readonly runs?:
+    | readonly (Pick<OrchestrationV2Run, "id" | "ordinal" | "status"> & {
+        readonly rootNodeId?: NodeId | null;
+        readonly restartContinuationOfRunId?: RunId | null | undefined;
+      })[]
+    | undefined;
+}) {
+  const sources = new Map<T, RunId>();
+  if (!projection.runs?.some((run) => run.restartContinuationOfRunId)) return sources;
+  const runs = new Map(projection.runs.map((run) => [run.id, run]));
+  const nextByNode = new Map(
+    projection.runs
+      .filter((run) => run.restartContinuationOfRunId && run.status !== "rolled_back")
+      .map((run) => [run.rootNodeId, run]),
+  );
+  const captured = new Set(
+    projection.checkpoints.filter((c) => c.appRunOrdinal !== null).map((c) => c.runId),
+  );
+  const ready = new Map<CheckpointScopeId, Set<number>>();
+  for (const c of projection.checkpoints) {
+    if (c.status !== "ready" || c.conversationOnly) continue;
+    const ordinals = ready.get(c.scopeId) ?? new Set<number>();
+    ordinals.add(c.ordinalWithinScope);
+    ready.set(c.scopeId, ordinals);
+  }
+  for (const c of projection.checkpoints) {
+    if (
+      !c.nodeId ||
+      !isIntermediateCheckpointBaseline(c) ||
+      c.status !== "ready" ||
+      c.conversationOnly
+    )
+      continue;
+    const next = nextByNode.get(c.nodeId);
+    const run = next?.restartContinuationOfRunId && runs.get(next.restartContinuationOfRunId);
+    if (
+      run &&
+      run.status === "cancelled" &&
+      run.ordinal === c.ordinalWithinScope &&
+      next.ordinal === run.ordinal + 1 &&
+      !captured.has(run.id) &&
+      ready.get(c.scopeId)?.has(run.ordinal - 1) &&
+      projection.checkpointScopes?.some(
+        (scope) => scope.id === c.scopeId && scope.kind === "root_run" && !scope.repositoryPath,
+      )
+    ) {
+      sources.set(c, run.id);
+    }
+  }
+  return sources;
+}
+
 export function findProviderHandoffAtRewindBoundary(
   providerThread: OrchestrationV2ProviderThread,
   predecessor: OrchestrationV2Run | undefined,
@@ -2191,6 +2259,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("file_change"),
+      turnDiffPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+      turnDiffStr: Schema.optionalKey(Schema.String),
       fileName: TrimmedNonEmptyString,
       additions: Schema.optional(NonNegativeInt),
       deletions: Schema.optional(NonNegativeInt),
@@ -2203,6 +2273,9 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("command_execution"),
       input: Schema.String,
+      /** Paths from a successful write's unified diff. The patch stays in on-demand output. */
+      writtenPatchPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+      reportedDirectory: Schema.optionalKey(Schema.String),
       output: Schema.optional(Schema.String),
       /** Set on the wire when output was withheld; fetch it with getTurnItem. */
       outputOmitted: Schema.optional(Schema.Boolean),
