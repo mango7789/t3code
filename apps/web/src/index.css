@@ -2868,3 +2868,16 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Custom fork: disable all italic/oblique rendering globally */
+*,
+*::before,
+*::after,
+em,
+i,
+cite,
+var,
+dfn,
+address {
+  font-style: normal !important;
+}
