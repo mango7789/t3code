@@ -28,10 +28,17 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 - 仅发布时不合入上游。核对分支、远程和暂存差异，运行 `vp run check:changed`，修复问题后按授权推送，核对远端 main 与本地提交一致。
 - 打包前核对本机未跟踪的 `.env.local` 中有 `.env.example` 提供的四项公开配置（Clerk 发布密钥、JWT 模板、CLI OAuth 客户端 ID 和 Relay 地址）。验包时确认内置 CLI 的 `connect status` 能识别 T3 Connect，重启后复查在线状态。缺配置先重打包，保留现有手机绑定，不要重置凭据。
-- 本机检查与打包串行，禁止重复启动检查。检查用仓库指定的 Node，设置 `CHECK_CHANGED_CONCURRENCY=1`、`GOMAXPROCS=3`、`RAYON_NUM_THREADS=3` 和 `VITEST_MAX_WORKERS=2`。通过后改用 Node 24 和 `pnpm run dist:desktop:local:arm64` 在后台优先级生成免压缩 ZIP。需要分发 DMG 时才用 `pnpm run dist:desktop:dmg:arm64`。打包前设置 `T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true`、`T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH` 指向已安装应用内的语音助手、`T3CODE_DESKTOP_OUTPUT_DIR` 指向独立的 `release/<提交号>`。按本次目录选 ZIP，避免同版本号误装旧包。
-- 本地 ZIP 在构建锁内核对源码、构建环境和产物摘要。首次全量编译，只有网页 src 或 public 变化时单独构建网页，完全一致时复用三端。共享代码、依赖、配置或原生产物变化时重新构建。保留 node_modules/.cache/desktop-local.sha256，禁止手动跳过检查。每次仍需重新组包和签名。
-- 本机参考 `t3-code-migration` 技能的发布流程。先验包、用原身份签名并严格验签，再正常退出，原子交换应用，旧包仅暂存至新版验收通过。启动后核对进程、签名和安装包摘要。仅替换应用，保留用户数据和钥匙串，避免运行会先删除旧版的旧安装脚本。
-- 用户已长期授权本仓库的常规发布清理。新版安装并验收通过后，自动删除本仓库 `release/` 内已结束且无人使用的旧 ZIP、DMG、对应的 blockmap 和 `rollback/` 中暂存的旧应用，不再逐批询问。此范围内按本项目授权执行，优先于 `t3-code-migration` 的逐批确认流程。只保留最新一批的一个安装包，有 DMG 时保留 DMG，否则保留 ZIP。保留验收记录、交付截图、构建缓存和预编译工具。清理前核对安装版本、路径和占用，清理后汇报实际可用空间变化。其他删除操作仍按全局规则执行。
+- 本机检查与打包串行，禁止重复启动检查。检查用仓库指定的 Node，设置 `CHECK_CHANGED_CONCURRENCY=1`、`GOMAXPROCS=3`、`RAYON_NUM_THREADS=3` 和 `VITEST_MAX_WORKERS=2`。通过后改用 Node 24 在仓库根目录打包（确认本机已装同名应用、原签名身份和语音助手可用；未提交改动时输出目录加 `-local-<时间>` 后缀；需要分发 DMG 时改用 `pnpm run dist:desktop:dmg:arm64` 并用 `hdiutil verify` 校验）：
+  ```sh
+  export PATH="$HOME/Library/pnpm/bin:$PWD/node_modules/.bin:$HOME/.local/bin:$HOME/.local/node/bin:$PATH"
+  export T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true
+  export T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH="/Applications/T3 Code (Beta).app/Contents/Resources/apple-speech/t3-apple-speech"
+  export T3CODE_DESKTOP_OUTPUT_DIR="$PWD/release/$(git rev-parse --short HEAD)"
+  test -x "$T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH" && test ! -e "$T3CODE_DESKTOP_OUTPUT_DIR" && pnpm run dist:desktop:local:arm64
+  ```
+- 本地 ZIP 在构建锁内核对源码、构建环境和产物摘要。首次全量编译，只有网页 src 或 public 变化时单独构建网页，完全一致时复用三端。共享代码、依赖、配置或原生产物变化时重新构建。保留 `node_modules/.cache/desktop-local.sha256`，禁止手动跳过检查。每次仍需重新组包和签名。
+- 签名、重装与回退统一使用本仓库内的 `scripts/swap_local_app.py`（配套飞书文档：[定制版同步、打包与重装](https://my.feishu.cn/wiki/NwZIwr5EgijdkAk4RufcnLCAngb)）。先运行 `python3 scripts/swap_local_app.py prepare "$T3CODE_DESKTOP_OUTPUT_DIR"` 校验唯一 ZIP、在 `rollback` 解包、用 `T3 Code Local Dev` 签名并严格验签；通知用户将短暂退出后，执行 `python3 scripts/swap_local_app.py swap "$T3CODE_DESKTOP_OUTPUT_DIR"` 正常退出并同卷原子交换应用（当前会话由 T3 承载时让 swap 独立运行并写日志；退出超时不强杀，检查失败先核对是否已交换）。启动后核对进程、签名、安装包摘要及不继承构建变量终端下的 `t3 connect status --json`。仅替换应用，保留用户数据和钥匙串；需要回退时核对两包后对原目录再执行一次 swap。
+- 用户已长期授权本仓库的常规发布清理。新版安装并验收通过后，自动删除本仓库 `release/` 内已结束且无人使用的旧 ZIP、DMG、对应的 blockmap 和 `rollback/` 中暂存的旧应用，不再逐批询问。只保留最新一批的一个安装包，有 DMG 时保留 DMG，否则保留 ZIP。保留验收记录、交付截图、构建缓存和预编译工具。系统临时目录里的 `t3code-desktop-mac-stage-*` 和 `t3code-icon-build-*` 按需列清单确认后清理。清理前核对安装版本、路径和占用，清理后汇报实际可用空间变化。其他删除操作仍按全局规则执行。
 
 ## What makes T3 Code special?
 
