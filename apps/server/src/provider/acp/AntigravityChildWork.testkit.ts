@@ -46,6 +46,26 @@ export const invokeStep = (input: {
       ),
     ),
   );
+export function fileEditStep(callId: string, path: string) {
+  const call = proto(field(1, callId), field(2, "edit_file"));
+  const line = (kind: number, text: string) => field(3, proto(field(1, text), [16, kind]));
+  const lines = proto(line(2, "old"), line(1, "new"), line(3, ""));
+  const edit = proto(
+    [8, 3],
+    field(2, path),
+    field(3, proto([16, 2], field(3, lines))),
+    field(4, proto([8, 1, 16, 1])),
+  );
+  const result = proto(
+    field(1, "type.googleapis.com/exa.cortex.core.tools.FileEdit"),
+    field(2, edit),
+  );
+  return proto(
+    field(5, proto(field(4, call))),
+    field(140, proto(field(2, proto(field(6, result))))),
+  );
+}
+
 const plannerStep = (callIds: ReadonlyArray<string>) =>
   proto(field(20, proto(...callIds.map((id) => field(7, toolCall(id))))));
 
@@ -89,12 +109,13 @@ export const makeProfile = Effect.fn("makeProfile")(function* (input: {
   const logUri = NodeURL.pathToFileURL(transcriptPath).href;
   const database = new NodeSqlite.DatabaseSync(path.join(acp, "conversations", `${ROOT}.db`));
   database.exec(
-    "CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, step_format integer NOT NULL DEFAULT 0, step_payload blob)",
+    "CREATE TABLE steps (idx integer PRIMARY KEY, step_type integer NOT NULL DEFAULT 0, step_format integer NOT NULL DEFAULT 0, status integer DEFAULT 3, metadata blob, step_payload blob)",
   );
   const insert = database.prepare(
-    "INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)",
+    "INSERT INTO steps (idx, step_type, metadata, step_payload) VALUES (?, ?, ?, ?)",
   );
-  for (const [idx, type, payload] of input.steps(logUri)) insert.run(idx, type, payload);
+  for (const [idx, type, payload] of input.steps(logUri))
+    insert.run(idx, type, payload.subarray(0, 64), payload);
   database.close();
   return { profile, transcriptPath, logUri };
 });

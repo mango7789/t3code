@@ -6954,7 +6954,6 @@
   "6e8e98131150825a": ["Commit ", ["sha"]],
   "dd2bf8db8f44ab76": "Locales",
   "bdad1a43dd00bd8f": "Modifications",
-  "47e42af053fd291e": ["Tour ", ["count"]],
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Dernier tour",
   "44ef16f15cee8fc2": "Dossier du projet",
@@ -7039,15 +7038,6 @@
   "9223c987b1aa4fd1": ["Fichiers : ", ["section"]],
   "3e9ddb26c2c59bcc": "Modifications",
   "d293587abc871e7c": "Locales",
-  "8f3906e1adcda127": "Dernier tour",
-  "c35ff689e28afdcf": "Tour",
-  "82a4da72cb6480e3": [
-    "Tour ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "cb6401c0e520f909": "Commits",
   "edde0b7e8a04b15b": "Chargement des commits...",
   "847e680908469878": "Aucun commit sur cette branche.",

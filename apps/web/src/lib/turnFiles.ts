@@ -3,7 +3,7 @@ import {
   type TurnChangesSource,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
-import { sshCommandHost } from "@t3tools/client-runtime/work-log/command-label";
+import { commandDisplayText, sshCommandHost } from "@t3tools/client-runtime/work-log/command-label";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { OrchestrationV2TurnItem, RunId } from "@t3tools/contracts";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
@@ -38,8 +38,60 @@ export interface TurnEdit {
   target: ToolCallDiffTarget;
   paths: string[];
   pathOnly?: boolean;
+  checkpointOnly?: boolean;
   aggregate?: boolean;
   stats?: { additions: number; deletions: number };
+}
+
+export type RestartRun = {
+  readonly id: RunId;
+  readonly ordinal: number;
+  readonly restartContinuationOfRunId?: RunId | null | undefined;
+  readonly status?: string;
+};
+
+// Only move the card. Its checkpoint range, edit lookup and reveal target stay on the writer.
+export function restartCardSources(
+  runs: readonly RestartRun[],
+  summaries: readonly TurnDiffSummary[],
+  edits: ReadonlyMap<RunId, readonly TurnEdit[]> | undefined,
+) {
+  if (!edits?.size || !runs.some((run) => run.restartContinuationOfRunId)) return;
+  const byId = new Map(runs.map((run) => [run.id, run]));
+  const checkpoints = new Map(summaries.map((summary) => [summary.runId, summary]));
+  const cards = new Map<RunId, TurnDiffSummary | null>();
+  for (const run of runs) {
+    if (
+      run.status !== "completed" ||
+      !run.restartContinuationOfRunId ||
+      edits.get(run.id)?.length ||
+      !checkpoints.get(run.id)?.assistantMessageId
+    )
+      continue;
+    let current = run;
+    const intermediates: RunId[] = [];
+    while (current.restartContinuationOfRunId) {
+      const previous = byId.get(current.restartContinuationOfRunId);
+      if (
+        !previous ||
+        previous.ordinal + 1 !== current.ordinal ||
+        previous.status === "rolled_back"
+      )
+        break;
+      if (edits.get(previous.id)?.length) {
+        const source = checkpoints.get(previous.id);
+        if (source) {
+          cards.set(previous.id, null);
+          for (const id of intermediates) cards.set(id, null);
+          cards.set(run.id, source);
+        }
+        break;
+      }
+      intermediates.push(previous.id);
+      current = previous;
+    }
+  }
+  return cards;
 }
 
 // Only literal targets in a successful, fail-fast SSH script. Never evaluate its
@@ -93,6 +145,53 @@ function remoteWrites(
     .map((name) => "ssh://" + host + root + "/" + name);
 }
 
+// Only accept a literal destination from a successful copy. Source paths and
+// arbitrary command arguments are not evidence that the run wrote a file.
+function localWriteTargets(input: string) {
+  if (!input.includes("cp ") && !input.includes(".write_")) return [];
+  const command = commandDisplayText(input);
+  const match =
+    /^(?:\/bin\/)?cp\s+(?:-[a-zA-Z]+\s+)*[^\s;&|"'$<>]+\s+(\/[^\s;&|"'$<>]+)(?=\s*(?:&&|$))/.exec(
+      command.trim(),
+    );
+  return match?.[1] ? [match[1]] : pythonWriteTargets(command);
+}
+
+// A script is evidence only for matching checkpoint paths. Never execute it or
+// infer writes from filenames in output, comments, or embedded multiline text.
+function pythonWriteTargets(input: string) {
+  if (!input.includes(".write_") || !input.includes("Path(")) return [];
+  const start =
+    /(?:^|[;\n]|&&)\s*(?:\/[\w./-]+\/)?python(?:3(?:\.\d+)?)?\s+-\s*<<\s*['"]*(\w+)['"]*\r?\n/.exec(
+      input,
+    );
+  if (!start || /\b(?:ssh|cd|pushd|popd)\s/.test(input.slice(0, start.index))) return [];
+  const variables = new Map<string, string>();
+  const paths = new Set<string>();
+  let quote: string | undefined;
+  for (const line of input.slice(start.index + start[0].length).split(/\r?\n/)) {
+    if (line === start[1]) return [...paths];
+    const inside = quote !== undefined;
+    for (const match of line.matchAll(/'''|"""/g)) {
+      if (!quote) quote = match[0];
+      else if (quote === match[0]) quote = undefined;
+    }
+    if (inside || line.startsWith("#")) continue;
+    const assignment = /^(\w+)\s*=(?!=)\s*/.exec(line);
+    if (assignment) variables.delete(assignment[1]!);
+    const literal = /^(?:(\w+)\s*=\s*)?Path\((['"])([^'"\\\r\n]+)\2\)/.exec(line);
+    if (literal?.[1] && /^\s*(?:;|#|$)/.test(line.slice(literal[0].length))) {
+      variables.set(literal[1], literal[3]!);
+    }
+    const write = /^(?:(\w+)|Path\((['"])([^'"\\\r\n]+)\2\))\.write_(?:text|bytes)\(/.exec(
+      literal?.[1] ? line.slice(literal[0].length).replace(/^\s*;\s*/, "") : line,
+    );
+    const path = write?.[1] ? variables.get(write[1]) : write?.[3];
+    if (path && !path.startsWith("~")) paths.add(path);
+  }
+  return [];
+}
+
 export function indexTurnEdits(items: readonly ThreadStructureVisibleTurnItem[], cwd?: string) {
   const runs = new Map<RunId, TurnEdit[]>();
   const folders = new Map<string, string>();
@@ -103,9 +202,13 @@ export function indexTurnEdits(items: readonly ThreadStructureVisibleTurnItem[],
       !item.runId
     )
       continue;
+    const local =
+      item.type === "command_execution" && item.exitCode === 0 && !item.writtenPatchPaths
+        ? localWriteTargets(item.input)
+        : [];
     const paths =
       item.type === "command_execution"
-        ? (item.writtenPatchPaths ?? remoteWrites(item, folders))
+        ? (item.writtenPatchPaths ?? (local.length ? local : remoteWrites(item, folders)))
         : item.changes?.length
           ? item.changes.map((change) => change.path)
           : [item.fileName];
@@ -118,7 +221,11 @@ export function indexTurnEdits(items: readonly ThreadStructureVisibleTurnItem[],
     };
     edits.push({
       target,
-      ...(item.type === "command_execution" && !item.writtenPatchPaths ? { pathOnly: true } : {}),
+      ...(item.type === "command_execution" && !item.writtenPatchPaths
+        ? local.length
+          ? { checkpointOnly: true }
+          : { pathOnly: true }
+        : {}),
       paths: paths.map((path) => absoluteDiffPath(path, cwd)),
       ...(item.type === "file_change" &&
       paths.length === 1 &&
@@ -128,34 +235,39 @@ export function indexTurnEdits(items: readonly ThreadStructureVisibleTurnItem[],
         : {}),
     });
     if (item.type === "file_change" && item.turnDiffPaths?.length) {
-      edits.push({
-        target,
-        paths: item.turnDiffPaths.map((path) => absoluteDiffPath(path, cwd)),
-        aggregate: true,
-      });
+      // A final provider diff may cover more than the edits reported by this run.
+      const written = new Set(edits.flatMap((edit) => edit.paths));
+      const paths = item.turnDiffPaths
+        .map((path) => absoluteDiffPath(path, cwd))
+        .filter((path) => written.has(path));
+      if (paths.length) edits.push({ target, paths, aggregate: true });
     }
     runs.set(item.runId, edits);
   }
   return runs;
 }
 
-// Linked repositories are snapshotted even for unrelated turns in the parent
-// folder. Only credit their files when this run recorded a write to that path.
+// Snapshots include other sessions and edits made between turns, even at the root.
 export function attributedTurn(
   summary: TurnDiffSummary,
   edits: readonly TurnEdit[] | undefined,
+  root: string | undefined,
+  recorded: ReadonlyMap<string, unknown>,
 ): TurnDiffSummary {
-  if (!summary.repositories?.length) return summary;
   const written = new Set(edits?.flatMap((edit) => edit.paths));
-  const { repositories, ...root } = summary;
-  const matched = repositories.flatMap((repo) => {
-    if (repo.relativePath === "" || repo.relativePath === ".") return [repo];
-    const files = repo.files.filter((file) => written.has(absoluteDiffPath(file.path, repo.cwd)));
-    if (!files.length) return [];
-    const { filesTotal: _allFiles, ...scope } = repo;
-    return [{ ...scope, files }];
+  const include = (file: string, cwd?: string) => {
+    const path = absoluteDiffPath(file, cwd);
+    return written.has(path) && !recorded.has(path);
+  };
+  const { repositories, filesTotal: _total, ...scope } = summary;
+  const files = summary.files.filter((file) => include(file.path, root));
+  const matched = repositories?.flatMap((repo) => {
+    const selected = repo.files.filter((file) => include(file.path, repo.cwd));
+    if (!selected.length) return [];
+    const { filesTotal: _allFiles, ...repository } = repo;
+    return [{ ...repository, files: selected }];
   });
-  return matched.length ? { ...root, repositories: matched } : root;
+  return { ...scope, files, ...(matched?.length ? { repositories: matched } : {}) };
 }
 
 export function hasLineChanges(stats: { additions: number; deletions: number }) {
@@ -192,6 +304,7 @@ export function extraTurnFiles(
     for (const file of repo.files) covered.add(absoluteDiffPath(file.path, repo.cwd));
   }
   for (const edit of edits) {
+    if (edit.checkpointOnly) continue;
     for (const path of new Set(edit.paths)) {
       if (covered.has(path)) continue;
       const history = extra.get(path);

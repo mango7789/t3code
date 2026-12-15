@@ -2,7 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import type { ToolCallDiffTarget } from "../diffPanelStore";
-import { netFilePatch, recordedPatches, type TurnEdit } from "../lib/turnFiles";
+import type { TurnDiffSummary } from "../types";
+import {
+  attributedTurn,
+  extraTurnFiles,
+  netFilePatch,
+  recordedPatches,
+  type TurnEdit,
+} from "../lib/turnFiles";
 import { orchestrationEnvironment } from "./orchestration";
 
 type Request = [
@@ -52,7 +59,30 @@ const recordedEditAtoms = Atom.family((key: string) => {
   }).pipe(Atom.setIdleTTL(0));
 });
 
-export function useRecordedEdits(
+// Prefer the run's own patch over a snapshot that can contain edits by other writers.
+export function useTurnChanges(
+  environmentId: EnvironmentId | undefined,
+  cwd: string | undefined,
+  root: string | undefined,
+  edits: readonly TurnEdit[] | undefined,
+  checkpoint: TurnDiffSummary | undefined,
+  load: boolean | "small",
+) {
+  const candidates = extraTurnFiles(edits, undefined);
+  const enabled =
+    load === "small"
+      ? candidates.size <= 4 &&
+        Array.from(candidates.values()).every((history) => history.length <= 4)
+      : load;
+  const recorded = useRecordedEdits(environmentId, cwd, candidates, enabled);
+  // While detail is deferred, never flash workspace totals for a file with a pending patch.
+  const fallback =
+    enabled && !recorded.pending ? edits : edits?.filter((edit) => edit.checkpointOnly);
+  const summary = checkpoint && attributedTurn(checkpoint, fallback, root, recorded.files);
+  return { summary, recorded, extras: extraTurnFiles(edits, summary, root) };
+}
+
+function useRecordedEdits(
   environmentId: EnvironmentId | undefined,
   cwd: string | undefined,
   extras: ReadonlyMap<string, readonly TurnEdit[]>,

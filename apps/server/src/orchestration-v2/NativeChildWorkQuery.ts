@@ -11,7 +11,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
-import { readAntigravityChildWork } from "../provider/acp/AntigravityChildWork.ts";
+import { projectTurnItemForDetail } from "./WireProjection.ts";
+import {
+  readAntigravityChildWork,
+  readAntigravityRecordedPatch,
+} from "../provider/acp/AntigravityChildWork.ts";
 import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAuthSupport.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -19,6 +23,7 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 export class NativeChildWorkQuery extends Context.Service<
   NativeChildWorkQuery,
   {
+    readonly getTurnItem: ThreadManagement.ThreadManagementServiceShape["getTurnItem"];
     readonly getNativeChildWork: (
       input: OrchestrationV2GetNativeChildWorkInput,
     ) => Effect.Effect<
@@ -121,7 +126,68 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return NativeChildWorkQuery.of({ getNativeChildWork });
+  const getTurnItem: typeof threads.getTurnItem = Effect.fn("NativeChildWorkQuery.getTurnItem")(
+    function* (input) {
+      const original = yield* threads.getTurnItem(input);
+      const { item } = original;
+      if (
+        item?.type !== "file_change" ||
+        item.status !== "completed" ||
+        item.diffStr !== undefined ||
+        item.oldStr !== undefined ||
+        item.newStr !== undefined ||
+        item.nativeItemRef?.driver !== "antigravity" ||
+        item.nativeItemRef.strength !== "strong"
+      )
+        return original;
+      const callId = item.nativeItemRef.nativeId;
+      const runId = item.runId;
+      if (!callId || !runId) return original;
+      return yield* Effect.gen(function* () {
+        const { runs, providerThreads } = yield* threads.getThreadRecords(
+          input.threadId,
+          ["runs", "providerThreads"],
+          { runIds: [runId] },
+        );
+        const run = runs.find((candidate) => candidate.id === runId);
+        const provider = providerThreads.find(
+          (candidate) => candidate.id === item.providerThreadId,
+        );
+        if (
+          !run ||
+          !provider ||
+          run.providerThreadId !== provider.id ||
+          provider.nativeThreadRef?.driver !== "antigravity"
+        )
+          return original;
+        const attemptId = run.activeAttemptId;
+        const attempt = attemptId
+          ? (yield* threads.getThreadRecords(input.threadId, ["attempts"], {
+              attemptIds: [attemptId],
+            })).attempts.find((candidate) => candidate.id === attemptId)
+          : undefined;
+        const sessionId = attempt?.nativeThreadId ?? provider.nativeThreadRef.nativeId;
+        if (!sessionId) return original;
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          stateDir,
+          provider.providerInstanceId,
+        ).pipe(
+          Effect.provideService(Digest.Digest, digest),
+          Effect.provideService(Path.Path, path),
+        );
+        const diffStr = yield* Effect.promise(() =>
+          readAntigravityRecordedPatch({
+            profileDirectory: directories.profile,
+            sessionId,
+            callId,
+            fileName: item.fileName,
+          }).catch(() => undefined),
+        );
+        return diffStr ? { item: projectTurnItemForDetail({ ...item, diffStr }) } : original;
+      }).pipe(Effect.orElseSucceed(() => original));
+    },
+  );
+  return NativeChildWorkQuery.of({ getNativeChildWork, getTurnItem });
 });
 
 export const layer = Layer.effect(NativeChildWorkQuery, make);

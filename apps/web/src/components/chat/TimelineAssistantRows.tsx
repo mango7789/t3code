@@ -2,12 +2,11 @@ import { useCheckpointDiff } from "../../state/queries";
 import { recoveredDiffFiles } from "../../lib/diffRendering";
 import {
   absoluteDiffPath,
-  extraTurnFiles,
   shortDiffPath,
   hasLineChanges,
   turnLineChanges,
 } from "../../lib/turnFiles";
-import { useRecordedEdits } from "../../state/recordedEdits";
+import { useTurnChanges } from "../../state/recordedEdits";
 import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
 import { parseSshFileHref } from "../../markdown-links";
 import { SshFileLink } from "./SshFileLink";
@@ -269,7 +268,11 @@ function RemoteWrite({ path }: { path: string }) {
 }
 
 export function TurnChangesCard(props: { runId: RunId; summary: TurnDiffSummary | undefined }) {
-  if (props.summary?.recovered) return <RestartChangesCard summary={props.summary} />;
+  const source = use(TimelineRowCtx).restartCards?.get(props.runId);
+  if (source === null) return null;
+  const summary = source ?? props.summary;
+  if (summary?.recovered) return <RestartChangesCard summary={summary} />;
+  if (source) return <TurnChangesContent runId={source.runId} summary={source} />;
   return <TurnChangesContent {...props} />;
 }
 
@@ -294,7 +297,7 @@ function RestartChangesCard({ summary }: { summary: TurnDiffSummary }) {
 
 function TurnChangesContent({
   runId,
-  summary,
+  summary: checkpoint,
 }: {
   runId: RunId;
   summary: TurnDiffSummary | undefined;
@@ -304,16 +307,14 @@ function TurnChangesContent({
   const [expanded, setExpanded] = useState(false);
   const cwd = workspaceRoot ?? markdownCwd;
   const root = diffRoot ?? cwd;
-  const extras = extraTurnFiles(turnEdits?.get(runId), summary, root);
   const [requested, setRequested] = useState(false);
-  const recorded = useRecordedEdits(
+  const { summary, extras, recorded } = useTurnChanges(
     threadRef?.environmentId,
     cwd,
-    extras,
-    requested ||
-      (extras.size > 0 &&
-        extras.size <= 4 &&
-        Array.from(extras.values()).every((history) => history.length <= 4)),
+    root,
+    turnEdits?.get(runId),
+    checkpoint,
+    requested || "small",
   );
   if (!threadRef) return null;
   const { rootFiles, repositories, totals } = turnLineChanges(summary ?? { files: [] });

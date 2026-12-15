@@ -40,6 +40,7 @@ import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { observeResize } from "~/lib/observeResize";
 import { RevertConfirmHost, openRevertConfirm } from "./ChatOverlayHosts";
 import { useDiffPanelStore } from "../../diffPanelStore";
+import { indexTurnEdits } from "../../lib/turnFiles";
 import { MessagesTimeline } from "./MessagesTimeline";
 import { TimelineMinimap } from "./TimelineMinimap";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
@@ -2777,6 +2778,82 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
   });
 });
 
+it("moves a script edit to the restart reply and opens the writing run's diff", async () => {
+  setup();
+  const writer = RunId.make("writer");
+  const resume = RunId.make("resume");
+  const instanceId = ProviderInstanceId.make("codex");
+  const model = { providerInstanceId: instanceId, modelSelection: { instanceId, model: "test" } };
+  const props = baseProps();
+  const command = v2Item("command_execution", {
+    runId: writer,
+    status: "completed",
+    exitCode: 0,
+    updatedAt: DateTime.makeUnsafe(CREATED_AT),
+    input:
+      "python3 - <<'PY'\nfrom pathlib import Path\np=Path('other.ts')\ns=p.read_text()\np=Path('src/main.ts')\np.write_text(s)\nPY",
+  });
+  const turnEdits = indexTurnEdits(
+    [command as unknown as Parameters<typeof indexTurnEdits>[0][number]],
+    "/repo",
+  );
+  const checkpoint = {
+    runId: writer,
+    checkpointTurnCount: 1,
+    checkpointRef: CheckpointRef.make("refs/t3/1"),
+    completedAt: CREATED_AT,
+    assistantMessageId: MessageId.make("before"),
+    status: "ready" as const,
+    files: [
+      { path: "src/main.ts", kind: "modified", additions: 3, deletions: 1 },
+      { path: "other.ts", kind: "modified", additions: 90, deletions: 4 },
+    ],
+  };
+  await using screen = await renderTimeline(
+    [
+      message("Updating files", { role: "assistant", runId: writer }, "before"),
+      message("Restart complete", { role: "assistant", runId: resume }, "after"),
+    ],
+    {
+      ...props,
+      workspaceRoot: "/repo",
+      turnEdits,
+      runs: [
+        { ...model, id: writer, ordinal: 1, status: "cancelled" },
+        {
+          ...model,
+          id: resume,
+          ordinal: 2,
+          status: "completed",
+          restartContinuationOfRunId: writer,
+        },
+      ],
+      turnDiffSummaries: [
+        checkpoint,
+        {
+          ...checkpoint,
+          runId: resume,
+          checkpointTurnCount: 2,
+          files: [],
+          assistantMessageId: MessageId.make("after"),
+        },
+      ],
+    },
+  );
+  expect(screen.buttons(/Changes/)).toHaveLength(1);
+  expect(screen.text().indexOf("Changes")).toBeGreaterThan(
+    screen.text().indexOf("Restart complete"),
+  );
+  await click(screen.button(/Changes.*1.*[+]3−1/));
+  expect(screen.buttons(/other.ts/)).toHaveLength(0);
+  await click(screen.button(/src\/main.ts/));
+  expect(useDiffPanelStore.getState().byThreadKey[props.routeThreadKey]).toMatchObject({
+    kind: "turn",
+    turnId: writer,
+    filePath: "src/main.ts",
+  });
+});
+
 it("keeps the project and global files with the same name in a single turn card", async () => {
   setup();
   const runId = RunId.make("run-1");
@@ -2834,7 +2911,26 @@ it("refreshes the final reply when its checkpoint arrives and when it is removed
       }),
     });
   const entries = [edit("first"), edit("second"), message("Done", { role: "assistant", runId })];
-  const props = { ...baseProps(), onOpenToolDiff: vi.fn() };
+  const props = {
+    ...baseProps(),
+    onOpenToolDiff: vi.fn(),
+    turnEdits: new Map([
+      [
+        runId,
+        [
+          {
+            target: {
+              threadId: ThreadId.make("thread-1"),
+              itemId: TurnItemId.make("copy"),
+              revision: CREATED_AT,
+            },
+            checkpointOnly: true,
+            paths: ["src/main.ts", "src/app.ts"],
+          },
+        ],
+      ],
+    ]),
+  };
   const timeline = (turnDiffSummaries: TimelineProps["turnDiffSummaries"]) => (
     <MessagesTimeline {...props} timelineEntries={entries} turnDiffSummaries={turnDiffSummaries} />
   );
@@ -2849,6 +2945,7 @@ it("refreshes the final reply when its checkpoint arrives and when it is removed
     files: [
       { path: "src/main.ts", kind: "modified", additions: 3, deletions: 1 },
       { path: "src/app.ts", kind: "modified", additions: 5, deletions: 2 },
+      { path: "unrelated.ts", kind: "modified", additions: 90, deletions: 8 },
     ],
   };
   expect(screen.buttons(/Changes/)).toHaveLength(0);

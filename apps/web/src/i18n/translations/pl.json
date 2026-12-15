@@ -7649,7 +7649,6 @@
   "6e8e98131150825a": ["Commit ", ["sha"]],
   "dd2bf8db8f44ab76": "Niezcommitowane",
   "bdad1a43dd00bd8f": "Zmiany",
-  "47e42af053fd291e": ["Tura ", ["count"]],
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Ostatnia tura",
   "44ef16f15cee8fc2": "Folder projektu",
@@ -7740,15 +7739,6 @@
   "9223c987b1aa4fd1": [["section"], ": pliki"],
   "3e9ddb26c2c59bcc": "Zmiany",
   "d293587abc871e7c": "Niezcommitowane",
-  "8f3906e1adcda127": "Ostatnia tura",
-  "c35ff689e28afdcf": "Tura",
-  "82a4da72cb6480e3": [
-    "Tura ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "cb6401c0e520f909": "Commity",
   "edde0b7e8a04b15b": "Wczytywanie commitów...",
   "847e680908469878": "Brak commitów na tej gałęzi.",

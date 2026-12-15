@@ -3614,7 +3614,7 @@ const layerWsRpc = (
           [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
             nativeChildWork.getNativeChildWork(input),
           [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
-            threadManagement.getTurnItem(input).pipe(
+            nativeChildWork.getTurnItem(input).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationV2GetThreadProjectionError({

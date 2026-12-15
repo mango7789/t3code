@@ -1,4 +1,5 @@
 import type { TurnEdit } from "../../lib/turnFiles";
+import type { TurnDiffSummary } from "../../types";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
@@ -48,6 +49,7 @@ export interface TurnItemSource {
 }
 
 export interface TimelineRowSharedState {
+  restartCards?: ReadonlyMap<RunId, TurnDiffSummary | null> | undefined;
   turnEdits?: ReadonlyMap<RunId, readonly TurnEdit[]> | undefined;
   diffRoot?: string | undefined;
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;

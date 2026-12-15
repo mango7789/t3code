@@ -469,19 +469,36 @@ it.each([false])(
 
 it("says a turn diff cut off at the server's size limit is incomplete", async () => {
   using context = setup("origin/orphan");
+  state.visibleItems = [
+    {
+      sourceThreadId: context.threadRef.threadId,
+      sourceItemId: TurnItemId.make("copy"),
+      item: {
+        type: "command_execution",
+        runId: "run",
+        status: "completed",
+        exitCode: 0,
+        updatedAt: DateTime.makeUnsafe(0),
+        input: `cp -p /tmp/first.txt ${cwd}/first.txt`,
+      },
+    },
+  ];
   state.checkpoints = [
     {
       runId: "run",
       checkpointTurnCount: 1,
       checkpointRef: "ref",
       status: "ready",
-      files: [],
+      files: [
+        { path: "first.txt", kind: "added", additions: 1, deletions: 0 },
+        { path: "other.txt", kind: "added", additions: 1, deletions: 0 },
+      ],
       assistantMessageId: null,
       completedAt: "2026-01-01T00:00:00Z",
     },
   ];
   state.checkpointDiff = {
-    diff: "diff --git a/first.txt b/first.txt\n--- a/first.txt\n+++ b/first.txt\n@@ -0,0 +1 @@\n+visible\n\n[truncated]",
+    diff: "diff --git a/first.txt b/first.txt\n--- a/first.txt\n+++ b/first.txt\n@@ -0,0 +1 @@\n+visible\ndiff --git a/other.txt b/other.txt\n--- a/other.txt\n+++ b/other.txt\n@@ -0,0 +1 @@\n+unrelated\n\n[truncated]",
   };
   useDiffPanelStore.getState().selectTurn(context.threadRef, RunId.make("run"));
   await using screen = await render(
@@ -499,14 +516,88 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
   await expect
     .element(screen.getByRole("button", { name: `${cwd}/first.txt`, exact: true }).first())
     .toBeVisible();
+  expect(screen.getByRole("button", { name: `${cwd}/other.txt`, exact: true }).query()).toBeNull();
   await expect
     .element(screen.getByText("This preview exceeds the size limit. Changes shown are incomplete."))
     .toBeVisible();
 });
 
+it("shows the recorded patch alone when the root snapshot contains concurrent changes", async () => {
+  using context = setup("origin/orphan");
+  const runId = RunId.make("mixed");
+  const path = cwd + "/notes.md";
+  const item = {
+    type: "file_change",
+    fileName: path,
+    runId,
+    status: "completed",
+    updatedAt: DateTime.makeUnsafe(0),
+  };
+  state.visibleItems = [
+    { item, sourceThreadId: context.threadRef.threadId, sourceItemId: TurnItemId.make("edit") },
+  ];
+  state.toolCallItem = { ...item, diffStr: "@@ -1 +1 @@\n-Draft\n+Ready\n" };
+  state.checkpoints = [
+    {
+      runId,
+      checkpointTurnCount: 1,
+      checkpointRef: "ref",
+      status: "ready",
+      assistantMessageId: null,
+      completedAt: "2026-01-01T00:00:00Z",
+      files: ["notes.md", "unrelated.md"].map((path) => ({
+        path,
+        kind: "modified",
+        additions: 2,
+        deletions: 1,
+      })),
+    },
+  ];
+  state.checkpointDiff = {
+    diff: ["notes.md", "unrelated.md"]
+      .map(
+        (name) =>
+          `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n@@ -1 +1,2 @@\n-Draft\n+Ready\n+Foreign\n`,
+      )
+      .join(""),
+  };
+  useDiffPanelStore.getState().selectTurn(context.threadRef, runId, path);
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <SharedTooltipProvider>
+        <div className="flex h-[320px] flex-col">
+          <DiffPanel
+            threadRef={context.threadRef}
+            composerDraftTarget={context.threadRef}
+            workspaceMutationId={null}
+            visible
+          />
+        </div>
+      </SharedTooltipProvider>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("button", { name: path, exact: true })).toBeVisible();
+  expect(
+    screen.getByRole("button", { name: cwd + "/unrelated.md", exact: true }).query(),
+  ).toBeNull();
+  await expect.element(screen.getByText("Ready", { exact: true }).first()).toBeVisible();
+  expect(screen.getByText("Foreign", { exact: true }).query()).toBeNull();
+});
+
 it("reveals and copies the absolute file of a turn without a checkpoint", async () => {
   using context = setup(null);
   const runId = RunId.make("external");
+  state.checkpoints = [
+    {
+      runId: RunId.make("another-run"),
+      checkpointTurnCount: 2,
+      checkpointRef: "ref",
+      status: "ready",
+      files: [],
+      assistantMessageId: null,
+      completedAt: "2026-01-02T00:00:00Z",
+    },
+  ];
   const path = "/home/me/.agents/AGENTS.md";
   const item = {
     type: "file_change",
@@ -535,6 +626,7 @@ it("reveals and copies the absolute file of a turn without a checkpoint", async 
     </RegistryContext.Provider>,
   );
   await expect.element(screen.getByRole("button", { name: path, exact: true })).toBeVisible();
+  expect(screen.getByRole("button", { name: /^Diff scope:/ }).query()).toBeNull();
   using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
   await userEvent.click(screen.getByRole("button", { name: "Copy file path" }));
   expect(write).toHaveBeenCalledWith(path);

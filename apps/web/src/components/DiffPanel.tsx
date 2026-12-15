@@ -1,12 +1,6 @@
-import {
-  absoluteDiffPath,
-  attributedTurn,
-  extraTurnFiles,
-  indexTurnEdits,
-  shortDiffPath,
-} from "../lib/turnFiles";
-import { useRecordedEdits } from "../state/recordedEdits";
-import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { absoluteDiffPath, indexTurnEdits, shortDiffPath } from "../lib/turnFiles";
+import { useTurnChanges } from "../state/recordedEdits";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { FileDiffContentsLoader, FileDiffMetadata } from "@pierre/diffs";
@@ -102,7 +96,7 @@ import {
   useQuietThreadProjection,
 } from "../state/entities";
 import { useClientSettings, updateClientSettings } from "../hooks/useSettings";
-import { formatRelativeTimeLabel, formatShortTimestamp } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "../timestampFormat";
 import { DiffFilePathCopyButton } from "./DiffFilePathCopyButton";
 import { DiffPanelLoadingState, DiffPanelShell, type DiffPanelMode } from "./DiffPanelShell";
 import { useDiffWorkerPool, useDiffWorkerPoolReady } from "./DiffWorkerPoolProvider";
@@ -338,7 +332,6 @@ export default function DiffPanel({
     diffFilesCollapsed: settings.diffFilesCollapsed,
     diffIgnoreWhitespace: settings.diffIgnoreWhitespace,
     diffLayout: settings.diffLayout,
-    timestampFormat: settings.timestampFormat,
     wordWrap: settings.wordWrap,
   }));
   const diffLayout = settings.diffLayout;
@@ -534,15 +527,6 @@ export default function DiffPanel({
     toolCallDetail.error === null,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rewrites the persisted diff store selection to the latest turn when the selected turn disappears
-  useEffect(() => {
-    if (!threadRef || storedDiffSelection.kind !== "turn" || turnEdits?.length) return;
-    useDiffPanelStore.getState().reconcileTurnSelection(
-      threadRef,
-      orderedTurnDiffSummaries.map((summary) => summary.runId),
-    );
-  }, [storedDiffSelection, orderedTurnDiffSummaries, threadRef, turnEdits]);
-
   // A side chat's or subagent's tool call lives on its own thread, whose runs the parent lacks.
   const toolCallThread = useQuietThreadProjection(
     toolCallSelection && threadRef && toolCallSelection.threadId !== threadRef.threadId
@@ -582,8 +566,9 @@ export default function DiffPanel({
   const selectedFilePath = diffSelection.kind === "turn" ? (diffSelection.filePath ?? null) : null;
   const selectedFileRevealRequestId =
     diffSelection.kind === "turn" ? diffSelection.revealRequestId : 0;
-  const checkpoint = orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId);
-  const selectedTurn = checkpoint && attributedTurn(checkpoint, turnEdits);
+  const selectedTurn = turnEdits?.length
+    ? orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId)
+    : undefined;
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
   const reviewSectionId = toolCallSelection
     ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
@@ -633,14 +618,20 @@ export default function DiffPanel({
     activeCheckpointDiff.data,
     activeCheckpointDiff.error === null,
   );
-  const extraFiles = extraTurnFiles(
+  const {
+    summary: attributed,
+    extras: extraFiles,
+    recorded,
+  } = useTurnChanges(
+    threadRef?.environmentId,
+    activeCwd,
+    activeRepositoryRoot ?? activeCwd,
     turnEdits,
     selectedTurn?.recovered
       ? { ...selectedTurn, files: recoveredDiffFiles(checkpointDiffData?.diff) }
       : selectedTurn,
-    activeRepositoryRoot ?? activeCwd,
+    visible,
   );
-  const recorded = useRecordedEdits(threadRef?.environmentId, activeCwd, extraFiles, visible);
   const hasRecorded = extraFiles.size > 0;
   const missingSelectedEdit =
     selectedFilePath !== null &&
@@ -761,24 +752,14 @@ export default function DiffPanel({
       : selectedGitScope === "unstaged"
         ? gt`Uncommitted`
         : gt`Changes`;
-  const selectedTurnLabel =
-    !selectedTurn && hasRecorded
-      ? gt`Changes`
-      : gt`Turn ${{ count: selectedCheckpointTurnCount ?? "?" }}`;
   const selectedScopeLabel = toolCallSelection
     ? gt`Tool call`
-    : selectedRunId === null
-      ? selectedCommitSha !== null
+    : selectedRunId !== null
+      ? gt`Changes`
+      : selectedCommitSha !== null
         ? (selectedCommitSubject ?? gt({ context: "a git commit" })`Commit`)
-        : selectedGitScopeLabel
-      : selectedTurn && selectedTurn.runId === latestTurn?.runId
-        ? gt`Latest turn`
-        : selectedTurnLabel;
-  const reviewSectionTitle = toolCallSelection
-    ? gt`Tool call`
-    : selectedTurn
-      ? selectedTurnLabel
-      : selectedGitScopeLabel;
+        : selectedGitScopeLabel;
+  const reviewSectionTitle = isGitSelection ? selectedGitScopeLabel : selectedScopeLabel;
   const headerCommitSha = selectedRunId === null ? selectedCommitSha : null;
   // The project's remote is the thread folder's; another repository's commits are not on it.
   const commitLinkIdentity =
@@ -813,18 +794,18 @@ export default function DiffPanel({
       ? toolCallDiff(toolCallItem, activeCwd, messages)
       : null;
   const turnSections =
-    selectedTurn && checkpointDiffData
+    attributed && checkpointDiffData
       ? turnDiffSections(checkpointDiffData, threadFolderName).flatMap((section) => {
-          if (section.repositoryPath === null) return [section];
-          const repo = selectedTurn.repositories?.find(
-            (entry) => entry.repositoryPath === section.repositoryPath,
-          );
-          if (!repo) return [];
-          if (repo.relativePath === "" || repo.relativePath === ".") return [section];
-          return [{ ...section, includedPaths: new Set(repo.files.map((file) => file.path)) }];
+          const scope =
+            section.repositoryPath === null
+              ? attributed
+              : attributed.repositories?.find(
+                  (entry) => entry.repositoryPath === section.repositoryPath,
+                );
+          if (!scope?.files.length) return [];
+          return [{ ...section, includedPaths: new Set(scope.files.map((file) => file.path)) }];
         })
       : NO_TURN_DIFF_SECTIONS;
-  // Sections only matter when a repository changed; otherwise the turn has its one patch.
   const repositorySections = turnSections.some((section) => section.repositoryPath !== null)
     ? turnSections
     : NO_TURN_DIFF_SECTIONS;
@@ -839,13 +820,15 @@ export default function DiffPanel({
     ? [selectedSection]
     : extraPatch
       ? [...turnSections, { key: "recorded-edits", relativePath: "", diff: extraPatch }]
-      : repositorySections;
+      : turnSections;
   const selectedPatch = toolCallSelection
     ? toolCallPreview?.patch
     : selectedRunId
       ? shownSections.length > 0
         ? shownSections.map((section) => section.diff).join("\n")
-        : checkpointDiffData?.diff
+        : !turnEdits?.length || checkpointDiffData
+          ? ""
+          : undefined
       : gitDiff;
   const isSelectedPatchTruncated =
     toolCallPreview?.truncated === true ||
@@ -1332,10 +1315,6 @@ export default function DiffPanel({
     updateCollapsedDiffFiles((current) => toggleAllDiffFiles(shownFileKeys, current));
   };
 
-  const selectTurn = (runId: RunId) => {
-    if (!threadRef) return;
-    useDiffPanelStore.getState().selectTurn(threadRef, runId);
-  };
   const selectGitScope = (scope: "branch" | "unstaged") => {
     if (!panelThreadRef) return;
     useDiffPanelStore.getState().selectGitScope(panelThreadRef, scope);
@@ -1353,15 +1332,8 @@ export default function DiffPanel({
     selectBranchBaseRef(null);
     if (selectedGitScope === "unstaged") selectGitScope("unstaged");
   };
-  const selectedTurnValue = selectedTurn ? `turn:${selectedTurn.runId}` : "";
   const selectedCommitValue = selectedCommitSha !== null ? `commit:${selectedCommitSha}` : "";
-  const selectedScopeValue = toolCallSelection
-    ? ""
-    : selectedRunId === null
-      ? selectedCommitValue || selectedGitScope
-      : selectedTurn && selectedTurn.runId === latestTurn?.runId
-        ? "latest"
-        : selectedTurnValue;
+  const selectedScopeValue = selectedCommitValue || selectedGitScope;
   const selectRepository = (key: string) => {
     if (!threadRef || !selectedTurn) return;
     useDiffPanelStore
@@ -1384,12 +1356,6 @@ export default function DiffPanel({
             gitRepository?.repositoryPath ?? null,
           );
       }
-    } else if (value === "latest") {
-      if (latestTurn) selectTurn(latestTurn.runId);
-      useDiffPanelStore.getState().setDefaultScope("latest-turn");
-    } else {
-      const turn = orderedTurnDiffSummaries.find((summary) => `turn:${summary.runId}` === value);
-      if (turn) selectTurn(turn.runId);
     }
   };
 
@@ -1399,107 +1365,65 @@ export default function DiffPanel({
   const headerRow = (
     <>
       <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]">
-        <DropdownMenu
-          onOpenChange={(open) => {
-            setScopeMenuOpen(open);
-            if (!open) setOpenCommitMenu(null);
-          }}
-        >
-          <DropdownMenuTrigger
-            render={<Button size="xs" variant="secondary" />}
-            className={cn(
-              "max-w-full",
-              headerCommitSha !== null && "min-w-0 shrink",
-              repositorySections.length > 0 && "min-w-14 shrink",
-            )}
-            aria-label={gt`Diff scope: ${{ scope: selectedScopeLabel }}`}
-            data-workspace-focus-default
+        {!isGitSelection ? (
+          <span className="truncate text-xs font-medium">{selectedScopeLabel}</span>
+        ) : (
+          <DropdownMenu
+            onOpenChange={(open) => {
+              setScopeMenuOpen(open);
+              if (!open) setOpenCommitMenu(null);
+            }}
           >
-            <span className="truncate" dir={textDirection(selectedScopeLabel)}>
-              {selectedScopeLabel}
-            </span>
-            <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
-          </DropdownMenuTrigger>
-          {headerCommitSha !== null ? (
-            selectedCommitUrl ? (
-              <SharedTooltipTrigger
-                render={
-                  <a
-                    href={selectedCommitUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4"
-                    onClick={(event) => openCommitUrl(event, selectedCommitUrl)}
-                  />
-                }
-                label={selectedCommitUrl}
-              >
-                {headerCommitSha.slice(0, 7)}
-              </SharedTooltipTrigger>
-            ) : (
-              <span className="shrink-0 font-mono text-xs text-muted-foreground">
-                {headerCommitSha.slice(0, 7)}
-              </span>
-            )
-          ) : null}
-          <DropdownMenuContent align="start">
-            <DropdownMenuRadioGroup value={selectedScopeValue} onValueChange={selectScopeValue}>
-              {turnDiffsOnly ? null : (
-                <>
-                  <DropdownMenuRadioItem value="branch" closeOnClick>
-                    <span>
-                      <T>Changes</T>
-                    </span>
-                  </DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="unstaged" closeOnClick>
-                    <span>
-                      <T>Uncommitted</T>
-                    </span>
-                  </DropdownMenuRadioItem>
-                </>
+            <DropdownMenuTrigger
+              render={<Button size="xs" variant="secondary" />}
+              className={cn(
+                "max-w-full",
+                headerCommitSha !== null && "min-w-0 shrink",
+                repositorySections.length > 0 && "min-w-14 shrink",
               )}
-              <DropdownMenuRadioItem value="latest" closeOnClick>
-                <span>
-                  <T>Latest turn</T>
+              aria-label={gt`Diff scope: ${{ scope: selectedScopeLabel }}`}
+              data-workspace-focus-default
+            >
+              <span className="truncate" dir={textDirection(selectedScopeLabel)}>
+                {selectedScopeLabel}
+              </span>
+              <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+            </DropdownMenuTrigger>
+            {headerCommitSha !== null ? (
+              selectedCommitUrl ? (
+                <SharedTooltipTrigger
+                  render={
+                    <a
+                      href={selectedCommitUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="shrink-0 font-mono text-xs text-muted-foreground underline underline-offset-4"
+                      onClick={(event) => openCommitUrl(event, selectedCommitUrl)}
+                    />
+                  }
+                  label={selectedCommitUrl}
+                >
+                  {headerCommitSha.slice(0, 7)}
+                </SharedTooltipTrigger>
+              ) : (
+                <span className="shrink-0 font-mono text-xs text-muted-foreground">
+                  {headerCommitSha.slice(0, 7)}
                 </span>
-              </DropdownMenuRadioItem>
-            </DropdownMenuRadioGroup>
-            {orderedTurnDiffSummaries.length > 0 ? (
-              <DropdownMenuSub>
-                <DropdownMenuSubTrigger>
-                  <T context="agent turn">Turn</T>
-                </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent>
-                  <DropdownMenuRadioGroup
-                    value={selectedTurnValue}
-                    onValueChange={selectScopeValue}
-                  >
-                    {orderedTurnDiffSummaries.map((summary) => {
-                      const turnCount = summary.checkpointTurnCount;
-                      return (
-                        <DropdownMenuRadioItem
-                          key={summary.runId}
-                          value={`turn:${summary.runId}`}
-                          closeOnClick
-                        >
-                          <span className="flex items-center gap-2">
-                            <span>
-                              <T>
-                                Turn <Var>{turnCount}</Var>
-                              </T>
-                            </span>
-                            <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-                              {formatShortTimestamp(summary.completedAt, settings.timestampFormat)}
-                            </span>
-                          </span>
-                        </DropdownMenuRadioItem>
-                      );
-                    })}
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuSubContent>
-              </DropdownMenuSub>
+              )
             ) : null}
-            {turnDiffsOnly ? null : (
+            <DropdownMenuContent align="start">
+              <DropdownMenuRadioGroup value={selectedScopeValue} onValueChange={selectScopeValue}>
+                <DropdownMenuRadioItem value="branch" closeOnClick>
+                  <span>
+                    <T>Changes</T>
+                  </span>
+                </DropdownMenuRadioItem>
+                <DropdownMenuRadioItem value="unstaged" closeOnClick>
+                  <span>
+                    <T>Uncommitted</T>
+                  </span>
+                </DropdownMenuRadioItem>
+              </DropdownMenuRadioGroup>
               <DropdownMenuSub
                 onOpenChange={(open) => {
                   setOpenCommitMenu(open ? (branchCommitsQuery.data ?? null) : null);
@@ -1605,9 +1529,9 @@ export default function DiffPanel({
                   ) : null}
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
-            )}
-          </DropdownMenuContent>
-        </DropdownMenu>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         {isGitSelection && gitRepositories.length > 0 && (
           <DropdownMenu>
             <DropdownMenuTrigger

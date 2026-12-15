@@ -6981,7 +6981,6 @@
   "6e8e98131150825a": ["Commit ", ["sha"]],
   "dd2bf8db8f44ab76": "Lokal",
   "bdad1a43dd00bd8f": "Änderungen",
-  "47e42af053fd291e": ["Runde ", ["count"]],
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Letzte Runde",
   "44ef16f15cee8fc2": "Projektordner",
@@ -7066,15 +7065,6 @@
   "9223c987b1aa4fd1": ["Dateien: ", ["section"]],
   "3e9ddb26c2c59bcc": "Änderungen",
   "d293587abc871e7c": "Lokal",
-  "8f3906e1adcda127": "Letzte Runde",
-  "c35ff689e28afdcf": "Runde",
-  "82a4da72cb6480e3": [
-    "Runde ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "cb6401c0e520f909": "Commits",
   "edde0b7e8a04b15b": "Commits werden geladen...",
   "847e680908469878": "Keine Commits auf diesem Branch.",

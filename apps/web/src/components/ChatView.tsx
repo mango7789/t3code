@@ -1,4 +1,4 @@
-import { attributedTurn, indexTurnEdits } from "../lib/turnFiles";
+import { indexTurnEdits } from "../lib/turnFiles";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -2008,7 +2008,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationsActive,
     panelAnimationDurationMs,
   );
-  const checkpointSummaries = useThreadCheckpointSummaries(routeThreadDetailRef);
+  const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadDetailRef);
   // The revert dialog reads only checkpoints, which keep their identity through tool updates.
   const checkpoints = serverProjection?.checkpoints;
   const checkpointScopes = serverProjection?.checkpointScopes;
@@ -2020,7 +2020,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const workspaceMutationId = deriveWorkspaceMutationId(
     serverVisibleTurnItems,
-    checkpointSummaries.at(-1)?.completedAt ?? null,
+    turnDiffSummaries.at(-1)?.completedAt ?? null,
   );
 
   const gitStatusCwd = activeThread?.worktreePath ?? gitCwd;
@@ -2144,9 +2144,6 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
   const turnEdits = indexTurnEdits(serverVisibleTurnItems, activeWorkspaceRoot);
-  const turnDiffSummaries = checkpointSummaries.map((summary) =>
-    attributedTurn(summary, turnEdits.get(summary.runId)),
-  );
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
   const liveIsGitRepo = gitStatusQuery.data?.isRepo;

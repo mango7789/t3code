@@ -14,6 +14,7 @@ import type {
   AcpSubagentTranscriptEntry,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
+import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -142,7 +143,10 @@ export function describeAntigravitySubagentLaunches(
 }
 
 /** Length-delimited fields only; varints and fixed values are skipped. */
-export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, Uint8Array]> {
+export function protoFields(
+  bytes: Uint8Array,
+  integers?: Map<number, number>,
+): ReadonlyArray<readonly [number, Uint8Array]> {
   const fields: Array<readonly [number, Uint8Array]> = [];
   let offset = 0;
   const varint = () => {
@@ -159,8 +163,10 @@ export function protoFields(bytes: Uint8Array): ReadonlyArray<readonly [number, 
     const key = varint();
     const wire = key % 8;
     const field = Math.floor(key / 8);
-    if (wire === 0) varint();
-    else if (wire === 1) offset += 8;
+    if (wire === 0) {
+      const value = varint();
+      if (integers) integers.set(field, value);
+    } else if (wire === 1) offset += 8;
     else if (wire === 5) offset += 4;
     else if (wire === 2) {
       const length = varint();
@@ -183,6 +189,94 @@ const text = (bytes: Uint8Array | undefined, field: number) => {
   const value = message(bytes, field);
   return value === undefined ? undefined : textDecoder.decode(value);
 };
+
+// Native FileEdit stores the entire line stream, including an empty line after a final newline.
+function recordedFilePatch(step: Uint8Array, callId: string, fileName: string) {
+  const call = message(message(step, 5), 4);
+  if (text(call, 1) !== callId || !["write_file", "edit_file"].includes(text(call, 2) ?? ""))
+    return;
+  const result = message(message(message(step, 140), 2), 6);
+  if (text(result, 1) !== "type.googleapis.com/exa.cortex.core.tools.FileEdit") return;
+  const edit = message(result, 2);
+  if (!edit || text(edit, 2) !== fileName) return;
+  const numbers = (bytes: Uint8Array) => {
+    const values = new Map<number, number>();
+    protoFields(bytes, values);
+    return values;
+  };
+  const operation = numbers(edit).get(1);
+  const body = message(edit, 3);
+  const stats = message(edit, 4);
+  if ((operation !== 1 && operation !== 3) || !body || !stats) return;
+  const blocks = messages(body, 3);
+  if (blocks.length !== 1) return;
+  const before: string[] = [];
+  const after: string[] = [];
+  let added = 0;
+  let deleted = 0;
+  for (const line of messages(blocks[0]!, 3)) {
+    const kind = numbers(line).get(2);
+    if (kind === 1) added++;
+    else if (kind === 2) deleted++;
+    else if (kind !== 3) return;
+    const content = text(line, 1) ?? "";
+    if (kind !== 1) before.push(content);
+    if (kind !== 2) after.push(content);
+  }
+  const counts = numbers(stats);
+  if (
+    before.length !== (numbers(body).get(2) ?? 0) ||
+    (operation === 1 && before.length > 0) ||
+    added !== (counts.get(1) ?? 0) ||
+    deleted !== (counts.get(2) ?? 0)
+  )
+    return;
+  const patch = structuredPatch(
+    operation === 1 ? "/dev/null" : fileName,
+    fileName,
+    before.join("\n"),
+    after.join("\n"),
+    undefined,
+    undefined,
+    { context: 3, maxEditLength: 4096, timeout: 50 },
+  );
+  return patch?.hunks.length ? formatPatch(patch, FILE_HEADERS_ONLY) : undefined;
+}
+
+export async function readAntigravityRecordedPatch(input: {
+  profileDirectory: string;
+  sessionId: string;
+  callId: string;
+  fileName: string;
+}) {
+  if (
+    !NATIVE_ID.test(input.sessionId) ||
+    !/^call_[a-zA-Z0-9_-]{1,128}$/.test(input.callId) ||
+    /[\r\n\t]/.test(input.fileName)
+  )
+    return;
+  const root = await antigravityProfileRoot(input.profileDirectory);
+  if (!root) return;
+  const file = await antigravityManagedPath(
+    root,
+    ["antigravity-acp", "conversations", input.sessionId + ".db"],
+    "file",
+  );
+  if (!file) return;
+  const db = new NodeSqlite.DatabaseSync(file.path, { readOnly: true });
+  try {
+    const rows = db
+      .prepare(`SELECT step_payload FROM steps WHERE step_type = 132 AND status = 3
+      AND step_format = 0 AND length(step_payload) <= 2097152
+      AND instr(substr(metadata, 1, 512), ?) > 0 LIMIT 2`)
+      .all(Buffer.from(input.callId));
+    const payload = rows[0]?.step_payload;
+    if (rows.length === 1 && payload instanceof Uint8Array)
+      return recordedFilePatch(payload, input.callId, input.fileName);
+  } finally {
+    db.close();
+  }
+}
 
 interface InvokeRecord {
   readonly toolCallId: string | undefined;

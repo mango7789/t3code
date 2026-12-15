@@ -13,6 +13,7 @@ import {
   readAntigravityChildWork,
   readAntigravityDetachedChildrenAtWork,
   readAntigravityPendingReply,
+  readAntigravityRecordedPatch,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
@@ -20,6 +21,7 @@ import {
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
 import {
   autoApproved,
+  fileEditStep,
   CHILD,
   invokeStep,
   LAUNCH,
@@ -222,6 +224,27 @@ const AT_WORK = [["call_child"], ["call_child"]];
 const STOPPED = [[], []];
 
 it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
+  it.effect("recovers only the matching recorded edit without reading the workspace", () =>
+    Effect.gen(function* () {
+      const fileName = "/project/日报.md";
+      const { profile } = yield* makeProfile({
+        steps: () => [[1, 132, fileEditStep("call_123", fileName)]],
+      });
+      const patch = (callId: string, path: string) =>
+        Effect.promise(() =>
+          readAntigravityRecordedPatch({
+            profileDirectory: profile,
+            sessionId: ROOT,
+            callId,
+            fileName: path,
+          }),
+        );
+      expect(yield* patch("call_123", fileName)).toContain("-old\n+new\n");
+      expect(yield* patch("call_12", fileName)).toBeUndefined();
+      expect(yield* patch("call_123", "/other/日报.md")).toBeUndefined();
+    }),
+  );
+
   it.effect("follows an auto-approved call id through its planner step to the record", () =>
     Effect.gen(function* () {
       const { profile } = yield* makeProfile({ steps: autoApproved });
