@@ -130,6 +130,7 @@ import {
   DropdownMenuTrigger,
 } from "./ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { MiddleTruncate } from "./ui/middle-truncate";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -242,7 +243,12 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
   truncated: boolean;
   onRetry: (path: string) => void;
 }) {
-  const split = Math.max(copyPath.lastIndexOf("/"), copyPath.lastIndexOf("\\")) + 1;
+  const displayPath =
+    workspaceRelativeFilePath(copyPath, workspaceRoot) ?? shortDiffPath(copyPath, workspaceRoot);
+  const split = Math.max(displayPath.lastIndexOf("/"), displayPath.lastIndexOf("\\")) + 1;
+  const parent = displayPath.slice(0, split);
+  const directory =
+    parent.length === 1 || /^[a-z]:[/\\]$/i.test(parent) ? parent : parent.slice(0, -1);
   return (
     <div className="flex min-w-0 items-center gap-1">
       <SharedTooltipTrigger
@@ -252,7 +258,7 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
             data-diff-path={filePath}
             aria-label={copyPath}
             onClick={() => onOpen(filePath)}
-            className="flex min-w-0 cursor-pointer flex-col text-left hover:text-primary"
+            className="flex min-w-0 cursor-pointer flex-col text-left font-mono hover:text-primary"
           />
         }
         label={
@@ -261,14 +267,11 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
           </span>
         }
       >
-        <span
-          dir="rtl"
-          className="order-last w-full truncate text-left text-2xs leading-4 text-muted-foreground"
-        >
-          <bdi dir="ltr">{shortDiffPath(copyPath.slice(0, split), workspaceRoot)}</bdi>
+        <span dir="ltr" className="w-full truncate text-xs leading-4 font-semibold">
+          {displayPath.slice(split)}
         </span>
-        <span dir="ltr" className="w-full truncate text-xs leading-4 font-medium">
-          {copyPath.slice(split)}
+        <span dir="ltr" className="flex max-w-full text-2xs leading-4 text-muted-foreground">
+          <MiddleTruncate value={directory || "."} showTitle={false} />
         </span>
       </SharedTooltipTrigger>
       <span data-diff-copy-path className="inline-flex shrink-0">

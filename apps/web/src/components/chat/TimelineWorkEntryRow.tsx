@@ -64,7 +64,11 @@ import { useEnvironmentQuerySelector } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { ShellCommandBlock } from "./ShellCommandBlock";
-import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
+import {
+  workEntryDisplayLabel,
+  workEntryLabelPath,
+  workEntryReadOutput,
+} from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -163,6 +167,26 @@ function threadReadStatus(
     }
   }
   return null;
+}
+
+export function renderWorkEntryLabel(
+  label: string,
+  entry: TimelineWorkEntry,
+  workspaceRoot: string | undefined,
+) {
+  const path = workEntryLabelPath(entry, workspaceRoot, label);
+  if (!path) return label;
+  const start = label.lastIndexOf(path);
+  if (start < 0) return label;
+  return (
+    <>
+      {label.slice(0, start)}
+      <bdi dir="ltr" className="font-mono text-(length:--font-size-code,var(--text-2xs))">
+        {path}
+      </bdi>
+      {label.slice(start + path.length)}
+    </>
+  );
 }
 
 export function threadReadLabel(
@@ -783,7 +807,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               ) : commandLabel ? (
                 <ShellCommandBlock command={previewText} compact={!expanded} />
               ) : (
-                previewText
+                renderWorkEntryLabel(previewText, workEntry, workspaceRoot)
               )}
             </span>
             {answerPreview ? (

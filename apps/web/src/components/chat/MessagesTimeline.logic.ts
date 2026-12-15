@@ -82,7 +82,7 @@ import { mcpAppReferencesEqual, type McpAppReference } from "@t3tools/shared/mcp
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import type { MessageResolver } from "../../i18n/messages";
-import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
+import { collectToolFilePaths, searchToolLabelParts } from "@t3tools/shared/toolActivity";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
@@ -147,10 +147,21 @@ function workEntryReadRawPaths(entry: WorkLogEntry): readonly string[] {
   return collectToolFilePaths(workEntryToolDataRecord(entry));
 }
 
-function workEntryReadPaths(entry: WorkLogEntry, workspaceRoot: string | undefined): string[] {
-  return workEntryReadRawPaths(entry).map((filePath) =>
-    formatWorkspaceRelativePath(filePath, workspaceRoot),
-  );
+export function workEntryLabelPath(
+  entry: WorkLogEntry,
+  workspaceRoot: string | undefined,
+  label: string,
+) {
+  if (entry.command || entry.questionAnswer || entry.itemType === "web_search") return;
+  const action = toolGroupAction(entry);
+  if (action === "file-search" || action === "code-search" || entry.itemType === "file_search") {
+    return searchToolLabelParts(workEntryToolDataRecord(entry)).target;
+  }
+  if (action !== "read" && action !== "edit" && entry.itemType !== "checkpoint") return;
+  const path = workEntryReadRawPaths(entry)[0] ?? entry.viewedImagePath;
+  if (!path) return;
+  const relative = formatWorkspaceRelativePath(path, workspaceRoot);
+  return label.includes(relative) ? relative : path;
 }
 
 /** Components pass `useMessages()` so the label follows a language switch. */
@@ -182,9 +193,13 @@ export function workEntryDisplayLabel(
         : formatSearchToolLabel(workEntryToolDataRecord(entry), resolve);
     if (searchLabel) return searchLabel;
   }
-  const readPaths = action === "read" ? workEntryReadPaths(entry, workspaceRoot) : [];
+  const readPaths = action === "read" ? workEntryReadRawPaths(entry) : [];
   if (action === "read" && readPaths[0]) {
-    return formatReadToolLabel(readPaths[0], readPaths.length - 1, resolve);
+    return formatReadToolLabel(
+      formatWorkspaceRelativePath(readPaths[0], workspaceRoot),
+      readPaths.length - 1,
+      resolve,
+    );
   }
   const providerRetry =
     entry.projectedItem?.item.type === "error" && entry.projectedItem.item.retry !== undefined;
