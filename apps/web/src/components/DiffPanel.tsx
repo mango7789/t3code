@@ -901,7 +901,12 @@ export default function DiffPanel({
       : null;
   const parsedPatch =
     shownSections.length > 0
-      ? getRenderablePatchSections(shownSections, `diff-panel:${resolvedTheme}`)
+      ? getRenderablePatchSections(
+          shownSections,
+          `diff-panel:${resolvedTheme}`,
+          undefined,
+          messages,
+        )
       : getRenderablePatch(
           lazySource ? undefined : selectedPatch,
           `diff-panel:${resolvedTheme}`,
@@ -1529,7 +1534,7 @@ export default function DiffPanel({
                                 closeOnClick
                               />
                             }
-                            label={commit.subject}
+                            label={<div dir={textDirection(commit.subject)}>{commit.subject}</div>}
                             side="right"
                             className="max-w-80"
                           >

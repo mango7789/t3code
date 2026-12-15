@@ -29,7 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Statement from "effect/sql/Statement";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EventSink from "./EventSink.ts";
@@ -291,7 +291,7 @@ it.effect.each(["startup", "shutdown"] as const)(
           status: "ready",
           cwd: "/workspace",
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -469,7 +469,13 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],
       ["unread-steers", [], "turn_items_active_run_idx"],
       ["delegated-completions", [delivery], "runs_delegated_delivery_idx"],
-      ["subagent-results", [], "threads_subagent_result_idx", "runs_delegated_task_idx"],
+      [
+        "subagent-results",
+        [],
+        "threads_subagent_result_idx",
+        "runs_delegated_task_idx",
+        "context_transfers_subagent_result_idx",
+      ],
     ] as const) {
       const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
       const observe: Statement.Transformer = (statement) => {
@@ -680,7 +686,7 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
           status: "ready",
           cwd: "/workspace",
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -761,7 +767,7 @@ it.effect("includes shared sessions and provider-owned background rosters in rec
         status: "stopped",
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -1133,7 +1139,7 @@ it.effect.each([
         status: "ready",
         cwd: "/workspace",
         model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
+        capabilities: CodexProviderCapabilities,
         createdAt: now,
         updatedAt: now,
         lastError: null,
@@ -1217,7 +1223,7 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
           status: "ready",
           cwd: "/workspace",
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
@@ -1319,7 +1325,7 @@ it.effect("wakes a settled run whose native subagent ran on its own provider thr
       {
         kind: "subagent",
         label: "audit (id agent-thread)",
-        id: TurnItemId.make(`item:${threadId}:subagent`),
+        id: "resume:codex:agent-thread",
       },
     ]);
   }).pipe(Effect.provide(layerRecoveryTest)),
