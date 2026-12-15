@@ -2158,6 +2158,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {outline ? projectFavicon : null}
             {compact ? null : draftIndicator}
             {title}
+            {compact && status === "working" ? (
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />
+            ) : null}
             {compact ? (
               providerIcon
             ) : outline ? (

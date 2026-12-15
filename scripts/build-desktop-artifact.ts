@@ -10,6 +10,7 @@ import Plist from "plist";
 import {
   createPackageWithOptions,
   extractAll,
+  extractFile,
   getRawHeader,
   statFile,
   type DirectoryRecord,
@@ -982,6 +983,7 @@ interface StagePackageJson {
   readonly version: string;
   readonly buildVersion: string;
   readonly t3codeCommitHash: string;
+  readonly t3codeLocalShellKey?: string;
   readonly t3codeWebAuthn?: MacWebAuthnEntitlements;
   readonly private: true;
   readonly packageManager: string;
@@ -999,6 +1001,8 @@ interface StagePackageJson {
 
 export const STAGE_INSTALL_ARGS = ["install", "--prod"] as const;
 export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
+const MAC_CLIENT_UNPACK = "apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}";
+
 export const DESKTOP_FILE_EXCLUSIONS = [
   "!patches/**/*",
   // Cursor walks from argv[1] to platform assets; helpers and native addons need real paths outside ASAR.
@@ -2943,9 +2947,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           asarUnpack: [
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
-            ...(platform === "mac"
-              ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}"]
-              : []),
+            ...(platform === "mac" ? [MAC_CLIENT_UNPACK] : []),
           ],
         }),
     extraResources: [
@@ -3915,6 +3917,7 @@ const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
         /^(VITE_|T3CODE_|GITHUB_|VERCEL_|CLERK_|NODE_|SENTRY_)/.test(key) &&
         ![
           "T3CODE_DESKTOP_OUTPUT_DIR",
+          "T3CODE_DESKTOP_LOCAL_BASE",
           "T3CODE_THREAD_ID",
           "T3CODE_DESKTOP_HOST_SCOPE",
           "T3CODE_CLI_PATH",
@@ -3954,7 +3957,8 @@ const localOutputHash = Effect.fn("localOutputHash")(function* (root: string, sk
   const path = yield* Path.Path;
   const hash = NodeCrypto.createHash("sha256");
   for (const file of [...(yield* fs.readDirectory(root, { recursive: true }))].sort()) {
-    if (skipClient && file.startsWith("client/")) continue;
+    // Finder rewrites directory metadata independently of the build.
+    if (path.basename(file) === ".DS_Store" || (skipClient && file.startsWith("client/"))) continue;
     const source = path.join(root, file);
     if ((yield* fs.stat(source)).type !== "File") continue;
     hash
@@ -3967,6 +3971,102 @@ const localOutputHash = Effect.fn("localOutputHash")(function* (root: string, sk
       );
   }
   return hash.digest("hex");
+});
+
+// Only swap_local_app supplies a verified local base. Rebuild the archive from a
+// clean client tree so renamed chunks and deleted public assets cannot survive.
+const repackLocalClient = Effect.fn("desktopArtifact.repackLocalClient")(function* (input: {
+  base: string;
+  shellKey: string;
+  commitHash: string;
+  client: string;
+  stageRoot: string;
+  product: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const archive = "Contents/Resources/app.asar";
+  const source = path.join(input.base, archive);
+  const packError = (cause: unknown) =>
+    new DesktopBuildArtifactCopyError({ from: source, to: input.stageRoot, cause });
+  const manifest = yield* decodeReleasePackageManifest(
+    yield* Effect.try({
+      try: () => extractFile(source, "package.json").toString("utf8"),
+      catch: packError,
+    }),
+  );
+  if (manifest.t3codeLocalShellKey !== input.shellKey) return false;
+  const tree = path.join(input.stageRoot, "repack");
+  const dist = path.join(input.stageRoot, "fast-dist");
+  const out = path.join(dist, "mac-arm64");
+  const app = path.join(out, input.product + ".app");
+  const client = "apps/server/dist/client";
+  yield* fs.makeDirectory(out, { recursive: true });
+  yield* runCommand(ChildProcess.make("cp", ["-cR", input.base, app]), {
+    label: "Clone verified local app",
+    verbose: false,
+  });
+  const dest = path.join(app, archive);
+  const unpacked = yield* Effect.try({
+    try: () => {
+      extractAll(source, tree);
+      return collectUnpackedAsarFiles(getRawHeader(source).header).filter(
+        (name) => !name.startsWith(client + "/"),
+      );
+    },
+    catch: packError,
+  });
+  const nativeDirs = [
+    ...new Set(unpacked.map((name) => name.match(/^node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0])),
+  ];
+  if (!nativeDirs.length || nativeDirs.includes(undefined)) return false;
+  yield* fs.remove(path.join(tree, client), { recursive: true });
+  yield* fs.copy(input.client, path.join(tree, client));
+  yield* fs.writeFileString(
+    path.join(tree, "package.json"),
+    yield* encodeJsonString({
+      ...manifest,
+      t3codeCommitHash: input.commitHash,
+    }),
+  );
+  const next = path.join(input.stageRoot, "next.asar");
+  yield* Effect.tryPromise({
+    try: () =>
+      createPackageWithOptions(tree, next, {
+        unpackDir: "{" + nativeDirs.join(",") + "}",
+        unpack: "**/" + MAC_CLIENT_UNPACK,
+        globOptions: { cwd: tree, ignore: ["**/.DS_Store", "**/*.map", "**/*.d.cts"] },
+      }),
+    catch: packError,
+  });
+  const { header, headerString } = yield* Effect.try({
+    try: () => getRawHeader(next),
+    catch: packError,
+  });
+  const rebuilt = collectUnpackedAsarFiles(header).filter((name) => !name.startsWith(client + "/"));
+  if (rebuilt.sort().join("\n") !== [...unpacked].sort().join("\n")) return false;
+  // Keep signed native helpers and their executable bits from the clone.
+  yield* fs.rename(next, dest);
+  const oldAssets = path.join(dest + ".unpacked", client);
+  const newAssets = path.join(next + ".unpacked", client);
+  yield* fs.remove(oldAssets, { recursive: true, force: true });
+  if (yield* fs.exists(newAssets)) {
+    yield* fs.makeDirectory(path.dirname(oldAssets), { recursive: true });
+    yield* fs.rename(newAssets, oldAssets);
+  }
+  const digest = NodeCrypto.createHash("sha256").update(headerString).digest("hex");
+  yield* runCommand(
+    ChildProcess.make("plutil", [
+      "-replace",
+      "ElectronAsarIntegrity.Resources/app\\.asar.hash",
+      "-string",
+      digest,
+      path.join(app, "Contents/Info.plist"),
+    ]),
+    { label: "Update local ASAR integrity", verbose: false },
+  );
+  yield* validateMacPackagedPayload({ stageDistDir: dist });
+  return true;
 });
 
 const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(function* (
@@ -4067,6 +4167,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     options.platform === "mac" &&
     (options.target === "zip" || options.target === "dir") &&
     (yield* Config.Boolean("T3CODE_DESKTOP_LOCAL_STORE").pipe(Config.withDefault(false)));
+  const localBase =
+    local &&
+    options.target === "dir" &&
+    options.arch === "arm64" &&
+    hostPlatform === "darwin" &&
+    !options.keepStage
+      ? yield* Config.String("T3CODE_DESKTOP_LOCAL_BASE").pipe(Config.withDefault(""))
+      : "";
+  let shellKey: string | undefined;
   const webDist = path.join(repoRoot, "apps/web/dist");
   const cacheDir = path.join(repoRoot, "node_modules/.cache");
   const cacheFile = path.join(cacheDir, "desktop-local.sha256");
@@ -4228,13 +4337,53 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       yield* fs.copy(webDist, client);
       yield* applyWebBrandAssets(webAssetBrand, client);
       yield* validateBundledClientAssets(client);
+      const keys = yield* outputKey;
       if (mode !== "reuse") {
         const after = yield* fingerprint;
         if (after?.native === inputs.native && after.web === inputs.web) {
           yield* Effect.gen(function* () {
             yield* fs.makeDirectory(cacheDir, { recursive: true });
-            yield* fs.writeFileString(cacheFile, (yield* outputKey).join("\n"));
+            yield* fs.writeFileString(cacheFile, keys.join("\n"));
           }).pipe(Effect.catch(() => Effect.logWarning("Could not save local build cache")));
+        }
+      }
+      if (localBase) {
+        const hash = NodeCrypto.createHash("sha256").update(keys.slice(0, 3).join("\n"));
+        hash.update(
+          yield* fs.readFile(
+            path.join(
+              repoRoot,
+              "native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor",
+            ),
+          ),
+        );
+        hash.update(
+          yield* fs.readFile(yield* Config.String("T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH")),
+        );
+        shellKey = hash.digest("hex");
+        if (mode !== "full") {
+          const reused = yield* repackLocalClient({
+            base: localBase,
+            shellKey,
+            client,
+            stageRoot,
+            commitHash,
+            product: resolveDesktopProductName(appVersion),
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Local repack failed", error).pipe(Effect.as(false)),
+            ),
+          );
+          if (reused) {
+            yield* copyDesktopBuildArtifacts(
+              path.join(stageRoot, "fast-dist"),
+              options.outputDir,
+              true,
+            );
+            yield* Effect.log("[desktop-artifact] Repacked client using verified local app.");
+            return;
+          }
+          yield* Effect.log("[desktop-artifact] Falling back to full packaging.");
         }
       }
     } else {
@@ -4350,6 +4499,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     version: appVersion,
     buildVersion: appVersion,
     t3codeCommitHash: commitHash,
+    ...(shellKey ? { t3codeLocalShellKey: shellKey } : {}),
     // Read by apps/desktop/src/preview/Passkeys.ts; must match the signed entitlements.
     ...(macWebAuthn ? { t3codeWebAuthn: macWebAuthn } : {}),
     private: true,

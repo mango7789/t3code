@@ -19,7 +19,7 @@ import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import { installDesktopIpcHandlers } from "../ipc/DesktopIpcHandlers.ts";
 import * as DesktopAppActivation from "./DesktopAppActivation.ts";
 import * as DesktopAppIdentity from "./DesktopAppIdentity.ts";
-import { removeMenuBarIcon, setMenuBarIcon } from "./DesktopMenuBarIcon.ts";
+import { saveMenuBarIconPosition, setMenuBarIcon } from "./DesktopMenuBarIcon.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
 import * as DesktopCustomFrontend from "./DesktopCustomFrontend.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
@@ -448,7 +448,10 @@ const startup = Effect.gen(function* () {
   yield* setKeepAwakeWhileOpen(Option.isSome(saved) && saved.value.keepAwakeWhileOpen);
   yield* Effect.addFinalizer(() => setKeepAwakeWhileOpen(false));
   yield* setMenuBarIcon(Option.isNone(saved) || saved.value.showMenuBarIcon);
-  yield* Effect.addFinalizer(() => removeMenuBarIcon);
+  if (environment.platform === "darwin") {
+    // Leave the status item installed until AppKit terminates the process.
+    yield* electronApp.on("before-quit", saveMenuBarIconPosition);
+  }
   if (environment.platform === "linux") {
     const selectedBackend = yield* safeStorage.selectedStorageBackend;
     yield* logStartupInfo("safe storage ready", {

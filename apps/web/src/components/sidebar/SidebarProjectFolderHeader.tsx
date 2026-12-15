@@ -148,19 +148,26 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
           className="pointer-events-none size-4 shrink-0"
         />
-        <span
-          className="min-w-0 flex-1 truncate sidebar-title font-medium text-sidebar-foreground/90"
-          dir={textDirection(group.displayName)}
-        >
-          {group.displayName}
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <span
+            className="truncate sidebar-title font-medium text-sidebar-foreground/90"
+            dir={textDirection(group.displayName)}
+          >
+            {group.displayName}
+          </span>
+          {group.pinned ? (
+            <SharedTooltipTrigger
+              render={<span className="inline-flex shrink-0" />}
+              label={gt`Pinned`}
+            >
+              <PinIcon
+                aria-label={gt`Pinned`}
+                role="img"
+                className="size-3 fill-current text-info"
+              />
+            </SharedTooltipTrigger>
+          ) : null}
         </span>
-        {group.pinned ? (
-          <PinIcon
-            aria-label={gt`Pinned`}
-            role="img"
-            className="size-3 shrink-0 text-sidebar-muted-foreground"
-          />
-        ) : null}
         {dot ? (
           <span className={cn("size-1.5 shrink-0 rounded-full", FOLDER_DOT_CLASS_NAME[dot])}>
             <span className="sr-only">{m(FOLDER_DOT_LABEL[dot])}</span>

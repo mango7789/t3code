@@ -55,6 +55,7 @@ def main():
                 sys.exit("Use a fresh release directory")
             env = dict(os.environ, T3CODE_DESKTOP_OUTPUT_DIR=str(directory),
                        T3CODE_DESKTOP_LOCAL_STORE="true", T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="true",
+                       T3CODE_DESKTOP_LOCAL_BASE=str(target),
                        T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH=str(speech),
                        RAYON_NUM_THREADS="3", GOMAXPROCS="3")
             sp.run(["node", "scripts/build-desktop-artifact.ts", "--platform", "mac",
