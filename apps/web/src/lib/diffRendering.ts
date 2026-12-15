@@ -197,6 +197,16 @@ export interface DiffLineStat {
   deletions: number;
 }
 
+export function turnPatchWithLines(patch: RenderablePatch | null): RenderablePatch | null {
+  if (patch?.kind !== "files") return patch;
+  const hasLines = (file: FileDiffMetadata) =>
+    file.hunks.some((hunk) => hunk.additionLines > 0 || hunk.deletionLines > 0);
+  const files = patch.files.filter(hasLines);
+  if (files.length === patch.files.length) return patch;
+  if (files.length === 0) return null;
+  return { ...patch, files, sourceFiles: patch.sourceFiles.filter(hasLines) };
+}
+
 export function recoveredDiffFiles(diff: string | undefined) {
   const patch = getRenderablePatch(diff, "restart-diff");
   if (patch?.kind !== "files") return [];
@@ -447,6 +457,7 @@ export function getRenderablePatchSections(
   sections: ReadonlyArray<{
     readonly key: string;
     readonly relativePath: string;
+    readonly includedPaths?: ReadonlySet<string>;
     readonly diff: string;
   }>,
   cacheScope = "diff-panel",
@@ -458,6 +469,7 @@ export function getRenderablePatchSections(
     const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options);
     if (patch === null) continue;
     if (patch.kind === "raw") {
+      if (sections.some((entry) => entry.includedPaths)) continue;
       return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };
     }
     const prefix = section.relativePath === "" ? "" : `${section.relativePath}/`;
@@ -469,8 +481,10 @@ export function getRenderablePatchSections(
             name: `${prefix}${file.name}`,
             ...(file.prevName === undefined ? {} : { prevName: `${prefix}${file.prevName}` }),
           };
-    files.push(...patch.files.map(inFolder));
-    sourceFiles.push(...patch.sourceFiles.map(inFolder));
+    const include = (file: FileDiffMetadata) =>
+      !section.includedPaths || section.includedPaths.has(resolveFileDiffPath(file));
+    files.push(...patch.files.filter(include).map(inFolder));
+    sourceFiles.push(...patch.sourceFiles.filter(include).map(inFolder));
   }
   return files.length === 0 ? null : { kind: "files", files, sourceFiles };
 }

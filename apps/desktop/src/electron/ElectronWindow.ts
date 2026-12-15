@@ -14,12 +14,72 @@ import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
 
+import { DISPLAY_INACTIVE_CHANNEL } from "../ipc/channels.ts";
+
 import {
   activateWindowsForeground,
   isWindowsShellHostedForeground,
   loadWindowsForegroundApi,
 } from "./WindowsForeground.ts";
 import { startWindowsForegroundFocusThread } from "./WindowsForegroundFocusThread.ts";
+
+// A display can sleep while Chromium still considers the document visible.
+// Waking the display does not imply that the user has unlocked the session.
+function observeMacDisplay(window: Electron.BrowserWindow) {
+  const { powerMonitor, systemPreferences } = Electron;
+  const contents = window.webContents;
+  let locked = powerMonitor.getSystemIdleState(1) === "locked";
+  let asleep = false;
+  let suspended = false;
+  const sync = () => {
+    if (!contents.isDestroyed()) {
+      contents.send(DISPLAY_INACTIVE_CHANNEL, locked || asleep || suspended);
+    }
+  };
+  const lock = () => {
+    locked = true;
+    sync();
+  };
+  const unlock = () => {
+    locked = false;
+    sync();
+  };
+  const suspend = () => {
+    suspended = true;
+    sync();
+  };
+  const resume = () => {
+    suspended = false;
+    sync();
+  };
+  const sleepId = systemPreferences.subscribeWorkspaceNotification(
+    "NSWorkspaceScreensDidSleepNotification",
+    () => {
+      asleep = true;
+      sync();
+    },
+  );
+  const wakeId = systemPreferences.subscribeWorkspaceNotification(
+    "NSWorkspaceScreensDidWakeNotification",
+    () => {
+      asleep = false;
+      sync();
+    },
+  );
+  powerMonitor.on("lock-screen", lock);
+  powerMonitor.on("unlock-screen", unlock);
+  powerMonitor.on("suspend", suspend);
+  powerMonitor.on("resume", resume);
+  contents.on("dom-ready", sync);
+  contents.once("destroyed", () => {
+    powerMonitor.off("lock-screen", lock);
+    powerMonitor.off("unlock-screen", unlock);
+    powerMonitor.off("suspend", suspend);
+    powerMonitor.off("resume", resume);
+    systemPreferences.unsubscribeWorkspaceNotification(sleepId);
+    systemPreferences.unsubscribeWorkspaceNotification(wakeId);
+  });
+}
 
 function windowsForegroundFocusTarget(window: Electron.BrowserWindow) {
   return {
@@ -244,6 +304,9 @@ export const make = Effect.gen(function* () {
       return Effect.try({
         try: () => {
           const window = new Electron.BrowserWindow(options);
+          if (platform === "darwin" && webPreferences?.preload && !behavior?.auxiliary) {
+            observeMacDisplay(window);
+          }
           if (behavior?.auxiliary === true) auxiliaryWindows.add(window);
           if (options.titleBarOverlay !== undefined && options.titleBarOverlay !== false) {
             titleBarOverlayWindows.add(window);

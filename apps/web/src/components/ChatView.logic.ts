@@ -13,7 +13,7 @@ import {
   deriveThreadRuntime,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { turnChanges } from "@t3tools/client-runtime/state/thread-repositories";
+import { turnLineChanges } from "../lib/turnFiles";
 import { COMPACT_COMMAND_PATTERN } from "@t3tools/client-runtime/state/context-window";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
@@ -302,7 +302,7 @@ export function resolveProactiveTurnDiffAction(input: {
       return "ignore";
     }
   }
-  const { totals } = turnChanges(input.checkpoint);
+  const { totals } = turnLineChanges(input.checkpoint);
   return totals.count >= 3 || totals.additions + totals.deletions >= 50 ? "open" : "ignore";
 }
 

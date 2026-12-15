@@ -67,7 +67,9 @@ const configuredHostedAppUrl = (() => {
   }
   return undefined;
 })();
-const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
+const localDesktop = process.env.T3CODE_DESKTOP_LOCAL_STORE === "true";
+const sourcemapEnv =
+  process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase() ?? (localDesktop ? "0" : undefined);
 
 // `vp run dev --share --built` rebuilds on every change. The license manifest
 // is about 2 s of each build, and nothing in that mode reads it.
@@ -427,7 +429,7 @@ export default defineConfig(({ command, mode }) => {
           }),
       tanstackRouter({ autoCodeSplitting: true }),
       // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
-      { ...gtCompiler(), apply: "build" },
+      localDesktop ? undefined : { ...gtCompiler(), apply: "build" },
       react({ compiler: true }),
       tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),
@@ -532,6 +534,7 @@ export default defineConfig(({ command, mode }) => {
       emptyOutDir: true,
       manifest: true,
       sourcemap: buildSourcemap,
+      reportCompressedSize: !localDesktop,
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         input: ["index.html", "epub-preview.html"],

@@ -343,6 +343,21 @@ describe("getRenderablePatchSections", () => {
       "",
     ].join("\n");
 
+  it("keeps only the attributed files from a shared repository in the turn panel", () => {
+    const parsed = getRenderablePatchSections([
+      {
+        key: "/work/api",
+        relativePath: "api",
+        diff: patch("mine.ts") + patch("other.ts"),
+        includedPaths: new Set(["mine.ts"]),
+      },
+    ]);
+    expect(parsed?.kind).toBe("files");
+    if (parsed?.kind !== "files") return;
+    expect(parsed.files.map(resolveFileDiffPath)).toEqual(["api/mine.ts"]);
+    expect(parsed.sourceFiles.map(resolveFileDiffPath)).toEqual(["api/mine.ts"]);
+  });
+
   it("names each repository's files from the shared folder and keeps equal paths apart", () => {
     const parsed = getRenderablePatchSections(
       [

@@ -1,4 +1,4 @@
-import { indexTurnEdits } from "../lib/turnFiles";
+import { attributedTurn, indexTurnEdits } from "../lib/turnFiles";
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -1999,7 +1999,7 @@ export default function ChatView(props: ChatViewProps) {
     panelAnimationsActive,
     panelAnimationDurationMs,
   );
-  const turnDiffSummaries = useThreadCheckpointSummaries(routeThreadDetailRef);
+  const checkpoints = useThreadCheckpointSummaries(routeThreadDetailRef);
   const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(serverProjection);
   const threadStartCheckpointAvailable = hasThreadStartCheckpoint(
     serverProjection,
@@ -2008,7 +2008,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const workspaceMutationId = deriveWorkspaceMutationId(
     serverVisibleTurnItems,
-    turnDiffSummaries.at(-1)?.completedAt ?? null,
+    checkpoints.at(-1)?.completedAt ?? null,
   );
 
   const gitStatusCwd = activeThread?.worktreePath ?? gitCwd;
@@ -2126,6 +2126,10 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
+  const turnEdits = indexTurnEdits(serverVisibleTurnItems, activeWorkspaceRoot);
+  const turnDiffSummaries = checkpoints.map((summary) =>
+    attributedTurn(summary, turnEdits.get(summary.runId)),
+  );
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
   const liveIsGitRepo = gitStatusQuery.data?.isRepo;
@@ -4196,7 +4200,7 @@ export default function ChatView(props: ChatViewProps) {
                   )}
                   runningRunId={activeRunningTurnId}
                   turnDiffSummaries={turnDiffSummaries}
-                  turnEdits={indexTurnEdits(serverVisibleTurnItems, activeWorkspaceRoot)}
+                  turnEdits={turnEdits}
                   diffRoot={
                     activeThreadWorktreePath ??
                     activeProject?.repositoryIdentity?.rootPath ??

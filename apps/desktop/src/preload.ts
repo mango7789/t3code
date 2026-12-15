@@ -49,6 +49,10 @@ try {
 const clientPlatform = process.platform;
 
 if (clientPlatform === "darwin") {
+  ipcRenderer.on(IpcChannels.DISPLAY_INACTIVE_CHANNEL, (_event, inactive: boolean) => {
+    document.documentElement?.toggleAttribute("data-display-inactive", inactive);
+  });
+
   // Native buttons ignore Chromium zoom; reserve native points even after reload.
   const syncWindowControlInset = () => {
     document.documentElement.style.setProperty(

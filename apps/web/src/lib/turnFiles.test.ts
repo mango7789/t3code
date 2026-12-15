@@ -1,9 +1,28 @@
 import { expect, it } from "vite-plus/test";
 import { parsePatch } from "diff";
-import { absoluteDiffPath, netFilePatch, indexTurnEdits, extraTurnFiles } from "./turnFiles";
+import {
+  absoluteDiffPath,
+  netFilePatch,
+  indexTurnEdits,
+  extraTurnFiles,
+  turnLineChanges,
+} from "./turnFiles";
 import * as DateTime from "effect/DateTime";
 import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
+
+it("excludes zero-line files without losing changes beyond a checkpoint prefix", () => {
+  const image = { path: "image.png", kind: "modified", additions: 0, deletions: 0 };
+  const text = { ...image, path: "main.ts", deletions: 2 };
+  const mixed = turnLineChanges({ files: [image, text] });
+  expect(mixed.rootFiles).toEqual([text]);
+  expect(mixed.totals).toEqual({ count: 1, additions: 0, deletions: 2 });
+  const prefix = { files: [image], filesTotal: { count: 3, additions: 0, deletions: 0 } };
+  expect(turnLineChanges(prefix).totals.count).toBe(0);
+  expect(
+    turnLineChanges({ ...prefix, filesTotal: { ...prefix.filesTotal, additions: 5 } }).totals.count,
+  ).toBe(2);
+});
 
 it("retains distinct absolute file identities when displaying a merged edit", () => {
   const path = "/home/me/.agents/AGENTS.md";

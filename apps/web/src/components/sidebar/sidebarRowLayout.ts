@@ -1,6 +1,16 @@
-import type { SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
+import {
+  resolveSidebarRowLayout,
+  type SidebarRowToken,
+} from "@t3tools/client-runtime/thread-row-layout";
 
 export * from "@t3tools/client-runtime/thread-row-layout";
+
+// The default Working card keeps status in the top slot even with time beside the title.
+export const WORKING_CARD_LAYOUT = resolveSidebarRowLayout({
+  top: ["projectIcon", "projectName", "spacer", "agents"],
+  middle: ["title", "time"],
+  hidden: ["environment", "branch", "terminals", "subagents", "pullRequest", "issues"],
+});
 
 const SHARED_TEXT_CLASS_NAME = "min-w-0 max-w-max basis-0 grow-[100]";
 

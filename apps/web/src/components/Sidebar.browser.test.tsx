@@ -25,7 +25,7 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
+import { resolveSidebarRowLayout, WORKING_CARD_LAYOUT } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -1186,7 +1186,10 @@ describe("sidebar thread card layout", () => {
         );
       }
       // The environment shows wherever the layout places it, as on main, even with one machine.
-      const resolved = resolveSidebarRowLayout(layout);
+      const resolved =
+        state === "working" && Object.keys(layout).length === 0
+          ? WORKING_CARD_LAYOUT
+          : resolveSidebarRowLayout(layout);
       const placesEnvironment = (["top", "middle", "bottom"] as const).some((line) =>
         resolved[line].some((token) => token.id === "environment"),
       );
@@ -1202,12 +1205,98 @@ describe("sidebar thread card layout", () => {
     }
   });
 
+  it("keeps Done in Working while reading the result and drops the shortcut on leaving", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarWorkingShelfEnabled: true,
+    });
+    const proj = project("t3code");
+    const done = makeThreadFixture({
+      environmentId: proj.environmentId,
+      id: ThreadId.make("done-reading"),
+      projectId: proj.id,
+      title: "Finished work",
+      lastVisitedAt: "2026-06-20T00:00:00.000Z",
+      runtime: null,
+      latestRun: {
+        runId: RunId.make("finished-run"),
+        status: "completed",
+        requestedAt: "2026-06-20T00:00:00.000Z",
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: "2026-06-20T00:05:00.000Z",
+        assistantMessageId: null,
+      },
+    });
+    const other = makeThreadFixture({
+      environmentId: proj.environmentId,
+      projectId: proj.id,
+      id: ThreadId.make("other-reading"),
+      title: "Other thread",
+    });
+    vi.mocked(useProjects).mockReturnValue([proj]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([done, other]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+    const view = () => (
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        </div>
+      </SidebarProvider>
+    );
+    await using screen = await render(view());
+    const toggle = screen.getByTestId("sidebar-working-shelf-toggle");
+    if (toggle.element().getAttribute("aria-expanded") !== "true") await userEvent.click(toggle);
+    const shortcut = () =>
+      screen.container.querySelector(
+        '[data-sidebar-section="working"][data-thread-item$="done-reading"]',
+      );
+    expect(shortcut()?.textContent).toContain("Done");
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(proj.environmentId, done.id),
+    });
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...done, lastVisitedAt: "2026-06-20T00:06:00.000Z" },
+      other,
+    ]);
+    await screen.rerender(view());
+    expect(shortcut()?.querySelector('[aria-current="page"]')).not.toBeNull();
+    expect(shortcut()?.textContent).toContain("Done");
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(proj.environmentId, other.id),
+    });
+    await screen.rerender(view());
+    expect(shortcut()).toBeNull();
+    expect(
+      screen.container.querySelector('[data-project-thread][data-thread-item$="done-reading"]'),
+    ).not.toBeNull();
+  });
+
   it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
-    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarWorkingShelfEnabled: true,
+      sidebarRowLayout: { middle: ["title", "subagents"] },
+    });
     const proj = project("t3code");
     const workingWithSubagents = makeThreadFixture({
       environmentId: proj.environmentId,
@@ -1286,20 +1375,33 @@ describe("sidebar thread card layout", () => {
       await userEvent.click(workingToggle);
     }
 
-    await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
-    await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
+    const projects = screen.getByTestId("sidebar-completed-shelf-toggle");
+    if (projects.element().getAttribute("aria-expanded") !== "true")
+      await userEvent.click(projects);
+    const folder = screen.container.querySelector<HTMLElement>(
+      '[data-testid="sidebar-project-folder"] [aria-expanded]',
+    )!;
+    if (folder.getAttribute("aria-expanded") === "false")
+      await userEvent.click(page.elementLocator(folder));
+    const projectRows = () => screen.container.querySelectorAll("[data-project-thread]");
+    expect(projectRows()).toHaveLength(2);
 
     const withBadgeRow = screen.container.querySelector<HTMLElement>(
-      '[data-thread-item$="thread-working-subagents"]',
+      '[data-sidebar-section="working"][data-thread-item$="thread-working-subagents"]',
     )!;
     const withoutBadgeRow = screen.container.querySelector<HTMLElement>(
-      '[data-thread-item$="thread-working-solo"]',
+      '[data-sidebar-section="working"][data-thread-item$="thread-working-solo"]',
     )!;
 
     const badge = withBadgeRow.querySelector('[role="img"][aria-label="4 subagents running"]');
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+
+    await userEvent.click(workingToggle);
+    expect(projectRows()).toHaveLength(2);
+    await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
+    await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
   });
 });
 

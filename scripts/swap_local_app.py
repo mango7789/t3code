@@ -38,18 +38,37 @@ def wait_for(active):
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("prepare", "swap"):
-        sys.exit("Usage: swap_local_app.py prepare|swap RELEASE_DIRECTORY")
+    if len(sys.argv) != 3 or sys.argv[1] not in ("build", "prepare", "swap"):
+        sys.exit("Usage: swap_local_app.py build|prepare|swap RELEASE_DIRECTORY")
     directory = Path(sys.argv[2]).resolve()
     slot = directory / "rollback" / target.name
     verify(target)
     if directory.stat().st_dev != target.stat().st_dev:
         sys.exit("Cross-volume exchange is unsupported")
-    if sys.argv[1] == "prepare":
-        archive, = directory.glob("T3-Code-*-arm64.zip")
-        sp.run(["unzip", "-tq", archive], check=True)
-        slot.parent.mkdir()
-        sp.run(["ditto", "-x", "-k", archive, slot.parent], check=True)
+    if sys.argv[1] in ("prepare", "build"):
+        if sys.argv[1] == "build":
+            root = Path(__file__).resolve().parents[1]
+            speech = target / "Contents/Resources/apple-speech/t3-apple-speech"
+            if not os.access(speech, os.X_OK):
+                raise FileNotFoundError(speech)
+            if (directory / "mac-arm64").exists() or slot.parent.exists():
+                sys.exit("Use a fresh release directory")
+            env = dict(os.environ, T3CODE_DESKTOP_OUTPUT_DIR=str(directory),
+                       T3CODE_DESKTOP_LOCAL_STORE="true", T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="true",
+                       T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH=str(speech),
+                       RAYON_NUM_THREADS="3", GOMAXPROCS="3")
+            sp.run(["node", "scripts/build-desktop-artifact.ts", "--platform", "mac",
+                    "--target", "dir", "--arch", "arm64"], cwd=root, env=env, check=True)
+            source = directory / "mac-arm64" / target.name
+            if source.resolve() != source or not (source / "Contents/Resources/app.asar").is_file():
+                raise ValueError(source)
+            slot.parent.mkdir()
+            source.rename(slot)
+        else:
+            archive, = directory.glob("T3-Code-*-arm64.zip")
+            sp.run(["unzip", "-tq", archive], check=True)
+            slot.parent.mkdir()
+            sp.run(["ditto", "-x", "-k", archive, slot.parent], check=True)
         if slot.is_symlink() or not (slot / "Contents/Resources/app.asar").is_file():
             raise ValueError(slot)
         sp.run(["xattr", "-cr", slot], check=True)

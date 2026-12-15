@@ -9,7 +9,6 @@ const tones = {
 } as const;
 
 const shelfTones = {
-  working: "border-sidebar-border/70 bg-info/10 text-info-foreground hover:bg-info/15",
   completed: "border-sidebar-border/70 bg-success/10 text-success-foreground hover:bg-success/15",
   neutral:
     "border-sidebar-border/70 bg-sidebar-foreground/5 text-sidebar-foreground hover:bg-sidebar-row-hover",
@@ -31,12 +30,29 @@ export function CollapsibleSectionHeader({
 }: Omit<ComponentProps<"button">, "className" | "style" | "aria-expanded"> & {
   expanded: boolean;
   tone?: keyof typeof tones;
-  variant?: "default" | "panel" | "shelf";
+  variant?: "default" | "panel" | "shelf" | "plain";
   connected?: boolean;
   shelfTone?: keyof typeof shelfTones;
   leading?: ReactNode;
   accessory?: ReactNode;
 }) {
+  if (variant === "plain") {
+    return (
+      <button
+        {...buttonProps}
+        type="button"
+        aria-expanded={expanded}
+        className="flex h-8 w-full cursor-pointer items-center gap-1 rounded-md px-(--sidebar-row-content-inset) text-left text-xs font-medium text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 aria-[current=location]:bg-sidebar-row-active aria-[current=location]:text-sidebar-foreground"
+      >
+        <span className="min-w-0 truncate">{children}</span>
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3 shrink-0 transition-transform", !expanded && "-rotate-90")}
+        />
+        <span className="ms-auto text-2xs tabular-nums">{accessory}</span>
+      </button>
+    );
+  }
   const joinsList = connected || shelfTone === "neutral" || shelfTone === "completed";
   const isShelf = variant === "shelf";
   return (

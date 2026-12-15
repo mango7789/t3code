@@ -1,6 +1,12 @@
 import { useCheckpointDiff } from "../../state/queries";
 import { recoveredDiffFiles } from "../../lib/diffRendering";
-import { absoluteDiffPath, extraTurnFiles, shortDiffPath } from "../../lib/turnFiles";
+import {
+  absoluteDiffPath,
+  extraTurnFiles,
+  shortDiffPath,
+  hasLineChanges,
+  turnLineChanges,
+} from "../../lib/turnFiles";
 import { useRecordedEdits } from "../../state/recordedEdits";
 import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
 import { parseSshFileHref } from "../../markdown-links";
@@ -20,7 +26,7 @@ import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { type ChatMessage, type TurnDiffSummary } from "../../types";
 import ChatMarkdown from "../ChatMarkdown";
-import { turnChanges, repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
+import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
@@ -305,7 +311,7 @@ function TurnChangesContent({
         Array.from(extras.values()).every((history) => history.length <= 4)),
   );
   if (!threadRef) return null;
-  const { rootFiles, repositories, totals } = turnChanges(summary ?? { files: [] });
+  const { rootFiles, repositories, totals } = turnLineChanges(summary ?? { files: [] });
   let additions = totals.additions,
     deletions = totals.deletions,
     complete = true;
@@ -315,6 +321,7 @@ function TurnChangesContent({
     if (patch?.patch === "") continue;
     const stats = patch ?? (edits.length === 1 ? edits[0]?.stats : undefined);
     if (stats) {
+      if (!hasLineChanges(stats)) continue;
       additions += stats.additions;
       deletions += stats.deletions;
     } else complete = false;
@@ -399,7 +406,8 @@ function TurnChangesContent({
           {supplemental.map(({ path, stats, previewOnly }) =>
             previewOnly ? <RemoteWrite key={path} path={path} /> : fileRow(path, path, stats),
           )}
-          {summary?.filesTotal || repositories.some((repo) => repo.filesTotal) ? (
+          {(summary?.filesTotal && hasLineChanges(summary.filesTotal)) ||
+          repositories.some((repo) => repo.filesTotal) ? (
             <Button variant="ghost" size="xs" onClick={() => open()}>{gt`Show more`}</Button>
           ) : null}
         </div>

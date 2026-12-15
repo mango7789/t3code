@@ -1,3 +1,7 @@
+import {
+  turnChanges,
+  type TurnChangesSource,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
 import { sshCommandHost } from "@t3tools/client-runtime/work-log/command-label";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
@@ -133,6 +137,47 @@ export function indexTurnEdits(items: readonly ThreadStructureVisibleTurnItem[],
     runs.set(item.runId, edits);
   }
   return runs;
+}
+
+// Linked repositories are snapshotted even for unrelated turns in the parent
+// folder. Only credit their files when this run recorded a write to that path.
+export function attributedTurn(
+  summary: TurnDiffSummary,
+  edits: readonly TurnEdit[] | undefined,
+): TurnDiffSummary {
+  if (!summary.repositories?.length) return summary;
+  const written = new Set(edits?.flatMap((edit) => edit.paths));
+  const { repositories, ...root } = summary;
+  const matched = repositories.flatMap((repo) => {
+    if (repo.relativePath === "" || repo.relativePath === ".") return [repo];
+    const files = repo.files.filter((file) => written.has(absoluteDiffPath(file.path, repo.cwd)));
+    if (!files.length) return [];
+    const { filesTotal: _allFiles, ...scope } = repo;
+    return [{ ...scope, files }];
+  });
+  return matched.length ? { ...root, repositories: matched } : root;
+}
+
+export function hasLineChanges(stats: { additions: number; deletions: number }) {
+  return stats.additions !== 0 || stats.deletions !== 0;
+}
+
+// Keep the full checkpoint for edit deduplication. Only the displayed list is filtered.
+function withLineChanges<T extends TurnChangesSource>(list: T): T {
+  const files = list.files.filter(hasLineChanges);
+  const total = list.filesTotal;
+  if (!total) return { ...list, files };
+  // A truncated checkpoint only identifies the zero-line files in its visible prefix.
+  const count = hasLineChanges(total) ? total.count - (list.files.length - files.length) : 0;
+  return { ...list, files, filesTotal: { ...total, count } };
+}
+
+export function turnLineChanges(turn: TurnChangesSource) {
+  const root = withLineChanges(turn);
+  const repositories = turn.repositories
+    ?.map(withLineChanges)
+    .filter((repo) => (repo.filesTotal?.count ?? repo.files.length) > 0);
+  return turnChanges({ ...root, repositories });
 }
 
 export function extraTurnFiles(

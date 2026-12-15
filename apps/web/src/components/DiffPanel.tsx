@@ -1,4 +1,10 @@
-import { absoluteDiffPath, extraTurnFiles, indexTurnEdits, shortDiffPath } from "../lib/turnFiles";
+import {
+  absoluteDiffPath,
+  attributedTurn,
+  extraTurnFiles,
+  indexTurnEdits,
+  shortDiffPath,
+} from "../lib/turnFiles";
 import { useRecordedEdits } from "../state/recordedEdits";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -76,6 +82,7 @@ import {
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,
+  turnPatchWithLines,
   recoveredDiffFiles,
   useDiffThemeName,
   resolveFileDiffPath,
@@ -575,11 +582,8 @@ export default function DiffPanel({
   const selectedFilePath = diffSelection.kind === "turn" ? (diffSelection.filePath ?? null) : null;
   const selectedFileRevealRequestId =
     diffSelection.kind === "turn" ? diffSelection.revealRequestId : 0;
-  const selectedTurn =
-    selectedRunId === null
-      ? undefined
-      : (orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId) ??
-        (turnEdits?.length ? undefined : orderedTurnDiffSummaries[0]));
+  const checkpoint = orderedTurnDiffSummaries.find((summary) => summary.runId === selectedRunId);
+  const selectedTurn = checkpoint && attributedTurn(checkpoint, turnEdits);
   const selectedCheckpointTurnCount = selectedTurn?.checkpointTurnCount;
   const reviewSectionId = toolCallSelection
     ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
@@ -810,7 +814,15 @@ export default function DiffPanel({
       : null;
   const turnSections =
     selectedTurn && checkpointDiffData
-      ? turnDiffSections(checkpointDiffData, threadFolderName)
+      ? turnDiffSections(checkpointDiffData, threadFolderName).flatMap((section) => {
+          if (section.repositoryPath === null) return [section];
+          const repo = selectedTurn.repositories?.find(
+            (entry) => entry.repositoryPath === section.repositoryPath,
+          );
+          if (!repo) return [];
+          if (repo.relativePath === "" || repo.relativePath === ".") return [section];
+          return [{ ...section, includedPaths: new Set(repo.files.map((file) => file.path)) }];
+        })
       : NO_TURN_DIFF_SECTIONS;
   // Sections only matter when a repository changed; otherwise the turn has its one patch.
   const repositorySections = turnSections.some((section) => section.repositoryPath !== null)
@@ -887,7 +899,7 @@ export default function DiffPanel({
     selectedGitSource.files?.length
       ? selectedGitSource
       : null;
-  const renderablePatch =
+  const parsedPatch =
     shownSections.length > 0
       ? getRenderablePatchSections(shownSections, `diff-panel:${resolvedTheme}`)
       : getRenderablePatch(
@@ -899,6 +911,8 @@ export default function DiffPanel({
           },
           messages,
         );
+  const renderablePatch =
+    selectedRunId && !isSelectedPatchTruncated ? turnPatchWithLines(parsedPatch) : parsedPatch;
   const recordedToolCallFileCount =
     toolCallSelection && toolCallItem?.type === "file_change"
       ? (toolCallItem.changes?.length ?? 0)
@@ -2029,7 +2043,7 @@ export default function DiffPanel({
               ) : (
                 <div className="flex h-full items-center justify-center px-3 py-2 text-xs text-muted-foreground/70">
                   <p>
-                    {hasNoNetChanges
+                    {hasNoNetChanges || (parsedPatch?.kind === "files" && !renderablePatch)
                       ? gt`No net changes in this selection.`
                       : gt`No patch available for this selection.`}
                   </p>

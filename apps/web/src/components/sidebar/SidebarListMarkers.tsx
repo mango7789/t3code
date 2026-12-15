@@ -3,7 +3,6 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { type ReactNode, useLayoutEffect } from "react";
 import { cn } from "~/lib/utils";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import {
   animateSidebarLayoutChanges,
   sidebarMarkerId,
@@ -127,18 +126,12 @@ export function SidebarSectionHeader(props: {
       : props.marker === "snoozed-header"
         ? "snoozed"
         : "settled";
-  const dotClass =
-    shelf === "working"
-      ? "bg-info motion-safe:visible-animate-pulse"
-      : shelf === "snoozed"
-        ? "bg-warning"
-        : "bg-sidebar-muted-foreground/60";
+  const working = shelf === "working";
+  const dotClass = shelf === "snoozed" ? "bg-warning" : "bg-sidebar-muted-foreground/60";
   const badgeClass =
-    shelf === "working"
-      ? "bg-info/12 text-info-foreground"
-      : shelf === "snoozed"
-        ? "bg-warning/15 text-warning-foreground"
-        : "bg-sidebar-foreground/10 text-sidebar-foreground/75";
+    shelf === "snoozed"
+      ? "bg-warning/15 text-warning-foreground"
+      : "bg-sidebar-foreground/10 text-sidebar-foreground/75";
   return (
     <SortableSidebarMarker
       marker={props.marker}
@@ -157,26 +150,24 @@ export function SidebarSectionHeader(props: {
         expanded={props.toggle.expanded}
         aria-current={props.toggle.containsCurrent ? "location" : undefined}
         connected={shelf !== "snoozed" && props.count > 0}
-        variant="shelf"
-        shelfTone={shelf}
+        variant={working ? "plain" : "shelf"}
+        shelfTone={working ? "neutral" : shelf}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        leading={
-          <span
-            aria-hidden
-            ref={shelf === "working" ? observeVisibleAnimation : undefined}
-            className={cn("size-2 shrink-0 rounded-full", dotClass)}
-          />
-        }
+        leading={<span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotClass)} />}
         accessory={
-          <span
-            className={cn(
-              "rounded-full px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none",
-              badgeClass,
-            )}
-          >
-            {props.count}
-          </span>
+          working ? (
+            props.count
+          ) : (
+            <span
+              className={cn(
+                "rounded-full px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none",
+                badgeClass,
+              )}
+            >
+              {props.count}
+            </span>
+          )
         }
       >
         {props.label}

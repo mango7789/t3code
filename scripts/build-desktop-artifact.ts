@@ -985,6 +985,7 @@ interface StagePackageJson {
 export const STAGE_INSTALL_ARGS = ["install", "--prod"] as const;
 export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
 export const DESKTOP_FILE_EXCLUSIONS = [
+  "!patches/**/*",
   // Cursor walks from argv[1] to platform assets; helpers and native addons need real paths outside ASAR.
   "!**/node_modules/@cursor/sdk-*/**/*",
   "!apps/desktop/prod-resources/cursor-sdk",
@@ -1025,7 +1026,14 @@ export function resolveMacFileExclusions(arch?: typeof BuildArch.Type) {
   }
 
   const unusedArch = arch === "arm64" ? "x64" : "arm64";
-  return [...MAC_FILE_EXCLUSIONS, `!**/node_modules/**/prebuilds/darwin-${unusedArch}/**/*`];
+  return [
+    ...MAC_FILE_EXCLUSIONS,
+    `!**/node_modules/**/prebuilds/darwin-${unusedArch}/**/*`,
+    // 1.31.1 ships two identical files. The arm64 binding loads libonnxruntime.1.dylib.
+    ...(arch === "arm64"
+      ? ["!**/node_modules/onnxruntime-node/bin/napi-v6/darwin/arm64/libonnxruntime.1.31.1.dylib"]
+      : []),
+  ];
 }
 // Large ASAR sidecars avoid NSIS extracting thousands of loose files during installs and updates.
 export const WINDOWS_SERVER_ASAR_RESOURCE = "server.asar";
@@ -3852,7 +3860,12 @@ const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
     .filter(
       ([key]) =>
         /^(VITE_|T3CODE_|GITHUB_|VERCEL_|CLERK_|NODE_|SENTRY_)/.test(key) &&
-        key !== "T3CODE_DESKTOP_OUTPUT_DIR",
+        ![
+          "T3CODE_DESKTOP_OUTPUT_DIR",
+          "T3CODE_THREAD_ID",
+          "T3CODE_DESKTOP_HOST_SCOPE",
+          "T3CODE_CLI_PATH",
+        ].includes(key),
     )
     .sort(([a], [b]) => a.localeCompare(b));
   const native = NodeCrypto.createHash("sha256").update(
@@ -3999,7 +4012,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     !options.skipBuild &&
     !options.signed &&
     options.platform === "mac" &&
-    options.target === "zip" &&
+    (options.target === "zip" || options.target === "dir") &&
     (yield* Config.Boolean("T3CODE_DESKTOP_LOCAL_STORE").pipe(Config.withDefault(false)));
   const webDist = path.join(repoRoot, "apps/web/dist");
   const cacheDir = path.join(repoRoot, "node_modules/.cache");

@@ -79,7 +79,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
       data-sidebar-folder=""
       data-testid="sidebar-project-folder"
       data-sidebar-section="active"
-      className="group/project-folder relative mt-2 list-none first:mt-0"
+      className="group/project-folder relative list-none [&~[data-sidebar-folder]]:mt-2"
     >
       <button
         type="button"
