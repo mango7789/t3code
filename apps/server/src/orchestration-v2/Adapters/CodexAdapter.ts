@@ -9962,7 +9962,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               }
               yield* startNativeTurn(
                 turnInput,
-                !continuation
+                turnInput.resume !== true
                   ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
                   : [],
                 continuesRestartGoal,
