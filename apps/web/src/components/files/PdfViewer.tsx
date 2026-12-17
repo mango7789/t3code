@@ -787,9 +787,9 @@ export default function PdfViewer(props: {
       clearTimeout(timer);
     };
   }, [pdf, query]);
-  const nextMatch = () => {
+  const moveMatch = (direction: -1 | 1) => {
     if (!matches.length) return;
-    const next = (match + 1) % matches.length;
+    const next = (match + direction + matches.length) % matches.length;
     setMatch(next);
     showPage(matches[next]!);
   };
@@ -944,7 +944,7 @@ export default function PdfViewer(props: {
                     return;
                   event.preventDefault();
                   event.stopPropagation();
-                  nextMatch();
+                  moveMatch(event.shiftKey ? -1 : 1);
                 }}
               />
               <InputGroupAddon align="inline-end" inset="pill">
@@ -961,7 +961,7 @@ export default function PdfViewer(props: {
                     variant="ghost"
                     aria-label={gt`Next matching page`}
                     disabled={!matches.length}
-                    onClick={nextMatch}
+                    onClick={() => moveMatch(1)}
                   >
                     <ChevronDownIcon />
                   </Button>
