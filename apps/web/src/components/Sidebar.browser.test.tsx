@@ -1342,7 +1342,7 @@ describe("sidebar thread card layout", () => {
     ).not.toBeNull();
   });
 
-  it("shows the running subagents badge on a Working thread with no pending background tasks", async () => {
+  it("keeps running subagents in Working while folding local and remote children under their parent", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
     const previousSettings = getClientSettings();
@@ -1402,10 +1402,45 @@ describe("sidebar thread card layout", () => {
       pendingBackgroundTasks: [],
     });
 
-    vi.mocked(useProjects).mockReturnValue([proj]);
+    const remoteId = EnvironmentId.make("remote");
+    const remoteProject = {
+      ...project("remote-project"),
+      title: proj.title,
+      environmentId: remoteId,
+    };
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: proj.environmentId, label: "Mac" },
+      { environmentId: remoteId, label: "VPS" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    const remoteChild = {
+      ...workingWithoutSubagents,
+      environmentId: remoteId,
+      projectId: remoteProject.id,
+      title: "Check build",
+      delegatedFrom: {
+        environmentId: proj.environmentId,
+        threadId: workingWithSubagents.id,
+        title: workingWithSubagents.title,
+      },
+    };
+    const localChild = {
+      ...workingWithoutSubagents,
+      id: ThreadId.make("local-child"),
+      title: "Review types",
+      runtime: null,
+      latestRun: null,
+      lineage: {
+        parentThreadId: workingWithSubagents.id,
+        rootThreadId: workingWithSubagents.id,
+        relationshipToParent: "subagent" as const,
+      },
+    };
+    vi.mocked(useProjects).mockReturnValue([proj, remoteProject]);
     vi.mocked(useQuietThreadShells).mockReturnValue([
+      remoteChild,
+      localChild,
       workingWithSubagents,
-      workingWithoutSubagents,
     ]);
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
@@ -1418,14 +1453,15 @@ describe("sidebar thread card layout", () => {
       routeThreadRef: null,
     });
 
-    await using screen = await render(
+    const view = () => (
       <SidebarProvider>
         <div className="flex w-64 min-w-0 flex-col overflow-hidden">
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
         </div>
-      </SidebarProvider>,
+      </SidebarProvider>
     );
 
+    await using screen = await render(view());
     const workingToggle = screen.getByRole("button", { name: /^Working\s*2$/ });
     if (workingToggle.element().getAttribute("aria-expanded") !== "true") {
       await userEvent.click(workingToggle);
@@ -1439,8 +1475,9 @@ describe("sidebar thread card layout", () => {
     )!;
     if (folder.getAttribute("aria-expanded") === "false")
       await userEvent.click(page.elementLocator(folder));
-    const projectRows = () => screen.container.querySelectorAll("[data-project-thread]");
-    expect(projectRows()).toHaveLength(2);
+    const projectRows = () =>
+      screen.container.querySelectorAll("[data-project-thread][data-thread-item]");
+    expect(projectRows()).toHaveLength(3);
 
     const withBadgeRow = screen.container.querySelector<HTMLElement>(
       '[data-sidebar-section="working"][data-thread-item$="thread-working-subagents"]',
@@ -1454,10 +1491,30 @@ describe("sidebar thread card layout", () => {
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
 
+    expect(
+      screen.container.querySelectorAll('[data-testid="sidebar-project-folder"]'),
+    ).toHaveLength(1);
+    expect(projectRows()[0]?.textContent).toContain(workingWithSubagents.title);
+    expect(withoutBadgeRow.textContent).toContain("VPS");
+    const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
+    const parent = page.elementLocator(projectRows()[0]!.querySelector("[data-sidebar-row]")!);
+    await userEvent.click(parent);
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(projectRows()).toHaveLength(3);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(proj.environmentId, workingWithSubagents.id),
+    });
+    await screen.rerender(view());
+    await userEvent.click(parent);
+    expect(projectRows()).toHaveLength(1);
+    expect(withoutBadgeRow.isConnected).toBe(true);
+    await userEvent.click(parent);
+    expect(navigate).toHaveBeenCalledOnce();
     await userEvent.click(workingToggle);
-    expect(projectRows()).toHaveLength(2);
+    expect(projectRows()).toHaveLength(3);
     await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
-    await expect.element(screen.getByText(workingWithoutSubagents.title)).toBeVisible();
+    await expect.element(screen.getByText(remoteChild.title)).toBeVisible();
   });
 });
 

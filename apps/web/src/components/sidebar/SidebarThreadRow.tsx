@@ -56,6 +56,7 @@ import {
   CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
+  CornerDownRightIcon,
   FolderGit2Icon,
   GitBranchIcon,
   PinIcon,
@@ -967,6 +968,9 @@ export function ThreadTopStatusLabel(props: {
 }
 
 type SidebarThreadRowProps = {
+  familyDepth?: number | undefined;
+  familyExpanded?: boolean | undefined;
+  onToggleFamily?: (key: string) => void;
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "outline" is a row under a thread group.
@@ -1015,7 +1019,7 @@ type SidebarThreadRowProps = {
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
-  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
+  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef, hasChildren: boolean) => void;
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
   onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
   onRenameTitleChange: (title: string) => void;
@@ -1277,7 +1281,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
   const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef);
+    onThreadClick(event, threadRef, props.familyExpanded !== undefined);
   };
   const wokeAt = isWoke ? props.wokeAt : null;
   const handleDismissWoke = wokeAt === null ? null : () => onAcknowledgeWoke(threadRef, wokeAt);
@@ -1298,6 +1302,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
+    if (props.familyExpanded !== undefined && props.isRouteThread) {
+      props.onToggleFamily?.(threadKey);
+      return;
+    }
+    if (props.familyExpanded === false) props.onToggleFamily?.(threadKey);
     onThreadActivate(threadRef);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
@@ -1486,6 +1495,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     (["top", "middle", "bottom"] as const).some((line) =>
       props.layout[line].some((token) => token.id === "title" && token.form === "wrap"),
     );
+  const isAgent =
+    thread.lineage.relationshipToParent === "subagent" || thread.delegatedFrom != null;
   const title = isRenaming ? (
     <ThreadRenameInput
       title={renamingTitle}
@@ -1505,6 +1516,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       className={cn(
         "min-w-0 text-start sidebar-title leading-5 transition-opacity motion-reduce:transition-none",
         sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+        isAgent && variant === "folder" && "min-w-0",
         shouldRecede ? "font-normal" : "font-medium",
         isRegeneratingTitle
           ? "relative truncate text-muted-foreground"
@@ -1715,6 +1727,34 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <MiddleTruncate value={checkoutThread.branch} showTitle={false} />
   ) : null;
   const workingCard = props.layout === WORKING_CARD_LAYOUT;
+  const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+  const agentMarker = isAgent ? (
+    <span
+      className="flex min-w-0 max-w-[32%] items-center gap-1 text-muted-foreground sidebar-meta"
+      aria-label={gt`Subagents`}
+    >
+      {variant === "folder" && props.familyDepth ? (
+        <CornerDownRightIcon
+          aria-hidden
+          strokeWidth={2.5}
+          className="-ms-0.5 size-3 shrink-0 text-sidebar-foreground/80"
+        />
+      ) : (
+        <BotIcon aria-hidden className="size-3.5" />
+      )}
+      {thread.delegatedFrom &&
+      environmentLabel &&
+      (variant === "folder" || !shows("environment")) ? (
+        <SharedTooltipTrigger
+          render={<span className="max-w-14 truncate" />}
+          side="top"
+          label={environmentLabel}
+        >
+          {environmentLabel}
+        </SharedTooltipTrigger>
+      ) : null}
+    </span>
+  ) : null;
   const providerIcon = (
     <SidebarProviderStack
       thread={thread}
@@ -1901,6 +1941,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            {agentMarker}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -2026,7 +2067,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     titleLine,
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
-  const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
 
   if (variant !== "card") {
     const outline = variant === "outline";
@@ -2105,6 +2145,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               ref={rowRef}
               role="button"
               tabIndex={0}
+              style={
+                compact && props.familyDepth
+                  ? { paddingInlineStart: `calc(1rem + ${(props.familyDepth - 1) * 16}px)` }
+                  : undefined
+              }
+              aria-expanded={props.familyExpanded}
               data-sidebar-row={props.navigationKey ?? threadKey}
               data-sidebar-parent={props.navigationParent}
               aria-label={accessibility.label}
@@ -2157,6 +2203,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline ? projectFavicon : null}
             {compact ? null : draftIndicator}
+            {agentMarker}
             {title}
             {compact && status === "working" ? (
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />

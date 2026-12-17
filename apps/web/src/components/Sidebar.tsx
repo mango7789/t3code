@@ -443,7 +443,7 @@ interface SidebarThreadPartitionInput {
   readonly optimisticDrop: SidebarOptimisticDrop | null;
   readonly workingShelfEnabled: boolean;
   /** Boring mode: folders list active threads by the user's latest message. */
-  readonly sortActiveBySend: boolean;
+  readonly projectMode: boolean;
   // Snooze wakes, the queued-turn grace and the Working shelf's exit grace depend
   // on the clock, so the minute tick, the precise snooze-wake tick and the inbox
   // tracker's expiry version are inputs: a new key repartitions.
@@ -520,7 +520,85 @@ function completedPage(
 }
 
 // Separate hooks cache maps independently of later Sidebar hooks and preserve dnd-kit inputs.
+// Placement follows the parent. Keep the child's own environment and project for all actions.
+function sidebarFamilies(threads: readonly EnvironmentThreadShell[]) {
+  const byKey = new Map<string, EnvironmentThreadShell>();
+  const parents = new Map<string, string>();
+  for (const thread of threads) {
+    if (thread.archivedAt !== null || thread.lineage.sideChat || thread.lineage.workflowStep)
+      continue;
+    const key = threadShellKey(thread);
+    byKey.set(key, thread);
+    const parent =
+      thread.delegatedFrom ??
+      (thread.lineage.relationshipToParent === "subagent" && thread.lineage.parentThreadId
+        ? scopeThreadRef(thread.environmentId, thread.lineage.parentThreadId)
+        : null);
+    if (parent) parents.set(key, scopedThreadKey(parent));
+  }
+  const roots = new Map<string, EnvironmentThreadShell>();
+  for (const key of parents.keys()) {
+    const visited = new Set<string>();
+    let current = key;
+    while (parents.has(current)) {
+      const next = parents.get(current)!;
+      if (!byKey.has(next) || visited.has(next)) {
+        parents.delete(current);
+        break;
+      }
+      visited.add(current);
+      current = next;
+    }
+    roots.set(key, byKey.get(current)!);
+  }
+  return { parents, roots };
+}
+
+function projectThreadTree(
+  threads: readonly EnvironmentThreadShell[],
+  families: ReturnType<typeof sidebarFamilies> | null,
+  folded: ReadonlySet<string>,
+) {
+  const children = new Map<string, EnvironmentThreadShell[]>();
+
+  const roots: EnvironmentThreadShell[] = [];
+  const listed = new Set(threads.map(threadShellKey));
+  for (const thread of threads) {
+    const parent = families?.parents.get(threadShellKey(thread));
+    if (!parent || !listed.has(parent)) roots.push(thread);
+    else {
+      const siblings = children.get(parent) ?? [];
+      siblings.push(thread);
+      children.set(parent, siblings);
+    }
+  }
+  function expand(page: readonly EnvironmentThreadShell[]) {
+    const result: EnvironmentThreadShell[] = [];
+    function visit(thread: EnvironmentThreadShell) {
+      result.push(thread);
+      const key = threadShellKey(thread);
+
+      if (!folded.has(key)) {
+        for (const child of children.get(key) ?? []) visit(child);
+      }
+    }
+    for (const root of page) visit(root);
+    return result;
+  }
+  function depthOf(key: string) {
+    let parent = families?.parents.get(key);
+    let depth = 0;
+    while (parent && listed.has(parent) && depth < 3) {
+      depth++;
+      parent = families?.parents.get(parent);
+    }
+    return depth;
+  }
+  return { roots, children, depthOf, expand };
+}
+
 function useSidebarThreads(input: {
+  readonly families: ReturnType<typeof sidebarFamilies> | null;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
@@ -605,15 +683,30 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
+  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleFamily = useStableCallback((key: string) => {
+    setFolded((previous) => {
+      const next = new Set(previous);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+  });
+  const families = input.families;
   const partition = partitionSidebarThreads({
-    threads,
-    scopedProjectKeys,
+    threads:
+      families && scopedProjectKeys
+        ? threads.filter((thread) => {
+            const owner = families.roots.get(threadShellKey(thread)) ?? thread;
+            return scopedProjectKeys.has(`${owner.environmentId}:${owner.projectId}`);
+          })
+        : threads,
+    scopedProjectKeys: families ? null : scopedProjectKeys,
     delegatedUnderParent,
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
     workingShelfEnabled,
-    sortActiveBySend: folderGroups !== null,
+    projectMode: folderGroups !== null,
     clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
@@ -683,12 +776,20 @@ function useSidebarThreads(input: {
     folderGroups === null && completedShelfExpanded
       ? completedThreads.length - renderedCompletedThreads.length
       : 0;
+  const tree = projectThreadTree(folderGroups ? completedThreads : EMPTY_THREADS, families, folded);
+  const root = routeRowThreadKey && families?.roots.get(routeRowThreadKey);
+  const folderRoute = root ? scopeThreadRef(root.environmentId, root.id) : completedRoute;
   const projectFolders =
     folderGroups === null
       ? null
       : !completedShelfExpanded && completedThreads.length > 0
         ? []
-        : groupSidebarThreadsByProject(folderGroups, completedThreads, keepEmpty).map((folder) => {
+        : groupSidebarThreadsByProject(
+            folderGroups,
+            tree.roots,
+            keepEmpty,
+            (thread) => families?.roots.get(threadShellKey(thread)) ?? thread,
+          ).map((folder) => {
             const collapsed = !resolveProjectExpanded(
               projectExpandedById,
               sidebarFolderExpansionKeys(folder.group),
@@ -698,11 +799,11 @@ function useSidebarThreads(input: {
                 group: folder.group,
                 collapsed,
                 containsCurrent:
-                  completedRoute !== null &&
+                  folderRoute !== null &&
                   folder.threads.some(
                     (thread) =>
-                      thread.id === completedRoute.threadId &&
-                      thread.environmentId === completedRoute.environmentId,
+                      thread.id === folderRoute.threadId &&
+                      thread.environmentId === folderRoute.environmentId,
                   ),
                 threads: EMPTY_THREADS,
                 hiddenThreads: folder.threads,
@@ -711,7 +812,7 @@ function useSidebarThreads(input: {
             }
             const showAll = showAllFolderKeys.has(folder.group.projectKey);
             const previewCount = COMPLETED_SHELF_INITIAL_COUNT;
-            const preview = completedPage(folder.threads, previewCount, completedRoute);
+            const preview = completedPage(folder.threads, previewCount, folderRoute);
             const hasMore = preview.length < folder.threads.length;
             const hidden = !showAll && hasMore ? folder.threads.slice(previewCount) : EMPTY_THREADS;
             const extra = preview[previewCount];
@@ -719,7 +820,7 @@ function useSidebarThreads(input: {
               group: folder.group,
               collapsed,
               containsCurrent: false,
-              threads: showAll ? folder.threads : preview,
+              threads: tree.expand(showAll ? folder.threads : preview),
               hiddenThreads: extra ? hidden.filter((thread) => thread !== extra) : hidden,
               canShowLess: showAll && hasMore,
             };
@@ -795,6 +896,9 @@ function useSidebarThreads(input: {
       });
     },
     projectFolders,
+    tree,
+    folded,
+    toggleFamily,
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -838,7 +942,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     serverConfigs,
     optimisticDrop,
     workingShelfEnabled,
-    sortActiveBySend,
+    projectMode,
   } = input;
   const preciseNow = new Date().toISOString();
   const inboxObservation = inboxReturns.observe(workingShelfEnabled ? threads : null);
@@ -851,7 +955,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     snoozeEnvironmentIds: serverConfigs,
     settlementEnvironmentIds: serverConfigs,
     workingShelfEnabled,
-    sortActiveBySend,
+    sortActiveBySend: projectMode,
+    includeSubagents: projectMode,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
     overrideThread:
@@ -1326,10 +1431,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
+  const families = boringSidebarEnabled ? sidebarFamilies(listedThreads) : null;
   const routeRowThreadKey =
     routeThreadRef === null
       ? null
-      : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+      : families?.roots.has(scopedThreadKey(routeThreadRef))
+        ? scopedThreadKey(routeThreadRef)
+        : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1358,7 +1466,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // An unsent draft's key names no thread, so it never scans the list.
     findThread: (key) =>
       key === routeRowThreadKey
-        ? threads.find((candidate) => threadShellKey(candidate) === key)
+        ? (families?.roots.get(key) ??
+          threads.find((candidate) => threadShellKey(candidate) === key))
         : undefined,
   });
   const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
@@ -1543,6 +1652,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     showLessCompleted,
     canShowLessCompleted,
     projectFolders,
+    tree,
+    folded,
+    toggleFamily,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -1557,6 +1669,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
+    families,
     projectScopeKey,
     scopedProjectKeys,
     serverConfigs,
@@ -1870,7 +1983,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
-  const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
+  const handleThreadClick = (
+    event: ReactMouseEvent,
+    threadRef: ScopedThreadRef,
+    hasChildren: boolean,
+  ) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
     const isModClick = isMac ? event.metaKey : event.ctrlKey;
@@ -1892,6 +2009,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
     if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
       return;
+    }
+    if (hasChildren) {
+      if (routeThreadKey === threadKey) {
+        toggleFamily(threadKey);
+        return;
+      }
+      if (folded.has(threadKey)) toggleFamily(threadKey);
     }
     navigateToThread(threadRef);
   };
@@ -4011,6 +4135,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         <MemoSortableThreadRow
                           key={folderRow ? `project:${threadKey}` : threadKey}
                           sortableId={rowKey}
+                          familyDepth={folderRow ? tree.depthOf(threadKey) : undefined}
+                          familyExpanded={
+                            folderRow && tree.children.has(threadKey)
+                              ? !folded.has(threadKey)
+                              : undefined
+                          }
+                          onToggleFamily={toggleFamily}
                           contextDrag={isContextDrag}
                           sortableDisabled={
                             mirror ||
