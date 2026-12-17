@@ -1,0 +1,110 @@
+diff --git a/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts b/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
+index 2556529a..2a17eaf7 100644
+--- a/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
++++ b/apps/server/src/orchestration-v2/ThreadSettlementService.test.ts
+@@ -3,6 +3,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
+ import * as DateTime from "effect/DateTime";
+ import {
+   DEFAULT_SERVER_SETTINGS,
++  EnvironmentId,
+   GitManagerError,
+   ProjectId,
+   EventId,
+@@ -898,6 +899,40 @@ describe("ThreadSettlementServiceV2 worker", () => {
+     }),
+   );
+ 
++  it.effect("keeps a linked delegate open on completion and respects disabled settlement", () =>
++    Effect.gen(function* () {
++      yield* TestClock.setTime(Date.parse(NOW));
++      const thread = makeThread("linked-delegate", {
++        status: "completed",
++        latestRunCompletedAt: DateTime.makeUnsafe(NOW),
++        delegatedFrom: {
++          environmentId: EnvironmentId.make("source"),
++          threadId: ThreadId.make("parent"),
++          title: "Parent",
++        },
++      });
++      const fixture = yield* makeHarness({
++        snapshot: makeSnapshot([thread, makeThread("idle")]),
++        settings: {
++          ...DEFAULT_SERVER_SETTINGS,
++          sidebarAutoSettleAfterDays: null,
++          sidebarAutoSettleOnMerge: false,
++        },
++      });
++      yield* Effect.gen(function* () {
++        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
++        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
++        expect(yield* Ref.get(fixture.commands)).toEqual([]);
++        yield* fixture.updateSettings({ sidebarAutoSettleAfterDays: 7 });
++        yield* Queue.take(fixture.snapshotReads);
++        yield* service.drain;
++        expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([
++          "idle",
++        ]);
++      }).pipe(Effect.provide(fixture.layer));
++    }),
++  );
++
+   it.effect("settles only the project opted in while environment settlement is disabled", () =>
+     Effect.gen(function* () {
+       yield* TestClock.setTime(Date.parse(NOW));
+diff --git a/apps/server/src/orchestration-v2/ThreadSettlementService.ts b/apps/server/src/orchestration-v2/ThreadSettlementService.ts
+index 0b6c761d..365ab4d6 100644
+--- a/apps/server/src/orchestration-v2/ThreadSettlementService.ts
++++ b/apps/server/src/orchestration-v2/ThreadSettlementService.ts
+@@ -8,7 +8,6 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+ import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+ import {
+   CommandId,
+-  isDelegatedAppThread,
+   isOrchestrationV2WorkActive,
+   type ThreadId,
+   type OrchestrationV2DomainEvent,
+@@ -263,6 +262,12 @@ export class ThreadSettlementServiceV2 extends Context.Service<
+   }
+ >()("t3/orchestration-v2/ThreadSettlementService/ThreadSettlementServiceV2") {}
+ 
++// Linked delegates are top-level threads on this server and follow its normal settings.
++// Only children in a local thread tree settle as soon as their work is delivered.
++function isLocalSubagent(thread: ProjectionStore.ProjectionSettlementCandidate): boolean {
++  return thread.lineage.relationshipToParent === "subagent";
++}
++
+ function autoSettlementConfigured(settings: import("@t3tools/contracts").ServerSettings): boolean {
+   if (settings.sidebarAutoSettleOnMerge || settings.sidebarAutoSettleAfterDays !== null) {
+     return true;
+@@ -353,19 +358,18 @@ export const make = Effect.gen(function* () {
+     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
+     const candidates = threads.filter(
+       (thread) =>
+-        (automaticSettlementEnabled || isDelegatedAppThread(thread)) &&
++        (automaticSettlementEnabled || isLocalSubagent(thread)) &&
+         isAutoSettlementCandidate(thread, nowMs),
+     );
+ 
+     // Runs per candidate thread, thousands per sweep on busy servers; the sweep owns the span.
+     const settleThread = Effect.fnUntraced(
+       function* (thread: (typeof candidates)[number], pullRequest: SettlementPullRequest | null) {
+-        if (isDelegatedAppThread(thread)) {
++        if (isLocalSubagent(thread)) {
+           if (isSnoozed(thread, nowMs)) return null;
+           if (yield* terminals.hasActiveSubprocess({ threadId: thread.id })) return null;
+           // The store returns a subagent once its parent is done, or once its own run ended and
+-          // the parent holds its result. A task delegated from a linked environment has no parent
+-          // here, so it settles once its own work is done. Neither runs its own lookup.
++          // the parent holds its result. It does not need its own pull request lookup.
+           const uuid = yield* random.uuidV4();
+           yield* orchestrator.dispatch({
+             type: "thread.auto-settle",
+@@ -419,7 +423,7 @@ export const make = Effect.gen(function* () {
+     const lookupCandidates = (yield* Effect.forEach(
+       candidates,
+       (thread) => {
+-        if (isDelegatedAppThread(thread)) return settleThread(thread, null);
++        if (isLocalSubagent(thread)) return settleThread(thread, null);
+         const projectSettings = resolveProjectSettings(settings, thread.projectId).settings;
+         // Skip no-op decisions; actual settlement still reads fresh settings before dispatch.
+         const settledAt = resolveAutoSettlementAt({
