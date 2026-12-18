@@ -98,7 +98,9 @@ export function SourceTools({
         clientHeight > 0 && scrollHeight > clientHeight * 1.35 && folding.source.lines.length > 1;
       if (rail.hidden === shown) rail.hidden = !shown;
       if (!shown) return;
-      const height = Math.min(2400, clientHeight * 2);
+      const railHeight = rail.clientHeight;
+      if (!railHeight) return;
+      const height = railHeight * 2;
       if (
         height !== map.height ||
         previousSource !== folding.source ||
@@ -109,9 +111,13 @@ export function SourceTools({
         previousSource = folding.source;
         previousHidden = folding.hidden;
       }
-      const size = Math.min(clientHeight, Math.max(18, clientHeight ** 2 / scrollHeight));
+      const size = Math.min(
+        railHeight,
+        Math.max(12, Math.round((railHeight * clientHeight) / scrollHeight)),
+      );
+      const progress = Math.max(0, Math.min(1, scrollTop / (scrollHeight - clientHeight)));
       slider.style.height = `${size}px`;
-      slider.style.transform = `translateY(${(Math.max(0, scrollTop) / (scrollHeight - clientHeight)) * (clientHeight - size)}px)`;
+      slider.style.transform = `translateY(${progress * (railHeight - size)}px)`;
     };
     const schedule = () => {
       if (!frame) frame = view.requestAnimationFrame(update);
@@ -143,7 +149,11 @@ export function SourceTools({
       event.stopPropagation();
       setJump(folding.source.lines.length);
     };
-    const resize = new view.ResizeObserver(schedule);
+    const resize = new view.ResizeObserver(([entry]) => {
+      // Leave long lines accessible in a narrow split until the pointer reaches the map.
+      if (entry) rail.toggleAttribute("data-compact", entry.contentRect.width < 480);
+      schedule();
+    });
     resize.observe(container);
     const unsubscribe = folding.subscribe(schedule);
     container.addEventListener("scroll", schedule, { passive: true });
@@ -182,12 +192,12 @@ export function SourceTools({
       <div
         hidden
         data-source-map=""
-        className="peer group relative w-[12%] min-w-8 max-w-20 shrink-0 bg-code select-none"
+        className="peer group absolute top-1.5 right-2 z-20 h-[30%] max-h-36 w-[clamp(2.5rem,10%,4rem)] overflow-hidden rounded-xs select-none hover:bg-code active:bg-code data-compact:not-hover:not-active:w-2"
       >
         <canvas
           ref={canvas}
           width={160}
-          className="absolute inset-0 size-full cursor-pointer touch-none"
+          className="absolute inset-0 size-full cursor-pointer touch-none opacity-75 group-hover:opacity-100"
           aria-hidden="true"
           onPointerDown={(event) => {
             if (!thumb.current || event.button !== 0) return;
@@ -218,7 +228,7 @@ export function SourceTools({
           type="button"
           data-sticky-scope=""
           onClick={() => navigate(scope.start)}
-          className="absolute top-0 right-[clamp(2rem,12%,5rem)] left-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-2 pl-2.5 text-left font-mono text-(length:--diffs-font-size) text-foreground shadow-xs peer-[[hidden]]:right-0"
+          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-20 pl-2.5 text-left font-mono text-(length:--diffs-font-size) text-foreground shadow-xs peer-[[hidden]]:pr-2"
         >
           <span
             className="shrink-0 text-right text-muted-foreground"

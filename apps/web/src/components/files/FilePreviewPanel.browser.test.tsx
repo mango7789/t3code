@@ -405,6 +405,14 @@ describe("source file focus", () => {
         screen.container.querySelector<HTMLCanvasElement>("[data-source-map] canvas");
       const sticky = () => screen.container.querySelector<HTMLElement>("[data-sticky-scope]");
       await vi.waitFor(() => expect(map()?.clientHeight).toBeGreaterThan(0));
+      const scroller = screen.container.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+      const editor = scroller.getBoundingClientRect();
+      const overview = map()!.getBoundingClientRect();
+      // The map floats over the upper-right corner without reserving a column.
+      expect(editor.width).toBe(scroller.parentElement!.getBoundingClientRect().width);
+      expect(overview.right).toBeLessThanOrEqual(editor.right);
+      expect(overview.left).toBeGreaterThan(editor.left + editor.width / 2);
+      expect(overview.bottom).toBeLessThan(editor.top + editor.height / 2);
       await userEvent.click(row(2)!);
       await userEvent.keyboard("{Control>}g{/Control}");
       await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));

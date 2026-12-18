@@ -33,26 +33,28 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     color: var(--code-foreground, var(--foreground)) !important;
   }
 
-  :host([data-file-folds]) [data-column-number] { padding-inline: 10px 17px; }
+  /* Move the renderer's 1ch inset into the gutter, keeping the text origin fixed.
+     Half the button + the 2px divider + 1px inset gives VS Code's 11px offset. */
+  :host([data-file-folds]) [data-column-number] { padding-inline: 10px calc(16px + 1ch); }
+  :host([data-file-folds]) [data-line] { padding-inline-start: 1px; }
   [data-fold-line] {
     position: absolute; top: 0; right: 0; z-index: 3;
     width: 16px; height: 1lh; padding: 0; border: 0;
-    display: grid; place-items: center; font: inherit; color: var(--code-foreground, var(--foreground));
+    display: grid; place-items: center; font: inherit; color: var(--diffs-fg-number);
     background: transparent; cursor: pointer; opacity: 0.7;
   }
   [data-fold-line]::before {
-    content: ""; width: 5px; height: 5px;
-    border: solid currentColor; border-width: 0 1.5px 1.5px 0;
-    transform: translateY(-1px) rotate(45deg);
+    content: ""; width: 7px; height: 7px;
+    border: solid currentColor; border-width: 0 1px 1px 0;
+    transform: translateY(-3px) rotate(45deg);
   }
   [data-fold-line][aria-expanded="false"]::before {
-    transform: translateX(-1px) rotate(-45deg);
+    transform: translate(-2px, -0.5px) rotate(-45deg);
   }
   @media (hover: hover) {
     [data-fold-line][aria-expanded="true"]:not(:focus-visible) { opacity: 0; }
     [data-gutter]:hover [data-fold-line][aria-expanded="true"],
     [data-column-number]:hover [data-fold-line][aria-expanded="true"] { opacity: 0.7; }
-    [data-fold-line]:hover { opacity: 1 !important; }
   }
   [data-fold-line]:disabled { cursor: default; opacity: 0.3 !important; }
   [data-line] {
