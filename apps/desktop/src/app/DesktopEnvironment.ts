@@ -100,6 +100,7 @@ function resolveDesktopAppStageLabel(input: {
 }
 
 export function resolveDesktopAppBranding(input: {
+  readonly platform?: NodeJS.Platform;
   readonly isDevelopment: boolean;
   readonly appVersion: string;
 }): DesktopAppBranding {
@@ -107,7 +108,10 @@ export function resolveDesktopAppBranding(input: {
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName:
+      input.platform === "darwin" && stageLabel === "Beta"
+        ? APP_BASE_NAME
+        : `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
 
@@ -169,6 +173,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
       ? path.join(input.resourcesPath, "server.asar")
       : appRoot;
   const branding = resolveDesktopAppBranding({
+    platform: input.platform,
     isDevelopment,
     appVersion: input.appVersion,
   });

@@ -107,8 +107,11 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
         NodePath.join(NodeOS.tmpdir(), "t3-backend-records-"),
       );
       const records = recoveryDirectory(appData.path);
+      if (NodeProcess.platform === "darwin") {
+        assert.equal(records.path, NodePath.join(appData.path, "recovery"));
+      }
       assert.isTrue(await records.hasNoPendingRecords());
-      await NodeFSP.mkdir(records.path, { mode: 0o700 });
+      await NodeFSP.mkdir(records.path, { mode: 0o700, recursive: true });
       assert.isTrue(await records.hasNoPendingRecords());
       await NodeFSP.chmod(records.path, 0o755);
       assert.isFalse(await records.hasNoPendingRecords());
@@ -158,7 +161,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
       await otherHome.recover();
       assert.deepEqual(recovered, []);
 
-      const records = NodePath.join(appDataDirectory, "t3code-backend-recovery");
+      const records = recoveryDirectory(appDataDirectory).path;
       for (const name of await NodeFSP.readdir(records))
         await NodeFSP.chmod(NodePath.join(records, name), 0o644);
       await recovery.recover();

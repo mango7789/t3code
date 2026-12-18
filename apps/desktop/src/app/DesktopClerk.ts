@@ -146,6 +146,10 @@ export const make = Effect.gen(function* () {
     electronVersion: process.versions.electron,
   });
 
+  if (environment.platform === "darwin" && environment.isPackaged) {
+    yield* DesktopUserData.markMacCaches(userDataPath);
+  }
+
   const pendingSecondInstances: Array<readonly [readonly string[], unknown]> = [];
   let handleSecondInstance = (argv: readonly string[], additionalData?: unknown) => {
     pendingSecondInstances.push([argv, additionalData]);
@@ -212,7 +216,10 @@ export const make = Effect.gen(function* () {
           return false;
         if (channelSwitchPromptOpen) return true;
         channelSwitchPromptOpen = true;
-        const requestedApp = `${baseName} (${incoming.value.stageLabel})`;
+        const requestedApp =
+          environment.platform === "darwin" && incoming.value.stageLabel === "Beta"
+            ? baseName
+            : `${baseName} (${incoming.value.stageLabel})`;
         const runningApp = environment.displayName;
         const targetExecPath = incoming.value.execPath;
         let switching = false;

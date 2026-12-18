@@ -227,9 +227,7 @@ export function make(input: {
         ) {
           throw new Error("Could not verify desktop ownership of the backend");
         }
-        await NodeFSP.mkdir(directory.path, { mode: 0o700 }).catch((error) => {
-          if (!isErrorCode(error, "EEXIST")) throw error;
-        });
+        await NodeFSP.mkdir(directory.path, { mode: 0o700, recursive: true });
         await directory.verify();
         const path = NodePath.join(directory.path, `${prefix}.${NodeCrypto.randomUUID()}.json`);
         const writePath = isDarwin ? path : `${path}.partial`;

@@ -7,9 +7,10 @@ import subprocess as sp
 import sys
 import time
 
-target = Path("/Applications/T3 Code (Beta).app")
+target = Path("/Applications/T3 Code.app")
+legacy = Path("/Applications/T3 Code (Beta).app")
 identity = "T3 Code Local Dev"
-executable = str(target / "Contents/MacOS" / target.stem)
+executables = {str(app / "Contents/MacOS" / app.stem) for app in (target, legacy)}
 
 
 def verify(app):
@@ -20,7 +21,7 @@ def verify(app):
     for line in ("Identifier=com.t3tools.t3code", "Authority=" + identity):
         if line not in details.splitlines():
             raise ValueError(line)
-    sp.run(["lipo", app / "Contents/MacOS" / target.stem, "-verify_arch", "arm64"], check=True)
+    sp.run(["lipo", app / "Contents/MacOS" / app.stem, "-verify_arch", "arm64"], check=True)
 
 
 userdata = Path.home() / ".t3/userdata"
@@ -32,7 +33,7 @@ def running():
     # The bundled CLI and backend share the desktop executable. Keep parentage for readiness.
     rows = sp.check_output(["ps", "-axo", "pid=,ppid=,comm="], text=True).splitlines()
     return {int(pid): int(parent) for pid, parent, cmd in
-            (row.split(None, 2) for row in rows if row.strip()) if cmd == executable}
+            (row.split(None, 2) for row in rows if row.strip()) if cmd in executables}
 
 
 def wait_for_quit():
@@ -126,20 +127,22 @@ def main():
         sys.exit("Usage: swap_local_app.py build|prepare|swap RELEASE_DIRECTORY")
     directory = Path(sys.argv[2]).resolve()
     slot = directory / "rollback" / target.name
-    verify(target)
-    if directory.stat().st_dev != target.stat().st_dev:
+    # The first build after the rename still gets its signed speech helper from Beta.
+    installed = target if target.exists() else legacy
+    verify(installed)
+    if directory.stat().st_dev != installed.stat().st_dev:
         sys.exit("Cross-volume exchange is unsupported")
     if sys.argv[1] in ("prepare", "build"):
         if sys.argv[1] == "build":
             root = Path(__file__).resolve().parents[1]
-            speech = target / "Contents/Resources/apple-speech/t3-apple-speech"
+            speech = installed / "Contents/Resources/apple-speech/t3-apple-speech"
             if not os.access(speech, os.X_OK):
                 raise FileNotFoundError(speech)
             if (directory / "mac-arm64").exists() or slot.parent.exists():
                 sys.exit("Use a fresh release directory")
             env = dict(os.environ, T3CODE_DESKTOP_OUTPUT_DIR=str(directory),
                        T3CODE_DESKTOP_LOCAL_STORE="true", T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="true",
-                       T3CODE_DESKTOP_LOCAL_BASE=str(target),
+                       T3CODE_DESKTOP_LOCAL_BASE=str(installed) if installed == target else "",
                        T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH=str(speech),
                        RAYON_NUM_THREADS="3", GOMAXPROCS="3")
             sp.run(["node", "scripts/build-desktop-artifact.ts", "--platform", "mac",
@@ -161,6 +164,8 @@ def main():
         verify(slot)
         print("Prepared", slot)
         return
+    if installed != target:
+        sys.exit("Use the offline migration before the first T3 Code swap")
     verify(slot)
     swap = ctypes.CDLL(None, use_errno=True).renamex_np
     swap.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint]

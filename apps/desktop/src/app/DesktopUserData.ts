@@ -34,11 +34,15 @@ export class DesktopUserDataInitializationError extends Schema.TaggedError<Deskt
 export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPath")(
   function* (input: {
     readonly appDataDirectory: string;
+    readonly baseDir: string;
     readonly isDevelopment: boolean;
     readonly platform: NodeJS.Platform;
   }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    if (input.platform === "darwin" && !input.isDevelopment) {
+      return path.join(input.baseDir, "desktop");
+    }
     const names = input.isDevelopment
       ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
       : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
@@ -95,6 +99,22 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
     return destinationPath;
   },
 );
+
+export const markMacCaches = Effect.fn("desktop.userData.markMacCaches")(function* (
+  profile: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  for (const name of ["Cache", "Code Cache"]) {
+    const directory = path.join(profile, name);
+    const marker = path.join(directory, ".metadata_never_index");
+    yield* Effect.gen(function* () {
+      if (yield* fs.exists(marker)) return;
+      yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+      yield* fs.writeFileString(marker, "", { flag: "wx" });
+    }).pipe(Effect.ignore);
+  }
+});
 
 const GPU_CACHE_DIRECTORIES = [
   "GPUCache",

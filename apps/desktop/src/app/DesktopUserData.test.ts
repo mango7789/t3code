@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { clearStaleGpuCaches, resolveUserDataPath } from "./DesktopUserData.ts";
+import { clearStaleGpuCaches, markMacCaches, resolveUserDataPath } from "./DesktopUserData.ts";
 
 it.effect.each(["t3code", "T3 Code (Alpha)"])(
   "preserves Windows credential keys from %s without copying browser databases",
@@ -22,6 +22,7 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
       yield* fs.writeFileString(path.join(source, "IndexedDB", "LOCK"), "V1 owns this database");
       yield* resolveUserDataPath({
         appDataDirectory: directory,
+        baseDir: path.join(directory, ".t3"),
         isDevelopment: false,
         platform: "win32",
       });
@@ -31,6 +32,7 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
       yield* fs.writeFileString(path.join(destination, "Local State"), "existing V2 state");
       yield* resolveUserDataPath({
         appDataDirectory: directory,
+        baseDir: path.join(directory, ".t3"),
         isDevelopment: false,
         platform: "win32",
       });
@@ -39,6 +41,33 @@ it.effect.each(["t3code", "T3 Code (Alpha)"])(
         "existing V2 state",
       );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("uses the configured Mac home and repairs only missing cache markers", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const appDataDirectory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-mac-profile-" });
+    const baseDir = path.join(appDataDirectory, "custom-home");
+    const profile = path.join(baseDir, "desktop");
+    yield* fs.makeDirectory(path.join(appDataDirectory, "t3code-v2"));
+    assert.equal(
+      yield* resolveUserDataPath({
+        appDataDirectory,
+        baseDir,
+        isDevelopment: false,
+        platform: "darwin",
+      }),
+      profile,
+    );
+    yield* markMacCaches(profile);
+    const marker = (dir: string) => path.join(profile, dir, ".metadata_never_index");
+    yield* fs.writeFileString(marker("Cache"), "preserve");
+    yield* fs.remove(marker("Code Cache"));
+    yield* markMacCaches(profile);
+    assert.equal(yield* fs.readFileString(marker("Cache")), "preserve");
+    assert.equal(yield* fs.readFileString(marker("Code Cache")), "");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const gpuCacheDirectories = [

@@ -74,6 +74,7 @@ const layerDesktopClerk = (
   pathLayer = NodePathLayer.layerPosix,
 ) => {
   const branding = DesktopEnvironment.resolveDesktopAppBranding({
+    platform,
     isDevelopment,
     appVersion: "0.1.15",
   });
@@ -84,6 +85,7 @@ const layerDesktopClerk = (
     branding,
     displayName: branding.displayName,
     appDataDirectory: "/tmp/app-data",
+    baseDir: "/tmp/t3-home",
     platform,
   } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
 
@@ -138,7 +140,7 @@ describe("DesktopClerk", () => {
       name: "packaged macOS",
       isDevelopment: false,
       platform: "darwin" as const,
-      userData: "/tmp/app-data/t3code-v2",
+      userData: "/tmp/t3-home/desktop",
     },
     {
       name: "packaged Windows",
@@ -296,7 +298,7 @@ describe("DesktopClerk", () => {
 
         assert.isTrue(Exit.hasInterrupts(exit));
         assert.deepEqual(events, [
-          "setPath:userData:/tmp/app-data/t3code-v2",
+          "setPath:userData:/tmp/t3-home/desktop",
           "requestSingleInstanceLock",
           "quit",
         ]);

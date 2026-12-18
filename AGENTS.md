@@ -24,6 +24,8 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 ### Mac 本地开发
 
+- 正式版应用为 `/Applications/T3 Code.app`，保留原 bundle ID 和签名身份。Mac 默认以真实目录 `~/.t3` 作为数据根目录。`userdata` 存放后端数据，`desktop` 存放 Electron 用户配置，`recovery` 存放后端进程恢复记录。正式版不创建兼容软链接或额外的 `runtime` 层。不要在应用运行中移动数据库或浏览器配置。
+
 - 新会话、添加账户与运行时只启用 Codex、Claude 和 Antigravity。历史记录和旧设置保留原始标识，开发服务器仍可用 Replay 做隔离测试。Mac 保留简体中文和英文文档字体及终端符号。同步上游时保留这些限制。
 - 全新开发目录可用 `node --run mac:install` 安装桌面、网页、服务端和必要工具的依赖。直接用 Node 启动，避免包管理器预先安装全工作区。日常开发用 `node --run mac:dev`，Node 24 下的 ARM64 目录打包用 `node --run mac:build`。完整仓库检查仍需完整依赖，签名安装沿用下面的流程。
 
@@ -39,7 +41,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
   ```sh
   export PATH="$HOME/Library/pnpm/bin:$PWD/node_modules/.bin:$HOME/.local/bin:$HOME/.local/node/bin:$PATH"
   export T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true
-  export T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH="/Applications/T3 Code (Beta).app/Contents/Resources/apple-speech/t3-apple-speech"
+  export T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH="/Applications/T3 Code.app/Contents/Resources/apple-speech/t3-apple-speech"
   export T3CODE_DESKTOP_OUTPUT_DIR="$PWD/release/$(git rev-parse --short HEAD)"
   test -x "$T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH" && test ! -e "$T3CODE_DESKTOP_OUTPUT_DIR" && pnpm run dist:desktop:local:arm64
   ```
