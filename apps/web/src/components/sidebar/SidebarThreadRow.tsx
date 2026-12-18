@@ -808,17 +808,21 @@ const TOP_STATUS_ICONS = {
 
 export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
-  const spinning = props.icon === "working";
+  if (props.icon !== "working") {
+    return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
+  }
+  // Chromium can composite the rotation on an HTML box without restyling the SVG every frame.
   return (
-    <Icon
+    <span
       aria-hidden
-      ref={spinning ? observeVisibleAnimation : undefined}
+      ref={observeVisibleAnimation}
       className={cn(
-        "shrink-0",
-        spinning && "motion-safe:visible-animate-spin sidebar-working-spin",
+        "inline-flex shrink-0 motion-safe:visible-animate-spin sidebar-working-spin",
         props.className,
       )}
-    />
+    >
+      <Icon className="size-full" />
+    </span>
   );
 }
 

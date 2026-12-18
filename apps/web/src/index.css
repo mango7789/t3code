@@ -669,7 +669,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 :root[data-display-inactive]
   :is(
     .sidebar-activity-beam,
-    .live-tool-shine,
     .live-activity-focus,
     .live-activity-focus-counter,
     [class*="animate-spin"],
@@ -694,35 +693,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   transform: translateX(39%);
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
     animation: sidebar-activity-sweep var(--sidebar-activity-duration) linear infinite;
-    animation-play-state: var(--visible-animation-state, paused);
-  }
-}
-
-@keyframes live-tool-shine {
-  from {
-    background-position:
-      -4.5rem 0,
-      0 0;
-  }
-  to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
-  }
-}
-
-@utility live-tool-shine {
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
     animation-play-state: var(--visible-animation-state, paused);
   }
 }
@@ -761,7 +731,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   right: auto;
   left: calc(-1 * var(--live-activity-focus-width));
-  width: calc(100% + var(--live-activity-focus-width) + var(--live-activity-focus-width));
+  --live-activity-focus-padding: calc(2 * var(--live-activity-focus-width));
+  width: calc(100% + var(--live-activity-focus-padding));
   -webkit-mask-image: linear-gradient(
     to right,
     transparent 0,
@@ -810,8 +781,38 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @utility live-activity-focus-aligned {
-  width: calc(100% - var(--live-activity-focus-width) - var(--live-activity-focus-width));
+  width: calc(100% - var(--live-activity-focus-padding));
   margin-inline-start: var(--live-activity-focus-width);
+}
+
+/* The tool highlight travels from one band before the label to its right edge.
+   Move the mask over stationary text so Chromium never repaints a moving background. */
+@utility live-tool-shine {
+  /* Keep the same glyph edges as the original clipped gradient in both themes. */
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    &,
+    & .live-activity-focus-aligned {
+      color: transparent;
+      background-color: var(--contrast-secondary-label);
+      background-clip: text;
+    }
+    & .live-activity-focus-aligned {
+      background-color: var(--contrast-foreground);
+    }
+  }
+
+  & > .live-activity-focus {
+    --live-activity-focus-padding: var(--live-activity-focus-width);
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      black calc(var(--live-activity-focus-width) / 2),
+      transparent var(--live-activity-focus-width)
+    );
+    @media (prefers-reduced-motion: reduce), (forced-colors: active) {
+      display: none;
+    }
+  }
 }
 
 @property --assistant-citation-highlight-opacity {
