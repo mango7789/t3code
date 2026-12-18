@@ -190,7 +190,11 @@ import {
   resolveThreadRouteTarget,
 } from "../threadRoutes";
 import type { SidebarThreadSummary } from "../types";
-import { resolveSidebarRowLayout, WORKING_CARD_LAYOUT } from "./sidebar/sidebarRowLayout";
+import {
+  isDefaultSidebarRowLayout,
+  resolveSidebarRowLayout,
+  WORKING_CARD_LAYOUT,
+} from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
 import {
   buildDraftActionMenuItems,
@@ -296,6 +300,8 @@ import {
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import {
   SidebarProjectFolderHeader,
   sidebarFolderRowId,
@@ -597,7 +603,40 @@ function projectThreadTree(
   return { roots, children, depthOf, expand };
 }
 
+function groupProjectFolders<T extends { group: SidebarProjectSnapshot; containsCurrent: boolean }>(
+  folders: readonly T[],
+  current: EnvironmentId | null,
+  expandedById: Readonly<Record<string, boolean>>,
+) {
+  // Keep merged repositories together, regardless of which member represents them.
+  const sections = new Map<string, { ids: EnvironmentId[]; folders: T[] }>();
+  for (const folder of folders) {
+    const ids = [...new Set(folder.group.memberProjectRefs.map((ref) => ref.environmentId))].sort();
+    const key = JSON.stringify(ids);
+    const section = sections.get(key) ?? { ids, folders: [] };
+    section.folders.push(folder);
+    sections.set(key, section);
+  }
+  const priority = (ids: EnvironmentId[]) =>
+    current && ids.includes(current) ? (ids.length === 1 ? 0 : 1) : 2;
+  return [...sections.entries()]
+    .sort(([, a], [, b]) => priority(a.ids) - priority(b.ids))
+    .map(([key, { ids, folders }]) => {
+      const rowId = `project-environment:${key}`;
+      const expanded = expandedById[rowId] ?? true;
+      return {
+        rowId,
+        ids,
+        expanded,
+        count: folders.length,
+        containsCurrent: !expanded && folders.some((folder) => folder.containsCurrent),
+        folders: expanded ? folders : [],
+      };
+    });
+}
+
 function useSidebarThreads(input: {
+  readonly currentEnvironmentId: EnvironmentId | null;
   readonly families: ReturnType<typeof sidebarFamilies> | null;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -779,7 +818,7 @@ function useSidebarThreads(input: {
   const tree = projectThreadTree(folderGroups ? completedThreads : EMPTY_THREADS, families, folded);
   const root = routeRowThreadKey && families?.roots.get(routeRowThreadKey);
   const folderRoute = root ? scopeThreadRef(root.environmentId, root.id) : completedRoute;
-  const projectFolders =
+  const visibleFolders =
     folderGroups === null
       ? null
       : !completedShelfExpanded && completedThreads.length > 0
@@ -794,17 +833,18 @@ function useSidebarThreads(input: {
               projectExpandedById,
               sidebarFolderExpansionKeys(folder.group),
             );
+            const containsCurrent =
+              folderRoute !== null &&
+              folder.threads.some(
+                (thread) =>
+                  thread.id === folderRoute.threadId &&
+                  thread.environmentId === folderRoute.environmentId,
+              );
             if (collapsed) {
               return {
                 group: folder.group,
                 collapsed,
-                containsCurrent:
-                  folderRoute !== null &&
-                  folder.threads.some(
-                    (thread) =>
-                      thread.id === folderRoute.threadId &&
-                      thread.environmentId === folderRoute.environmentId,
-                  ),
+                containsCurrent,
                 threads: EMPTY_THREADS,
                 hiddenThreads: folder.threads,
                 canShowLess: false,
@@ -819,12 +859,16 @@ function useSidebarThreads(input: {
             return {
               group: folder.group,
               collapsed,
-              containsCurrent: false,
+              containsCurrent,
               threads: tree.expand(showAll ? folder.threads : preview),
               hiddenThreads: extra ? hidden.filter((thread) => thread !== extra) : hidden,
               canShowLess: showAll && hasMore,
             };
           });
+  const projectSections =
+    visibleFolders &&
+    groupProjectFolders(visibleFolders, input.currentEnvironmentId, projectExpandedById);
+  const projectFolders = projectSections?.flatMap((section) => section.folders) ?? null;
   const orderedThreads = [
     ...visibleTopWorkingThreads,
     ...pinnedThreads,
@@ -895,10 +939,12 @@ function useSidebarThreads(input: {
         count: includesExtra ? nextLimit + 1 : nextLimit,
       });
     },
+    projectSections,
     projectFolders,
     tree,
     folded,
     toggleFamily,
+    toggleEnvironment: (key: string) => setProjectExpanded(key, projectExpandedById[key] === false),
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
       setProjectExpanded(keys, !resolveProjectExpanded(projectExpandedById, keys));
@@ -1499,8 +1545,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setDepartingThreadKey((current) => (current === threadKey ? null : current));
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
-  const workingCardLayout =
-    Object.keys(storedRowLayout).length === 0 ? WORKING_CARD_LAYOUT : rowLayout;
+  const workingCardLayout = isDefaultSidebarRowLayout(rowLayout) ? WORKING_CARD_LAYOUT : rowLayout;
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
   const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
@@ -1651,10 +1696,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     showMoreCompleted,
     showLessCompleted,
     canShowLessCompleted,
+    projectSections,
     projectFolders,
     tree,
     folded,
     toggleFamily,
+    toggleEnvironment,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
     renderedSettledThreads,
@@ -1669,6 +1716,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeysById,
     activeKeysById,
   } = useSidebarThreads({
+    currentEnvironmentId:
+      routeThreadRef?.environmentId ?? routeDraftThread?.environmentId ?? primaryEnvironmentId,
     families,
     projectScopeKey,
     scopedProjectKeys,
@@ -2597,7 +2646,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         event.activatorEvent instanceof PointerEvent ? event.activatorEvent.clientY : null,
     });
   };
-  const hasProjectFolders = projectFolders !== null && projectFolders.length > 0;
+  const hasProjectFolders = projectSections !== null && projectSections.length > 0;
   // Subscribe to draft content only when an otherwise empty sidebar could toggle its empty state.
   const canShowEmptyState =
     !isSearchingThreads &&
@@ -2717,6 +2766,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Only order, section, or draft changes need layout reads and motion.
   const listMotionLayoutKey = [
     sidebarListItemsKey,
+    projectSections?.map((section) => section.rowId + section.expanded).join("\n"),
     projectFolders
       ?.map(
         (folder) =>
@@ -4424,63 +4474,106 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           </li>,
                         );
                       }
-                      if (projectFolders !== null && item.marker === "active-placeholder") {
-                        for (const folder of projectFolders) {
-                          const folderRow = sidebarFolderRowId(folder.group.projectKey);
-                          const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                      if (projectSections !== null && item.marker === "active-placeholder") {
+                        for (const section of projectSections) {
+                          const canDropProject =
+                            draggedProject &&
+                            section.folders.some((folder) => folder.group === draggedProject);
+                          const ids = section.ids;
+                          const label = ids
+                            .map((id) => environmentLabelById.get(id) ?? id)
+                            .join(" · ");
                           items.push(
-                            <SidebarProjectFolderHeader
-                              key={`project-folder:${folder.group.projectKey}`}
-                              group={folder.group}
-                              collapsed={folder.collapsed}
-                              containsCurrent={folder.containsCurrent}
-                              parentRow={
-                                completedThreads.length > 0 ? "shelf:completed" : undefined
-                              }
-                              hiddenThreads={folder.hiddenThreads}
-                              onDragProject={manualProjectOrder ? setDraggedProjectKey : undefined}
-                              draggedProject={draggedProject}
-                              onDropProject={dropProject}
-                              onToggle={toggleProjectFolder}
-                              onNewThread={startThreadInProjectFolder}
-                              onContextMenu={handleProjectFolderContextMenu}
-                            />,
-                          );
-                          for (const thread of folder.threads) {
-                            items.push(renderThreadRow(thread, "active", folderRow));
-                          }
-                          if (showMore || folder.canShowLess) {
-                            items.push(
-                              <li
-                                key={`project-folder-more:${folder.group.projectKey}`}
-                                data-sidebar-section="active"
-                                className="list-none"
+                            <li
+                              key={section.rowId}
+                              data-sidebar-section="active"
+                              data-project-environment=""
+                              data-thread-selection-safe
+                              className="mt-1 list-none"
+                            >
+                              <CollapsibleSectionHeader
+                                variant="plain"
+                                data-sidebar-row={section.rowId}
+                                data-sidebar-parent={
+                                  completedThreads.length > 0 ? "shelf:completed" : undefined
+                                }
+                                aria-current={section.containsCurrent ? "location" : undefined}
+                                expanded={section.expanded}
+                                onClick={() => toggleEnvironment(section.rowId)}
+                                accessory={section.count}
                               >
-                                <button
-                                  type="button"
-                                  data-sidebar-row={`${folderRow}:more`}
-                                  data-sidebar-parent={folderRow}
-                                  onClick={() =>
-                                    toggleProjectFolderShowAll(folder.group.projectKey)
-                                  }
-                                  className={REVEAL_ROW_CLASS_NAME}
-                                >
-                                  <ChevronDownIcon
-                                    aria-hidden
-                                    className={cn("size-4 shrink-0", !showMore && "rotate-180")}
+                                <span className="flex items-center gap-2">
+                                  <EnvironmentMachineIcon
+                                    kind={environmentMachineById.get(ids[0]!) ?? "server"}
+                                    className="size-3.5 shrink-0"
                                   />
-                                  {showMore
-                                    ? gt`${plural(
-                                        { count: folder.hiddenThreads.length },
-                                        {
-                                          one: part`Show ${{ count: folder.hiddenThreads.length }} more`,
-                                          other: part`Show ${{ count: folder.hiddenThreads.length }} more`,
-                                        },
-                                      )}`
-                                    : gt`Show less`}
-                                </button>
-                              </li>,
+                                  <SharedTooltipTrigger
+                                    render={<span className="truncate" />}
+                                    label={label}
+                                  >
+                                    {label}
+                                  </SharedTooltipTrigger>
+                                </span>
+                              </CollapsibleSectionHeader>
+                            </li>,
+                          );
+                          for (const folder of section.folders) {
+                            const folderRow = sidebarFolderRowId(folder.group.projectKey);
+                            const showMore = !folder.collapsed && folder.hiddenThreads.length > 0;
+                            items.push(
+                              <SidebarProjectFolderHeader
+                                key={`project-folder:${folder.group.projectKey}`}
+                                group={folder.group}
+                                collapsed={folder.collapsed}
+                                containsCurrent={folder.collapsed && folder.containsCurrent}
+                                parentRow={section.rowId}
+                                hiddenThreads={folder.hiddenThreads}
+                                onDragProject={
+                                  manualProjectOrder ? setDraggedProjectKey : undefined
+                                }
+                                draggedProject={canDropProject ? draggedProject : undefined}
+                                onDropProject={dropProject}
+                                onToggle={toggleProjectFolder}
+                                onNewThread={startThreadInProjectFolder}
+                                onContextMenu={handleProjectFolderContextMenu}
+                              />,
                             );
+                            for (const thread of folder.threads) {
+                              items.push(renderThreadRow(thread, "active", folderRow));
+                            }
+                            if (showMore || folder.canShowLess) {
+                              items.push(
+                                <li
+                                  key={`project-folder-more:${folder.group.projectKey}`}
+                                  data-sidebar-section="active"
+                                  className="list-none"
+                                >
+                                  <button
+                                    type="button"
+                                    data-sidebar-row={`${folderRow}:more`}
+                                    data-sidebar-parent={folderRow}
+                                    onClick={() =>
+                                      toggleProjectFolderShowAll(folder.group.projectKey)
+                                    }
+                                    className={REVEAL_ROW_CLASS_NAME}
+                                  >
+                                    <ChevronDownIcon
+                                      aria-hidden
+                                      className={cn("size-4 shrink-0", !showMore && "rotate-180")}
+                                    />
+                                    {showMore
+                                      ? gt`${plural(
+                                          { count: folder.hiddenThreads.length },
+                                          {
+                                            one: part`Show ${{ count: folder.hiddenThreads.length }} more`,
+                                            other: part`Show ${{ count: folder.hiddenThreads.length }} more`,
+                                          },
+                                        )}`
+                                      : gt`Show less`}
+                                  </button>
+                                </li>,
+                              );
+                            }
                           }
                         }
                         continue;
