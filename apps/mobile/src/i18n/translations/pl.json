@@ -5117,7 +5117,6 @@
   "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "a5d0450a81e31cfa": "Wklej sekret",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
-  "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
   "a033a865a7861bfe": ["Uwierzytelniono jako ", ["account"], " · ", ["detail"]],
   "c0012a8eed24d513": ["Uwierzytelniono jako ", ["account"]],
@@ -8109,11 +8108,6 @@
   "8e52844c1ee827e5": ["Połączenie z ", ["host"], " nieoczekiwanie nie powiodło się."],
   "29896686c8f8f380": [["host"], " nie odpowiedział podczas konfigurowania połączenia."],
   "9d272cd97e977ff6": [["host"], " nie odpowiedział na kontrolę stanu połączenia."],
-  "be5dcef1ec279e2a": [
-    "Przechwycenie zrzutu ekranu nie powiodło się (",
-    ["status"],
-    "). Spróbuj ponownie."
-  ],
   "8bf1ca24166bd111": ["Dzierżawa urządzenia zakończyła się: ", ["reason"]],
   "6c373bba6ca49e44": "Nie odebrano wideo z urządzenia. Połącz się ponownie, aby spróbować jeszcze raz.",
   "e52ff92016010426": "Nie udało się odebrać strumienia urządzenia. Połącz się ponownie, aby spróbować jeszcze raz.",
@@ -8812,7 +8806,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",

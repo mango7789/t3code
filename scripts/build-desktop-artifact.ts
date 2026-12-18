@@ -1932,14 +1932,22 @@ const withDesktopBuildLock = Effect.fn("withDesktopBuildLock")(function* <A, E, 
 
 // The artifact entry point holds the checkout lock through staging/packaging,
 // so it calls this implementation without reacquiring its own lock.
+type LocalTarget = "web" | "desktop" | "server";
 const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(function* (
   repoRoot: string,
   appVersion: string,
   verbose: boolean,
+  target?: LocalTarget,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
+  const command =
+    target === "desktop" || target === "server"
+      ? ["run", "build:mac:bundle"]
+      : target === "web"
+        ? ["build"]
+        : ["run", "build:desktop"];
+  const spawnCommand = yield* resolveSpawnCommand("vp", command);
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
       Effect.gen(function* () {
@@ -1959,12 +1967,12 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
         // The compiler must stop reading the aligned manifests before restoration.
         yield* runCommand(
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-            cwd: repoRoot,
+            cwd: target ? path.join(repoRoot, "apps", target) : repoRoot,
             shell: spawnCommand.shell,
             env: { APP_VERSION: appVersion },
             extendEnv: true,
           }),
-          { label: "vp run build:desktop", verbose },
+          { label: `vp ${command.join(" ")}`, verbose },
         ).pipe(Effect.scoped);
       }),
     (originals, exit) =>
@@ -2951,7 +2959,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
           ],
         }),
     extraResources: [
-      ...DESKTOP_EXTRA_RESOURCES,
+      ...DESKTOP_EXTRA_RESOURCES.filter(
+        (resource) => platform !== "mac" || resource.to !== "node_modules/@cursor",
+      ),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
@@ -3927,6 +3937,8 @@ const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
   const native = NodeCrypto.createHash("sha256").update(
     [version, process.version, yield* HostProcess.Architecture, ...env.flat()].join("\0"),
   );
+  const desktop = NodeCrypto.createHash("sha256");
+  const server = NodeCrypto.createHash("sha256");
   const web = NodeCrypto.createHash("sha256");
   const files = new Set(listing.stdout.split("\0").filter(Boolean));
   for (const directory of ["", "apps/web", "apps/desktop", "apps/server"]) {
@@ -3936,10 +3948,23 @@ const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
   }
   for (const file of [...files].sort()) {
     if (file.endsWith(".md") && !file.includes("/")) continue;
+    if (/\.(test|spec|story)\.[cm]?[jt]sx?$/.test(file)) continue;
+    if (
+      /^scripts\/(mobile-native-client|mobile-showcase|check-changed|migrate-dev-db)\.ts$/.test(
+        file,
+      )
+    )
+      continue;
     const source = path.join(root, file);
     if (!(yield* fs.exists(source))) continue;
     const hash =
-      file.startsWith("apps/web/src/") || file.startsWith("apps/web/public/") ? web : native;
+      file.startsWith("apps/web/src/") || file.startsWith("apps/web/public/")
+        ? web
+        : file.startsWith("apps/server/src/")
+          ? server
+          : file.startsWith("apps/desktop/src/")
+            ? desktop
+            : native;
     hash
       .update(file)
       .update("\0")
@@ -3949,7 +3974,12 @@ const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
           .digest(),
       );
   }
-  return { native: native.digest("hex"), web: web.digest("hex") };
+  return {
+    native: native.digest("hex"),
+    desktop: desktop.digest("hex"),
+    server: server.digest("hex"),
+    web: web.digest("hex"),
+  };
 });
 
 const localOutputHash = Effect.fn("localOutputHash")(function* (root: string, skipClient = false) {
@@ -4186,7 +4216,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const outputKey = Effect.gen(function* () {
     return [
       inputs?.native,
+      inputs?.desktop,
       yield* localOutputHash(distDirs.desktopDist),
+      inputs?.server,
       yield* localOutputHash(distDirs.serverDist, true),
       inputs?.web,
       yield* localOutputHash(webDist),
@@ -4196,12 +4228,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ? yield* Effect.gen(function* () {
         const saved = (yield* fs.readFileString(cacheFile)).split("\n");
         const current = yield* outputKey;
-        if (
-          saved.length !== current.length ||
-          current.slice(0, 3).some((key, i) => key !== saved[i])
-        )
-          return "full";
-        return current.every((key, i) => key === saved[i]) ? "reuse" : "web";
+        // Each source digest is paired with its output digest. Shared inputs invalidate all three.
+        if (saved.length !== current.length || saved[0] !== current[0]) return "full";
+        const changed = (["desktop", "server", "web"] as const).filter(
+          (_, index) =>
+            saved[1 + 2 * index] !== current[1 + 2 * index] ||
+            saved[2 + 2 * index] !== current[2 + 2 * index],
+        );
+        return changed.length === 0 ? "reuse" : changed.length === 1 ? changed[0]! : "full";
       }).pipe(Effect.orElseSucceed(() => "full" as const))
     : "full";
 
@@ -4209,16 +4243,9 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     if (mode === "full") {
       yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
       yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose);
-    } else if (mode === "web") {
-      yield* Effect.log("[desktop-artifact] Reusing desktop/server, building web...");
-      yield* runCommand(
-        ChildProcess.make("vp", ["build"], {
-          cwd: path.join(repoRoot, "apps/web"),
-          env: { APP_VERSION: appVersion },
-          extendEnv: true,
-        }),
-        { label: "vp build", verbose: options.verbose },
-      ).pipe(Effect.scoped);
+    } else if (mode !== "reuse") {
+      yield* Effect.log(`[desktop-artifact] Building only ${mode}...`);
+      yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose, mode);
     } else {
       yield* Effect.log("[desktop-artifact] Reusing desktop/server/web artifacts.");
     }
@@ -4340,7 +4367,12 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       const keys = yield* outputKey;
       if (mode !== "reuse") {
         const after = yield* fingerprint;
-        if (after?.native === inputs.native && after.web === inputs.web) {
+        if (
+          after?.native === inputs.native &&
+          after.web === inputs.web &&
+          after.server === inputs.server &&
+          after.desktop === inputs.desktop
+        ) {
           yield* Effect.gen(function* () {
             yield* fs.makeDirectory(cacheDir, { recursive: true });
             yield* fs.writeFileString(cacheFile, keys.join("\n"));
@@ -4348,7 +4380,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         }
       }
       if (localBase) {
-        const hash = NodeCrypto.createHash("sha256").update(keys.slice(0, 3).join("\n"));
+        const hash = NodeCrypto.createHash("sha256").update(keys.slice(0, 5).join("\n"));
         hash.update(
           yield* fs.readFile(
             path.join(
@@ -4361,7 +4393,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
           yield* fs.readFile(yield* Config.String("T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH")),
         );
         shellKey = hash.digest("hex");
-        if (mode !== "full") {
+        if (mode === "web" || mode === "reuse") {
           const reused = yield* repackLocalClient({
             base: localBase,
             shellKey,
@@ -4486,6 +4518,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
           arch: options.arch,
           fffNodeVersion: serverPackageJson.dependencies["@ff-labs/fff-node"],
         });
+  if (options.platform === "mac") delete stageDependencies["@cursor/sdk"];
   const stagePatchedDependencies = createStagePatchedDependencies(
     workspacePatchedDependencies,
     stageDependencies,
@@ -4581,13 +4614,14 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       verbose: options.verbose,
     });
   }
-  yield* stageCursorSdkPlatformPackages(
-    path.join(
-      options.platform === "win" ? path.join(stageRoot, "server") : stageAppDir,
-      "node_modules",
-    ),
-    path.join(stageProdResourcesDir, "cursor-sdk"),
-  );
+  if (options.platform !== "mac")
+    yield* stageCursorSdkPlatformPackages(
+      path.join(
+        options.platform === "win" ? path.join(stageRoot, "server") : stageAppDir,
+        "node_modules",
+      ),
+      path.join(stageProdResourcesDir, "cursor-sdk"),
+    );
   if (
     options.wslRuntime !== undefined &&
     bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime })

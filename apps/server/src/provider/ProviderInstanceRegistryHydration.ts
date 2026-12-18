@@ -26,6 +26,10 @@ import { BUILT_IN_DRIVERS, type BuiltInDriversEnv } from "./builtInDrivers.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderOrchestrationAdapterInfrastructure from "./ProviderOrchestrationAdapterInfrastructure.ts";
+import {
+  AcpRegistryDriver,
+  type AcpRegistryDriverEnv,
+} from "@t3tools/provider-acp-registry/server";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
@@ -35,7 +39,7 @@ import type * as PortScanner from "../preview/PortScanner.ts";
 
 type ProviderInstanceRegistryHydrationEnv =
   | Exclude<
-      BuiltInDriversEnv,
+      BuiltInDriversEnv | AcpRegistryDriverEnv,
       | ProviderOrchestrationAdapterInfrastructure.ProviderOrchestrationAdapterInfrastructure
       | AcpRegistrySupport.AcpRegistryCatalog
       | ProviderHost.ProviderHost
@@ -55,12 +59,21 @@ type ProviderInstanceRegistryHydrationEnv =
 export const deriveProviderInstanceConfigMap = (
   settings: ServerSettings,
 ): ProviderInstanceConfigMap => {
-  const merged: Record<string, ProviderInstanceConfig> = { ...settings.providerInstances };
+  // Preserve stored settings and historical thread identities without probing retired CLIs.
+  const merged: Record<string, ProviderInstanceConfig> = Object.fromEntries(
+    Object.entries(settings.providerInstances).filter(
+      ([id, instance]) =>
+        (id === DEV_REPLAY_INSTANCE_ID &&
+          instance.driver === "acpRegistry" &&
+          import.meta.url.endsWith(".ts")) ||
+        BUILT_IN_DRIVERS.some((driver) => driver.driverKind === instance.driver),
+    ),
+  );
 
   for (const driver of BUILT_IN_DRIVERS) {
     if (driver.metadata.hasDefaultInstance === false) continue;
     const instanceId = defaultInstanceIdForDriver(driver.driverKind);
-    if (instanceId in merged) continue;
+    if (instanceId in settings.providerInstances) continue;
     merged[instanceId] = { driver: driver.driverKind };
   }
 
@@ -199,8 +212,10 @@ export const layer: Layer.Layer<
     );
     // Instances of drivers the policy leaves out stay listed, as unavailable, so their threads
     // explain why instead of losing their provider.
-    const layerMutable = ProviderInstanceRegistry.layer({
-      drivers: BUILT_IN_DRIVERS,
+    const layerMutable = ProviderInstanceRegistry.layer<BuiltInDriversEnv | AcpRegistryDriverEnv>({
+      drivers: import.meta.url.endsWith(".ts")
+        ? [...BUILT_IN_DRIVERS, AcpRegistryDriver]
+        : BUILT_IN_DRIVERS,
       configMap: initialConfigMap,
       blockedReason: (driver) =>
         ManagedProviders.disallowedDriverReason(serverSettings.managedPolicy, driver),

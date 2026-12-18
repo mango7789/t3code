@@ -50,7 +50,6 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubDriver from "@t3tools/source-control-github/server/driver";
-import * as TanStackSourceDriver from "@t3tools/source-control-tanstack-source/server/driver";
 import { fakeSourceControlDriverInstance } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -1272,7 +1271,10 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-asset-deep-" });
-      const directory = path.join(root, ...Array.from({ length: 16 }, () => "d".repeat(200)));
+      // macOS limits paths to 1024 bytes. JSON escapes expand these names in the signed URL.
+      const segment =
+        (yield* HostProcess.Platform) === "darwin" ? "d\u0001".repeat(27) : "d".repeat(200);
+      const directory = path.join(root, ...Array.from({ length: 16 }, () => segment));
       yield* fileSystem.makeDirectory(directory, { recursive: true });
       const filePath = path.join(directory, "diagram.png");
       yield* fileSystem.writeFileString(filePath, "png bytes");
@@ -1280,6 +1282,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         resource: { _tag: "workspace-file", threadId: "thread-1", path: filePath },
       });
       const result = yield* issueAssetUrl({ ...input, workspaceRoot: root });
+      expect(result.relativeUrl.length).toBeGreaterThan(4096);
       yield* decodeCreateUrlResult(result);
     }).pipe(Effect.provide(layerTest)),
   );
@@ -1667,7 +1670,7 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
   );
 
   it.effect(
-    "forwards conditional validators and returns upstream 304 through the real GitHub and TanStack Source media drivers",
+    "forwards conditional validators and returns upstream 304 through the real GitHub media driver",
     () => {
       const seenRequests: Array<{
         readonly url: string;
@@ -1683,14 +1686,10 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       // Location previously caused real drivers to return null -> 502.
       const attachmentUrl =
         "https://github.com/user-attachments/assets/1a1842fb-6383-492f-873c-57aa0033fa6c";
-      const tanStackAssetUrl = "https://source.tanstack.com/acme/app.private/assets/shots/home.png";
-      const tanStackStorageUrl = "https://storage.example.test/object?sig=1";
 
       const layerRealDrivers = Layer.effect(
         BuiltInDrivers.SourceControlDrivers,
-        Effect.all([GitHubDriver.driver.make, TanStackSourceDriver.driver.make]).pipe(
-          Effect.map(BuiltInDrivers.fromInstances),
-        ),
+        Effect.all([GitHubDriver.driver.make]).pipe(Effect.map(BuiltInDrivers.fromInstances)),
       ).pipe(
         Layer.provide(
           Layer.mergeAll(
@@ -1781,28 +1780,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
                       }),
                     );
                   }
-                  if (request.url === tanStackAssetUrl) {
-                    return HttpClientResponse.fromWeb(
-                      request,
-                      new Response(null, {
-                        status: 302,
-                        headers: { location: tanStackStorageUrl },
-                      }),
-                    );
-                  }
-                  if (request.url === tanStackStorageUrl) {
-                    return HttpClientResponse.fromWeb(
-                      request,
-                      new Response(null, {
-                        status: 304,
-                        headers: {
-                          etag: '"ts-v1"',
-                          "last-modified": "Tue, 02 Jan 2026 00:00:00 GMT",
-                          "cache-control": "private, max-age=120",
-                        },
-                      }),
-                    );
-                  }
                   return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
                 }),
               ),
@@ -1872,36 +1849,6 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
         );
         expect(noStore.status).toBe(304);
         expect(noStore.headers["cache-control"]).toBe("private, no-store");
-
-        const tanStackRevalidated = yield* sourceControlMediaResponse(
-          {
-            url: tanStackAssetUrl,
-            cwd: "/repo",
-            repository: "acme/app.private",
-            expiresAt: 3_600_000,
-          },
-          {
-            "if-none-match": '"ts-v1"',
-            "if-modified-since": "Tue, 02 Jan 2026 00:00:00 GMT",
-            cookie: "secret-cookie",
-          },
-        );
-        expect(seenRequests.slice(-2)).toEqual([
-          {
-            url: tanStackAssetUrl,
-            ifNoneMatch: '"ts-v1"',
-            ifModifiedSince: "Tue, 02 Jan 2026 00:00:00 GMT",
-          },
-          {
-            url: tanStackStorageUrl,
-            ifNoneMatch: '"ts-v1"',
-            ifModifiedSince: "Tue, 02 Jan 2026 00:00:00 GMT",
-          },
-        ]);
-        expect(tanStackRevalidated.status).toBe(304);
-        expect(tanStackRevalidated.headers["etag"]).toBe('"ts-v1"');
-        expect(tanStackRevalidated.headers["last-modified"]).toBe("Tue, 02 Jan 2026 00:00:00 GMT");
-        expect(tanStackRevalidated.headers["cache-control"]).toBe("private, max-age=120");
       }).pipe(Effect.provide(Layer.mergeAll(layerTest, layerRealDrivers)));
     },
   );

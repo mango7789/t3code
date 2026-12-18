@@ -1,20 +1,19 @@
-import * as AzureDevOps from "@t3tools/source-control-azure-devops/shared/definition";
-import * as Bitbucket from "@t3tools/source-control-bitbucket/shared/definition";
+import * as AzureDevOps from "./legacy/azure-devops/definition.ts";
+import * as Bitbucket from "./legacy/bitbucket/definition.ts";
 import { makeSourceControlDefinitionRegistry } from "@t3tools/source-control-core/shared/definition";
-import * as CursorOrigin from "@t3tools/source-control-cursor-origin/shared/definition";
-import * as Forgejo from "@t3tools/source-control-forgejo/shared/definition";
-import * as GitCafe from "@t3tools/source-control-gitcafe/shared/definition";
+import * as CursorOrigin from "./legacy/cursor-origin/definition.ts";
+import * as Forgejo from "./legacy/forgejo/definition.ts";
+import * as GitCafe from "./legacy/gitcafe/definition.ts";
 import * as GitHub from "@t3tools/source-control-github/shared/definition";
-import * as GitLab from "@t3tools/source-control-gitlab/shared/definition";
-import * as TanStackSource from "@t3tools/source-control-tanstack-source/shared/definition";
+import * as GitLab from "./legacy/gitlab/definition.ts";
+import * as TanStackSource from "./legacy/tanstack-source/definition.ts";
 
-export { canonicalizePullRequestUrl as canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-gitcafe/shared/definition";
+export { canonicalizePullRequestUrl as canonicalizeGitCafePullRequestUrl } from "./legacy/gitcafe/definition.ts";
 
 /**
  * GitHub comes first as the client default for unknown hosts. GitCafe, TanStack Source and Origin
  * claim URLs first: GitHub and Forgejo accept the same routes on any hostname. GitLab's `/-/` routes
- * claim before GitHub's, which a nested project path can also match. TanStack Source is a
- * private beta: every reader knows its URLs, and only a server with its flag on offers the forge.
+ * claim before GitHub's, which a nested project path can also match. Legacy definitions recognize historical links only.
  */
 export const builtInSourceControlDefinitions = makeSourceControlDefinitionRegistry(
   [

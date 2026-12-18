@@ -54,7 +54,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Messages and context](./composer.md) — Composer formatting, attachments, queueing/steering, `@` threads/models, `#` PRs, `/goal`, stash, and rewind.
 - [Permission modes](./permission-modes.md) — Supervised, Auto-accept edits, Auto, Full access, push-hook prompts, and provider differences.
 - [Diffs and workspace files](./diffs.md) — Turn diffs, branch comparisons, commits view, file editor, and inline review comments.
-- [Source control](./source-control.md) — GitHub, GitLab, Forgejo/Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, Linear and Jira issues, PR review guides, stacks, and PR watching.
+- [Source control](./source-control.md) — Git, GitHub issues, pull requests, reviews and merges.
 - [Activity log](./activity-log.md) — Inspecting tool calls, hiding work logs / Zen mode, and screen reader announcements.
 - [Subagents and delegation](./subagents.md) — Parallel T3-delegated and provider-native subagents.
 - [Context in portable handoffs](./portable-handoffs.md) — How conversation context transfers across provider switches and forks.
@@ -66,7 +66,6 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Built-in browser](./browser.md) — Preview tabs, profiles, viewports, element picker, annotations, recordings, and agent browser access.
 - [Import browser sessions](./browser-import.md) — Copying cookies from Chrome, Safari, Firefox, Zen, or Helium into the desktop preview browser.
 - [Use T3 Code as your default browser](./default-browser.md) — Opening links and HTML files in T3 Code on macOS.
-- [Devices](./devices.md) — Live iOS Simulators, Android Emulators, physical Android devices, SSH device hosts, and Simlock pools.
 - [Visual replies and MCP apps](./html-renders.md) — Inline HTML charts/diagrams/mockups and interactive MCP Apps.
 - [SnapShots](./snap-shot.md) — Desktop window capture with accessibility text attached to drafts.
 - [Voice input](./voice-input.md) — On-device, environment, and cloud speech-to-text dictation and transcript cleanup.
@@ -105,9 +104,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
 - [Mobile notifications](./mobile-notifications.md) — Push alerts, iOS Live Activities/widgets, and Android Live Updates.
 - [Guest links](./guest-links.md) — Sharing a live thread with a teammate in their browser (no account needed).
 - [Outside agents](./outside-agents.md) — Connecting Claude Code, Codex, ChatGPT, or bots to T3 Code over MCP, plus `t3 thread` host scripting.
-- [Secrets](./secrets.md) — 1Password CLI references and private in-thread agent secret cards.
-- [1Password service account](./secrets-1password-service-account.md) — Headless 1Password setup with a service account token.
-- [1Password Connect](./secrets-1password-connect.md) — Headless 1Password setup with a Connect server.
+- [Secrets](./secrets.md) — Private in-thread agent secret cards.
 
 ### Operations, monitoring & admin
 

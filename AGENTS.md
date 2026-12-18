@@ -6,8 +6,9 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 ## 本仓库的定制与上游同步
 
-- `origin/main` 是 [mango7789/t3code](https://github.com/mango7789/t3code)，`upstream/main` 是 [官方 T3 Code](https://github.com/pingdotgg/t3code)。首次分叉点为 `8e055e0507494e70c037387f438346031e7343be`。后续以 `git merge-base HEAD upstream/main` 为准，不重复应用已合入的提交。
-- 用户要求同步时，先用 `git status --short --branch` 确认当前分支和未提交改动，分别 fetch 两个远程的 main，检查 `git log --left-right --oneline HEAD...upstream/main` 及两侧改动范围。保留本地工作和 origin 上已有的提交，在本仓库 main 上用 `git merge upstream/main` 增量合入。不要重置到官方分支、改写已发布历史或强推。
+- `origin/main` 是 [mango7789/t3code](https://github.com/mango7789/t3code)，`upstream/main` 是 [官方 T3 Code](https://github.com/pingdotgg/t3code)。首次分叉点为 `8e055e0507494e70c037387f438346031e7343be`。用 `git merge-base HEAD upstream/main` 确认共同基线。按提交来源、补丁等价性和当前实现去重，不能只靠共同基线判断是否已移植。
+- 用户要求同步时，先用 `git status --short --branch` 确认当前分支和未提交改动，分别 fetch 两个远程的 main，检查 `git log --left-right --oneline HEAD...upstream/main` 及两侧改动范围。默认按官方 commit 的 diff 选择性移植，先检查前置依赖、测试和本地定制。完整补丁可用 `git cherry-pick -x`，局部移植在提交说明记录来源 SHA 和取舍。保留本地工作和 origin 已有提交，不自动合并整个上游，不改写已发布历史或强推。
+- 保留 GitHub、通用 Git、旧记录识别、访客分享和 iPhone 远程连接。同步时不要重新引入 Jira、Linear、其他托管平台驱动、1Password 或手机设备控制及其依赖。
 - 默认保留下面的定制。冲突按文件逐处合并，兼顾官方修复与定制行为，避免整文件选一侧。只有两边行为确实无法兼容时，再列出具体取舍让用户决定。无文本冲突时也要验证重叠功能，尤其是侧栏、输入框和桌面启动。同步后更新这里的长期约定，向用户说明合入范围、冲突处理与验证结果。仅在获准后推送到 origin。
 - 侧栏保留分组数量和折叠状态，工作中和项目用中性标题，已搞定用灰底灰字。项目会话单行显示标题、彩色模型图标和时间，标题小幅缩进，图标不重叠，行间无线，选中态无左侧蓝条。工作中是快捷入口，运行中的会话也留在项目内。工作中卡片第一行保留项目图标、项目名、模型图标和状态，第二行显示标题和运行耗时。待输入、审批、后台任务和未读完成保留置顶，打开结果时保持 Done，切走后才移除快捷入口。保留自定义布局、搜索定位、键盘和右键操作，切换会话和流式输出时避免整列刷新。熄屏、锁屏、不可见或减少动态效果时暂停装饰动画。缺少列表统计的远程环境复用打开会话或悬停预取的记录，按环境和会话缓存数字，不批量拉取聊天。Antigravity 会话按模型显示 Gemini 四角星或 Claude 橙色图标，未知模型保留原图标。保留中文项目图标自然字宽，新会话默认关闭详情，记住手动开关。卡片模式的已完成默认显示 10 条，可继续展开和收起。展开时可定位当前会话，手动折叠时完整隐藏，折叠项目或会话组时高亮当前所在的标题。卡片和项目模式都要检查重复行、搜索定位与键盘导航。
 - 桌面和网页仅加载简体中文与英文界面，保留系统默认。保留其他翻译源码与完整词条校验，升级翻译工具后核对构建清单。移动端语言独立。
@@ -20,6 +21,11 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 - 本地 Mac 会话中，Linux 绝对路径保留原路径与行列号。Agent 返回带 SSH 别名的文件链接，点击后仅从本机 SSH 配置中的明确别名读取，在右栏只读预览。正文预览器的父级保持纵向 flex，避免只显示行数。顶部复用本地文件工具栏样式，支持路径逐级跳转、换行、复制、另存与刷新。点击文件夹按需浏览同一主机的单层目录，短暂复用最近几页，不递归、不轮询、不落盘。仅旧链接缺少主机时再让用户选择。仅用户明确选择时才映射本地同名项目，禁止自动搜索本地同名文件。已连接的远程 T3 环境始终使用原环境。
 - 聊天文件链接优先保留明确路径。助手回复内的短路径不遍历无关项目。若同一回复中只有一个明确的本地 macOS 应用包，行内代码里的 `Contents/…` 从应用包根目录解析，`PlugIns/…` 等从该包的 `Contents` 解析。保留主应用和插件内同名文件的区别。多个应用包或 SSH 链接不用于猜测本地目录。
 - 本仓库已移除依赖 Blacksmith 的主工作流 `.github/workflows/ci.yml`。同步官方更新时保留这项删除，继续在本地运行 `vp run check:changed`。打包和发布工作流单独维护。
+
+### Mac 本地开发
+
+- 新会话、添加账户与运行时只启用 Codex、Claude 和 Antigravity。历史记录和旧设置保留原始标识，开发服务器仍可用 Replay 做隔离测试。Mac 保留简体中文和英文文档字体及终端符号。同步上游时保留这些限制。
+- 全新开发目录可用 `node --run mac:install` 安装桌面、网页、服务端和必要工具的依赖。直接用 Node 启动，避免包管理器预先安装全工作区。日常开发用 `node --run mac:dev`，Node 24 下的 ARM64 目录打包用 `node --run mac:build`。完整仓库检查仍需完整依赖，签名安装沿用下面的流程。
 
 ### 定制版发布与清理
 
@@ -37,7 +43,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
   export T3CODE_DESKTOP_OUTPUT_DIR="$PWD/release/$(git rev-parse --short HEAD)"
   test -x "$T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH" && test ! -e "$T3CODE_DESKTOP_OUTPUT_DIR" && pnpm run dist:desktop:local:arm64
   ```
-- 本机快速构建可在 Node 24 环境下使用 `python3 scripts/swap_local_app.py build "$T3CODE_DESKTOP_OUTPUT_DIR"`，输出目录需预先创建。直接组装应用并签名验签，不生成 ZIP，不退出当前应用。分发仍走原打包流程。快速构建和本地 ZIP 在构建锁内核对源码、构建环境和产物摘要。首次全量编译，只有网页 src 或 public 变化时单独构建网页，完全一致时复用三端。共享代码、依赖、配置或原生产物变化时重新构建。保留 `node_modules/.cache/desktop-local.sha256`，禁止手动跳过检查。本机 arm64 目录构建优先复用已验签且桌面端、服务端和原生工具摘要匹配的应用外壳，整体替换网页资源并更新 ASAR 完整性信息。首次构建、摘要不匹配或快速组包校验失败时走完整组包。每次仍需签名、验签和检查内置 CLI。
+- 本机快速构建可在 Node 24 环境下使用 `python3 scripts/swap_local_app.py build "$T3CODE_DESKTOP_OUTPUT_DIR"`，输出目录需预先创建。直接组装应用并签名验签，不生成 ZIP，不退出当前应用。分发仍走原打包流程。快速构建和本地 ZIP 在构建锁内核对源码、构建环境和产物摘要。首次全量编译，只有网页 src 或 public、桌面 src、服务端 src 其中一端变化时单独构建该端，完全一致时复用三端。测试和场景文件不触发产品编译。共享代码、依赖、配置或多端变化时重新构建。保留 `node_modules/.cache/desktop-local.sha256`，禁止手动跳过检查。本机 arm64 目录构建优先复用已验签且桌面端、服务端和原生工具摘要匹配的应用外壳，整体替换网页资源并更新 ASAR 完整性信息。首次构建、摘要不匹配或快速组包校验失败时走完整组包。每次仍需签名、验签和检查内置 CLI。
 - 签名、重装与回退统一使用本仓库内的 `scripts/swap_local_app.py`（配套飞书文档：[定制版同步、打包与重装](https://my.feishu.cn/wiki/NwZIwr5EgijdkAk4RufcnLCAngb)）。先运行 `python3 scripts/swap_local_app.py prepare "$T3CODE_DESKTOP_OUTPUT_DIR"` 校验唯一 ZIP、在 `rollback` 解包、用 `T3 Code Local Dev` 签名并严格验签；通知用户将短暂退出后，执行 `python3 scripts/swap_local_app.py swap "$T3CODE_DESKTOP_OUTPUT_DIR"` 正常退出并同卷原子交换应用（当前会话由 T3 承载时让 swap 独立运行并写日志；退出超时不强杀，检查失败先核对是否已交换）。启动后核对进程、签名、安装包摘要及不继承构建变量终端下的 `t3 connect status --json`。仅替换应用，保留用户数据和钥匙串；需要回退时核对两包后对原目录再执行一次 swap。
 - 用户已长期授权本仓库的常规发布清理。新版安装并验收通过后，`release/` 只保留最新安装包所在目录和最新验收通过的构建记录目录，二者相同时只留一个目录。最新构建未生成安装包时，继续保留上一次的最新安装包。安装包只留一份，同批次优先保留 DMG，否则保留 ZIP。保留最新构建的验收记录和交付截图。
 - 清理前核对安装版本、路径和占用。自动删除已结束且无人使用的其他历史构建目录（含旧日志、截图、补丁和验收记录），并清理保留目录中的多余安装包、对应的 blockmap 和 `rollback/` 中暂存的旧应用，无需逐批询问。保留构建缓存和预编译工具。清理后汇报实际可用空间变化。系统临时目录里的 `t3code-desktop-mac-stage-*` 和 `t3code-icon-build-*` 按需列清单确认后清理。其他删除操作仍按全局规则执行。

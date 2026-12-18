@@ -1,3 +1,4 @@
+import { supportsAgentDriver } from "~/agentDrivers";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -63,14 +64,15 @@ import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
-import { useSecretSources } from "./SecretSourceInput";
+import { NO_SECRET_SOURCES } from "./SecretSourceInput";
 
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const DEFAULT_DRIVER_OPTION = providerClients.definitions[0]!;
 const DRIVER_OPTIONS = providerClients.definitions.filter(
-  (option) => option.driverKind !== ACP_REGISTRY_DRIVER_KIND,
+  (option) =>
+    supportsAgentDriver(option.driverKind) && option.driverKind !== ACP_REGISTRY_DRIVER_KIND,
 );
 const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
@@ -168,7 +170,7 @@ export function AddProviderInstanceDialog({
   const gt = useGT();
   const m = useMessages();
   const settings = useEnvironmentSettings(environmentId);
-  const secretSources = useSecretSources(environmentId);
+  const secretSources = NO_SECRET_SOURCES;
   const persistProviderInstance = usePersistEnvironmentProviderInstanceMutation(environmentId);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
 
@@ -182,7 +184,9 @@ export function AddProviderInstanceDialog({
   const moreDriverOptions = MORE_DRIVER_OPTIONS.filter((option) =>
     isManagedDriverAllowed(managedPolicy, option.driverKind),
   );
-  const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
+  const acpRegistryAllowed =
+    supportsAgentDriver(ACP_REGISTRY_DRIVER_KIND) &&
+    isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const [driver, setDriver] = useState<ProviderDriverKind>(
     () =>
       (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??

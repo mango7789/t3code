@@ -81,6 +81,11 @@ export default mergeConfig(
   defineConfig({
     run: {
       tasks: {
+        // The desktop packager verified the cached web output. Still stage it for standalone CLI use.
+        "build:mac:bundle": {
+          command: "node scripts/cli.ts build",
+          cache: false,
+        },
         build: {
           command: "node scripts/cli.ts build",
           dependsOn: ["@t3tools/web#build"],

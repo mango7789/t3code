@@ -1,3 +1,9 @@
+import { CursorDriver } from "@t3tools/provider-cursor/server";
+import { FxDriver } from "@t3tools/provider-fx/server";
+import { KiroDriver } from "@t3tools/provider-kiro/server";
+import { MuseDriver } from "@t3tools/provider-muse/server";
+import { PiDriver } from "@t3tools/provider-pi/server";
+import { OpenCodeDriver } from "@t3tools/provider-opencode/server";
 import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
@@ -28,6 +34,29 @@ function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
 }
 
 describe("deriveProviderInstanceConfigMap", () => {
+  it("ignores legacy agents even when a project enables them and preserves their settings", () => {
+    const legacy = [CursorDriver, FxDriver, KiroDriver, MuseDriver, PiDriver, OpenCodeDriver];
+    const providerInstances = Object.fromEntries(
+      legacy.map(({ driverKind }) => [driverKind, { driver: driverKind, enabled: true }]),
+    );
+    const settings = settingsWith({
+      providerInstances,
+      projectSettingsOverrides: {
+        [projectId]: {
+          providerInstances: Object.fromEntries(
+            legacy.map(({ driverKind }) => [driverKind, { enabled: true }]),
+          ),
+        },
+      },
+    });
+    expect(
+      Object.values(deriveProviderInstanceConfigMap(settings))
+        .map(({ driver }) => driver)
+        .sort(),
+    ).toEqual(["antigravity", "claudeAgent", "codex"]);
+    expect(Object.keys(settings.providerInstances)).toHaveLength(legacy.length);
+  });
+
   it("turns a machine-disabled instance on when a project enables it", () => {
     const settings = settingsWith({
       providerInstances: {

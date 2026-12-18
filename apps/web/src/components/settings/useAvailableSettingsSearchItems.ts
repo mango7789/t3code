@@ -1,6 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
-import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
 
 import { usePrimaryCloudLinkState } from "~/cloud/cloudLinkState";
@@ -19,14 +18,6 @@ import {
   filterAvailableSettingsSearchItems,
   getThreadAutoSettlementSearchAvailability,
 } from "./settingsSearch";
-
-/** Any environment whose server enables secret providers; gates the Secrets page, nav and search. */
-export function useHasSecretProvidersEnvironment() {
-  const { environments } = useEnvironments();
-  return environments.some((environment) =>
-    hasFeatureFlag(environment.serverConfig, "secretProviders"),
-  );
-}
 
 /** Keep Tools reachable after removal so the user can turn an agent's server back on. */
 export function useHasMcpGatewayEnvironment() {
@@ -75,7 +66,6 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig !== null &&
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
-  const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const hasMcpGatewayEnvironment = useHasMcpGatewayEnvironment();
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
@@ -111,7 +101,6 @@ export function useAvailableSettingsSearchItems() {
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,
-    hasSecretProvidersEnvironment,
     hasMcpGatewayEnvironment,
   });
 }

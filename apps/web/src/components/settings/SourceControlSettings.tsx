@@ -36,7 +36,6 @@ import { mSource, msg, T, useGT, useMessages, Var } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 
 import { GitIcon, JujutsuIcon, type Icon } from "../Icons";
-import { IssueTrackerSettings } from "./IssueTrackerSettings";
 import { SourceControlHostSettings } from "./SourceControlHostSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { SourceControlAppSignInSettings } from "./SourceControlAppSignInSettings";
@@ -481,7 +480,8 @@ export function SourceControlSettingsPanel() {
   );
   const result = discovery.data ?? EMPTY_DISCOVERY_RESULT;
   const hasVersionControlSystems = result.versionControlSystems.length > 0;
-  const hasDiscoveryItems = hasVersionControlSystems || result.sourceControlProviders.length > 0;
+  const providers = result.sourceControlProviders.filter((item) => item.kind === "github");
+  const hasDiscoveryItems = hasVersionControlSystems || providers.length > 0;
   const isInitialScanPending = discovery.isPending && discovery.data === null;
   const handleScan = () => {
     discovery.refresh();
@@ -626,7 +626,7 @@ export function SourceControlSettingsPanel() {
             </SettingsSection>
           ) : null}
 
-          {result.sourceControlProviders.length > 0 ? (
+          {providers.length > 0 ? (
             <SettingsSection
               id={hasVersionControlSystems ? undefined : searchableSetting("source-control").id}
               title={
@@ -641,7 +641,7 @@ export function SourceControlSettingsPanel() {
               }
               headerAction={hasVersionControlSystems ? null : scanButton}
             >
-              {result.sourceControlProviders.map((item) => (
+              {providers.map((item) => (
                 <DiscoveryItemRow
                   key={`provider:${item.kind}`}
                   item={item}
@@ -669,9 +669,6 @@ export function SourceControlSettingsPanel() {
           isPending={discovery.isPending}
           onScan={handleScan}
         />
-      )}
-      {environmentId === null ? null : (
-        <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
       )}
 
       <SourceControlWritingSettingsSection />

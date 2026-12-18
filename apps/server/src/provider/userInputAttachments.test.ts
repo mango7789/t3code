@@ -14,12 +14,10 @@ import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { extractedTextPath } from "../attachmentPaths.ts";
 import * as ServerConfig from "../config.ts";
-import * as ServerSettings from "../serverSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as DocumentText from "./DocumentText.ts";
 import { extractDocumentText } from "./documentTextWorker.ts";
 import * as Cleanup from "../orchestration-v2/ResourceCleanupService.ts";
-import * as DeviceService from "../device/DeviceService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -371,10 +369,6 @@ describe("question answer paths", () => {
                   ),
                 ).pipe(Layer.provide(ProcessRunner.layer)),
                 PreviewManager.layer.pipe(Layer.provide(NodeCrypto.layer)),
-                Layer.effect(
-                  DeviceService.DeviceService,
-                  DeviceService.makeWithHosts(new Map()),
-                ).pipe(Layer.provide(Layer.merge(ServerSettings.layerTest(), NodeCrypto.layer))),
                 Layer.succeed(
                   ScheduledTaskService.ScheduledTaskService,
                   ScheduledTaskService.ScheduledTaskService.of({

@@ -13,7 +13,6 @@ import * as Scope from "effect/Scope";
 import { FetchHttpClient } from "effect/http";
 
 import * as BuiltInDrivers from "./builtInDrivers.ts";
-import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 
 const kind = SourceControlProviderKind.make;
 const layerTest = Layer.mergeAll(
@@ -62,10 +61,8 @@ it.effect(
         Effect.provideService(Scope.Scope, scope),
         Effect.provideService(BuiltInDrivers.DriverLoaders, loaders),
       );
-      assert.deepStrictEqual(
-        drivers.kinds,
-        sourceControlDefinitions.definitions.map(({ kind }) => kind),
-      );
+      assert.deepStrictEqual(drivers.kinds, [kind("github"), kind("gitlab")]);
+      assert.deepStrictEqual(Object.keys(BuiltInDrivers.DriverLoaders.defaultValue()), ["github"]);
       assert.deepStrictEqual(drivers.loaded(), []);
       assert.strictEqual(yield* drivers.get(kind("missing")), null);
       assert.deepStrictEqual(built, []);

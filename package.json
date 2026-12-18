@@ -4,6 +4,9 @@
   "type": "module",
   "scripts": {
     "prepare": "vp config --no-agent",
+    "mac:install": "pnpm --filter @t3tools/monorepo --filter @t3tools/desktop... --filter t3... --filter @t3tools/web... --filter @t3tools/scripts... --filter @t3tools/oxlint-plugin-t3code... install --frozen-lockfile",
+    "mac:dev": "node scripts/dev-runner.ts dev:desktop",
+    "mac:build": "RAYON_NUM_THREADS=3 GOMAXPROCS=3 T3CODE_DESKTOP_LOCAL_STORE=true node scripts/build-desktop-artifact.ts --platform mac --target dir --arch arm64",
     "dev": "node scripts/dev-runner.ts dev",
     "profile:startup": "node scripts/profile-startup.mjs",
     "dev:share": "node scripts/dev-runner.ts dev --share",

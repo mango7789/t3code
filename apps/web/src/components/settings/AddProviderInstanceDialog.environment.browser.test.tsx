@@ -1,8 +1,15 @@
+import { supportsAgentDriver } from "~/agentDrivers";
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
+
+// Keep exercising the generic ACP routes only in fixtures that explicitly provide that driver.
+vi.mock(import("~/agentDrivers"), async (load) => {
+  const actual = await load();
+  return { supportsAgentDriver: vi.fn(actual.supportsAgentDriver) };
+});
 
 const actions = vi.hoisted(() => ({
   toast: vi.fn(),
@@ -135,6 +142,15 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("offers only the three configured agents", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    const text = document.body.textContent;
+    for (const label of ["Codex", "Claude", "Antigravity"]) expect(text).toContain(label);
+    for (const label of ["Cursor", "OpenCode", "Kiro", "Show more"])
+      expect(text).not.toContain(label);
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({
@@ -156,7 +172,16 @@ describe("AddProviderInstanceDialog environment routing", () => {
     });
   });
 
-  it("awaits an atomic create before closing and retains prepared ACP metadata", async () => {
+  it("awaits an atomic create before closing and retains prepared ACP metadata", async ({
+    onTestFinished,
+  }) => {
+    const drivers = vi.mocked(supportsAgentDriver);
+    drivers.mockImplementation((driver) =>
+      ["codex", "claudeAgent", "antigravity", "acpRegistry"].includes(driver),
+    );
+    onTestFinished(() => {
+      drivers.mockReset();
+    });
     setup();
     const mutation = deferred<{ readonly _tag: "Success"; readonly value: unknown }>();
     settingsHooks.mutate.mockReturnValueOnce(mutation.promise);
@@ -190,7 +215,16 @@ describe("AddProviderInstanceDialog environment routing", () => {
     expect(actions.onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("creates a local command in the selected environment without a sign-in step", async () => {
+  it("creates a local command in the selected environment without a sign-in step", async ({
+    onTestFinished,
+  }) => {
+    const drivers = vi.mocked(supportsAgentDriver);
+    drivers.mockImplementation((driver) =>
+      ["codex", "claudeAgent", "antigravity", "acpRegistry"].includes(driver),
+    );
+    onTestFinished(() => {
+      drivers.mockReset();
+    });
     setup();
     await using _screen = await render(dialog());
     await click("Show more");

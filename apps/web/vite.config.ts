@@ -346,9 +346,22 @@ function wholeCjkFontsOnlyPlugin(): Plugin {
   return {
     name: "t3code:whole-cjk-fonts-only",
     transform(code, id) {
-      if (!/[/\\]@betteroffice[/\\]fonts-cjk[/\\]dist[/\\]index\.js$/.test(id)) return;
-      const stripped = code.replace(CJK_SLICE_ENTRY, "");
-      if (stripped === code) this.warn("found no CJK font slice entries to drop");
+      const module = id.replaceAll("\\", "/");
+      if (module.endsWith("/@betteroffice/fonts/dist/index.js")) {
+        // Remove unsupported faces from lookup as well as the lazy asset tables.
+        const faces = code.replace(
+          /\{\s*family: "[^"]+",[^{}]*?script: "(?:cjk-tc|cjk-jp|cjk-kr|arabic|hebrew)"\s*\},?/g,
+          "",
+        );
+        return { code: faces, map: null };
+      }
+      if (!/\/@betteroffice\/fonts-(?:cjk|latin)\/dist\/index\.js$/.test(module)) return;
+      const stripped = code
+        .replace(CJK_SLICE_ENTRY, "")
+        .replace(
+          /^[ \t]*"Noto(?:Sans(?:TC|JP|KR|Arabic|Hebrew)|NaskhArabic)-[^"]+": \(\) => new URL\([^\n]*\),?[ \t]*$/gm,
+          "",
+        );
       return { code: stripped, map: null };
     },
   };

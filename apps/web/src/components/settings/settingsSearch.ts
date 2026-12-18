@@ -62,7 +62,6 @@ export interface SettingsSearchItem {
   readonly macOnly?: boolean;
   readonly windowsOnly?: boolean;
   readonly releaseChannelOnly?: boolean;
-  readonly secretProvidersOnly?: boolean;
   /** Shown when Tools is available on a connected environment. */
   readonly mcpGatewayOnly?: boolean;
   readonly cloudOnly?: boolean;
@@ -96,7 +95,6 @@ export interface SettingsSearchAvailability {
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
   readonly hasPrimaryEnvironment?: boolean;
-  readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
 }
 
@@ -162,7 +160,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/tools",
       "/settings/threads",
       "/settings/browser",
-      "/settings/devices",
       "/settings/scheduled-tasks",
     ],
   },
@@ -172,7 +169,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
   {
     heading: msg("Connections"),
-    paths: ["/settings/connections", "/settings/access", "/settings/secrets"],
+    paths: ["/settings/connections", "/settings/access"],
   },
   {
     heading: msg("More"),
@@ -181,32 +178,13 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-/**
- * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Tools when an environment has MCP servers to manage or the Labs gateway on.
- */
-export function settingsNavGroups(
-  hasSecretProvidersEnvironment: boolean,
-  hasMcpGatewayEnvironment: boolean,
-) {
-  return NAV_GROUPS_BY_AVAILABILITY[
-    `${hasSecretProvidersEnvironment ? 1 : 0}${hasMcpGatewayEnvironment ? 1 : 0}`
-  ]!;
+const withoutTools = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+  ...group,
+  paths: group.paths.filter((path) => path !== "/settings/tools"),
+}));
+export function settingsNavGroups(hasMcpGatewayEnvironment: boolean) {
+  return hasMcpGatewayEnvironment ? ALL_SETTINGS_NAV_GROUPS : withoutTools;
 }
-
-const navGroupsWithout = (hidden: ReadonlySet<string>) =>
-  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-    ...group,
-    paths: group.paths.filter((path) => !hidden.has(path)),
-  }));
-
-/** Built once per combination, so the sidebar gets a stable list. */
-const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navGroupsWithout>>> = {
-  "11": navGroupsWithout(new Set()),
-  "10": navGroupsWithout(new Set(["/settings/tools"])),
-  "01": navGroupsWithout(new Set(["/settings/secrets"])),
-  "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
-};
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
   return `keybinding-${command}` as const;
@@ -263,10 +241,11 @@ function sourceControlHostSearchItems(
 }
 
 /** For settings that apply to every host. */
-const SOURCE_CONTROL_HOST_LABELS = sourceControlClients.definitions
+const githubDefinitions = sourceControlClients.definitions.filter((host) => host.kind === "github");
+const SOURCE_CONTROL_HOST_LABELS = githubDefinitions
   .map((definition) => definition.label)
   .join(" ");
-const SOURCE_CONTROL_HOST_TERMS = sourceControlClients.definitions
+const SOURCE_CONTROL_HOST_TERMS = githubDefinitions
   .flatMap((definition) => [definition.label, ...(definition.searchKeywords ?? [])])
   .join(" ");
 
@@ -678,15 +657,6 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment-defaults",
     searchTerms: [msg("beta mcp server gateway sign in oauth token claude codex connector proxy")],
-  },
-  {
-    id: "simlock-hosts",
-    title: msg("Simlock device hosts (alpha)"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [
-      msg("beta alpha simlock callstack simulator emulator ios android pool lease gateway"),
-    ],
   },
   {
     id: "worktree-fast-checkout",
@@ -1341,37 +1311,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow disable enable open drive preview tools sessions project override")],
   },
   {
-    id: "device-sources",
-    title: msg("Device sources"),
-    to: "/settings/devices",
-    searchTerms: [
-      msg(
-        "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
-      ),
-    ],
-  },
-  {
-    id: "agent-device-access",
-    title: msg("Agents can use devices"),
-    to: "/settings/devices",
-    targetId: "devices",
-    searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
-  },
-  {
-    id: "device-hub",
-    title: msg("Use devices"),
-    to: "/settings/devices",
-    targetId: "devices",
-    searchTerms: [msg("device hub simulator emulator ios android install start version")],
-  },
-  {
-    id: "device-platform-support",
-    title: msg("Local simulators"),
-    to: "/settings/devices",
-    targetId: "device-sources",
-    searchTerms: [msg("simulator support xcode android studio sdk avd runtime")],
-  },
-  {
     id: "browser-profiles",
     title: msg("Browser profiles"),
     to: "/settings/browser",
@@ -1443,7 +1382,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "browser-auto-show-floating-preview",
     title: msg("Auto-show floating preview"),
     to: "/settings/browser",
-    searchTerms: [msg("agent opens browser device simulator pop into view hide")],
+    searchTerms: [msg("agent opens browser pop into view hide")],
   },
   {
     id: "automatic-pull",
@@ -1467,13 +1406,6 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/source-control",
     scope: "project-defaults",
     searchTerms: [msg("pull request merge squash rebase last selected")],
-  },
-  {
-    id: "issue-trackers",
-    title: msg("Issue trackers"),
-    to: "/settings/source-control",
-    scope: "environment-defaults",
-    searchTerms: [msg("linear jira issues tracker team api key connect bind project")],
   },
   {
     id: "source-control",
@@ -1508,7 +1440,7 @@ const SETTINGS_SEARCH_ITEMS = [
     environmentOnly: true,
     scope: "project-defaults",
   },
-  ...sourceControlHostSearchItems(sourceControlClients.definitions),
+  ...sourceControlHostSearchItems(githubDefinitions),
   {
     id: "source-control-writing-style",
     title: msg("Commit and pull request writing"),
@@ -1731,21 +1663,6 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
-    id: "secret-providers",
-    title: msg("Secret providers"),
-    to: "/settings/secrets",
-    searchTerms: [msg("1password vault credentials api key")],
-    secretProvidersOnly: true,
-  },
-  {
-    id: "secret-providers-add",
-    title: msg("Add secret provider"),
-    to: "/settings/secrets",
-    targetId: "secret-providers",
-    searchTerms: [msg("new 1password vault op cli account")],
-    secretProvidersOnly: true,
-  },
-  {
     id: "archive",
     title: msg("Archived threads"),
     to: "/settings/archived",
@@ -1920,7 +1837,6 @@ export function filterAvailableSettingsSearchItems(
         availability.hasFastWorktreeCheckoutEnvironment === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
-      (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
       (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
   );
 }

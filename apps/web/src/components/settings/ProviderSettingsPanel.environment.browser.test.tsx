@@ -1,3 +1,4 @@
+import { supportsAgentDriver } from "~/agentDrivers";
 import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
@@ -15,6 +16,12 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render } from "../../../test/render";
+
+// Keep exercising the generic ACP routes only in fixtures that explicitly provide that driver.
+vi.mock(import("~/agentDrivers"), async (load) => {
+  const actual = await load();
+  return { supportsAgentDriver: vi.fn(actual.supportsAgentDriver) };
+});
 
 const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
@@ -284,7 +291,16 @@ describe("EnvironmentProviderSettings routing", () => {
     );
   });
 
-  it("routes explicit ACP browser authentication consent to the selected environment", async () => {
+  it("routes explicit ACP browser authentication consent to the selected environment", async ({
+    onTestFinished,
+  }) => {
+    const drivers = vi.mocked(supportsAgentDriver);
+    drivers.mockImplementation((driver) =>
+      ["codex", "claudeAgent", "antigravity", "acpRegistry"].includes(driver),
+    );
+    onTestFinished(() => {
+      drivers.mockReset();
+    });
     await setup();
     const instanceId = ProviderInstanceId.make("acpRegistry_antigravity");
     const action = {
@@ -321,7 +337,33 @@ describe("EnvironmentProviderSettings routing", () => {
     });
   });
 
-  it("lists an ACP instance once when its id is a built-in driver's default id", async () => {
+  it("does not offer an old provider instance as an agent", async () => {
+    await setup();
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: {
+        [customId]: {
+          driver: ProviderDriverKind.make("cursor"),
+          displayName: "Old Cursor",
+          enabled: true,
+        },
+      },
+    };
+    await using _screen = await render(panel());
+    expect(document.body.textContent).not.toContain("Old Cursor");
+    expect(state.settings.providerInstances[customId]?.displayName).toBe("Old Cursor");
+  });
+
+  it("lists an ACP instance once when its id is a built-in driver's default id", async ({
+    onTestFinished,
+  }) => {
+    const drivers = vi.mocked(supportsAgentDriver);
+    drivers.mockImplementation((driver) =>
+      ["codex", "claudeAgent", "antigravity", "acpRegistry"].includes(driver),
+    );
+    onTestFinished(() => {
+      drivers.mockReset();
+    });
     await setup();
     const instanceId = ProviderInstanceId.make("antigravity");
     state.settings = {
@@ -400,7 +442,16 @@ describe("EnvironmentProviderSettings routing", () => {
 });
 
 describe("EnvironmentProviderSettings instance removal", () => {
-  it("offers delete for an ACP instance whose id is a built-in driver's default id", async () => {
+  it("offers delete for an ACP instance whose id is a built-in driver's default id", async ({
+    onTestFinished,
+  }) => {
+    const drivers = vi.mocked(supportsAgentDriver);
+    drivers.mockImplementation((driver) =>
+      ["codex", "claudeAgent", "antigravity", "acpRegistry"].includes(driver),
+    );
+    onTestFinished(() => {
+      drivers.mockReset();
+    });
     await setup();
     const instanceId = ProviderInstanceId.make("antigravity");
     state.settings = {

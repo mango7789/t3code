@@ -1943,12 +1943,14 @@ function OpenCommandPaletteDialog(props: {
       "repository",
       "repo",
       "git",
-      ...sourceControlClients.definitions.flatMap((definition) =>
-        definition.pickerLabel
-          .toLowerCase()
-          .split(/[^a-z0-9]+/u)
-          .filter(Boolean),
-      ),
+      ...sourceControlClients.definitions
+        .filter((host) => host.kind === "github")
+        .flatMap((definition) =>
+          definition.pickerLabel
+            .toLowerCase()
+            .split(/[^a-z0-9]+/u)
+            .filter(Boolean),
+        ),
       "url",
       "environment",
     ],
@@ -2003,15 +2005,17 @@ function OpenCommandPaletteDialog(props: {
       value: "action:pull-requests",
       searchTerms: [
         ...new Set(
-          sourceControlClients.definitions.flatMap((definition) => {
-            const shortLabel = definition.changeRequest.shortLabel.toLowerCase();
-            return [
-              definition.changeRequest.plural,
-              `${shortLabel}s`,
-              shortLabel,
-              ...definition.label.toLowerCase().split(/[^a-z0-9]+/u),
-            ].filter(Boolean);
-          }),
+          sourceControlClients.definitions
+            .filter((host) => host.kind === "github")
+            .flatMap((definition) => {
+              const shortLabel = definition.changeRequest.shortLabel.toLowerCase();
+              return [
+                definition.changeRequest.plural,
+                `${shortLabel}s`,
+                shortLabel,
+                ...definition.label.toLowerCase().split(/[^a-z0-9]+/u),
+              ].filter(Boolean);
+            }),
         ),
         "review",
         "merge",

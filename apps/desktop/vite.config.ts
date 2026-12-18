@@ -65,6 +65,11 @@ export default defineConfig({
         dependsOn: ["t3#build"],
         cache: false,
       },
+      "build:mac:bundle": {
+        cache: false,
+        command:
+          "node scripts/build-apple-speech.mjs && node scripts/build-preview-annotation-css.mjs && vp pack",
+      },
       // CI bundle jobs skip the Linux browser secret helper; packaging stages one per arch.
       "build:bundle": {
         command: "node scripts/build-preview-annotation-css.mjs && vp pack",

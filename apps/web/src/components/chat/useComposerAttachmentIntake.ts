@@ -1,3 +1,4 @@
+import { pendingDraftWork } from "./pendingDraftWork";
 import { useMessages, msg } from "gt-react";
 
 import { getFormattingLocale } from "~/i18n/runtime";
@@ -18,6 +19,7 @@ import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
   type DraftId,
+  composerFileDedupKey,
   composerFileMatchesReattachMarker,
   composerFileNeedsReattach,
   composerTargetKey,
@@ -31,6 +33,7 @@ import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
   classifyComposerAttachmentFile,
   composerFileAttachmentMimeType,
+  composerFilesHaveSameBytes,
   composerImageSourceKey,
   readComposerImageBytes,
   normalizeComposerImageFileMimeType,
@@ -101,7 +104,10 @@ export function useComposerAttachmentIntake(input: {
   readonly addComposerImage: (image: ComposerImageAttachment) => string[];
   readonly addComposerImagesToDraft: (images: ComposerImageAttachment[]) => string[];
   /** Added ids get inline chips; committed ids also count files that replaced reattach markers. */
-  readonly addComposerFilesToDraft: (files: ComposerFileAttachment[]) => {
+  readonly addComposerFilesToDraft: (
+    files: ComposerFileAttachment[],
+    options?: { readonly allowDuplicates?: boolean },
+  ) => {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
@@ -329,8 +335,9 @@ export function useComposerAttachmentIntake(input: {
     const addFilesToDraft = (
       files: ComposerFileAttachment[],
       selection: { start: number; end: number } | undefined,
+      addOptions?: { readonly allowDuplicates?: boolean },
     ) => {
-      const { addedIds, committedIds } = addComposerFilesToDraft(files);
+      const { addedIds, committedIds } = addComposerFilesToDraft(files, addOptions);
       const storedIds = new Set(addedIds);
       const storedFiles = files.filter((file) => storedIds.has(file.id));
       stagedCount += committedIds.length;
@@ -359,6 +366,45 @@ export function useComposerAttachmentIntake(input: {
         });
       }
     }
+    // The draft drops a file whose name, type and size match one it holds. Only those files are
+    // read, so an edited copy is kept and a byte-for-byte repeat is still dropped. A question
+    // answer keeps the drop: an option picked during the read sets its attachments aside.
+    const heldFileIds = new Set(getComposerDraft(attachmentDraftTarget)?.files.map((f) => f.id));
+    const repeatedFiles = acceptedFiles.filter((file) => !heldFileIds.has(file.id));
+    // Claimed while the fallbacks still run, so a waiting send cannot slip in between them.
+    const keepDistinctFiles = async (fallbacks: Promise<void>) => {
+      if (repeatedFiles.length === 0 || questionAttachmentTarget) return fallbacks;
+      pendingDraftWork.begin(attachmentTargetKey);
+      await fallbacks
+        .then(async () => {
+          for (const file of repeatedFiles) {
+            // Another paste can add a match during a read, so read until none is left unread.
+            const compared = new Set<string>();
+            const nextHeld = () =>
+              getComposerDraft(attachmentDraftTarget)?.files.find(
+                (held) =>
+                  !compared.has(held.id) &&
+                  composerFileDedupKey(held) === composerFileDedupKey(file),
+              );
+            let held = nextHeld();
+            let drop = held === undefined;
+            while (held && !drop) {
+              compared.add(held.id);
+              drop =
+                !held.file ||
+                !file.file ||
+                (await composerFilesHaveSameBytes(held.file, file.file));
+              held = nextHeld();
+            }
+            if (drop) continue;
+            // Another paste may have taken the last slot during the read.
+            if (addFilesToDraft([file], undefined, { allowDuplicates: true }).length === 0) {
+              setThreadError(threadId, attachmentLimitError);
+            }
+          }
+        })
+        .finally(() => pendingDraftWork.end(attachmentTargetKey));
+    };
 
     const applyLocalPathFallbacks = async () => {
       if (localPathFallbacks.length === 0 || !insertLocalFileFallbackPaths) return;
@@ -406,7 +452,7 @@ export function useComposerAttachmentIntake(input: {
       }
     };
     if (acceptedImages.length === 0) {
-      await applyLocalPathFallbacks();
+      await keepDistinctFiles(applyLocalPathFallbacks());
       return { inserted: insertedAny, staged: stagedCount };
     }
 
@@ -434,7 +480,7 @@ export function useComposerAttachmentIntake(input: {
       imageAttachmentsGetChips && !insertedAny
         ? composerEditorRef.current?.captureAttachmentInsertion()
         : undefined;
-    await applyLocalPathFallbacks();
+    await keepDistinctFiles(applyLocalPathFallbacks());
     if (insertedAny) {
       pendingInsertion?.dispose();
       pendingInsertion = undefined;

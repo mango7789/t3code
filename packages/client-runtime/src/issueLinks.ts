@@ -5,14 +5,22 @@ import {
   type IssueTrackerConnectionList,
   type RepositoryIdentity,
 } from "@t3tools/contracts";
-import {
-  LINEAR_HOST,
-  LINEAR_KIND,
-  parseLinearIssueUrl,
-} from "@t3tools/issue-tracker-linear/shared/issueUrl";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
+
+// Recognize historical links without loading an issue tracker.
+const LINEAR_KIND = IssueTrackerKind.make("linear");
+const LINEAR_HOST = "linear.app";
+
+/** `https://linear.app/<workspace>/issue/<TEAM>-<n>[/<slug>]`, keeping the workspace. */
+function parseLinearIssueUrl(url: URL) {
+  if (url.protocol !== "https:" || url.host.toLowerCase() !== LINEAR_HOST) return null;
+  const [, workspace, resource, key] = url.pathname.split("/");
+  if (!workspace || resource !== "issue" || key === undefined) return null;
+  const scope = /^([A-Z][A-Z0-9_]*)-[1-9][0-9]*$/.exec(key)?.[1];
+  return scope === undefined ? null : { host: LINEAR_HOST, workspace, scope, key };
+}
 
 type LinkProject = Pick<EnvironmentProject, "id" | "environmentId" | "repositoryIdentity">;
 
