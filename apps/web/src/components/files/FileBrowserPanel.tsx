@@ -5,6 +5,7 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
+  FileTree as FileTreeModel,
 } from "@pierre/trees";
 import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/contracts";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
@@ -202,6 +203,40 @@ function buildTreeEntries(entries: readonly ProjectEntry[]) {
   // thousands, so expand all skips ignored folders. They still open by hand.
   const expandableDirectoryPaths = directories.filter((entry) => !entry.ignored).map(treePath);
   return { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths };
+}
+
+// Pierre replaces a folder with its only child when it compacts their labels.
+// Without a focus transfer it falls back to an ancestor or the first row.
+function restoreFlattenedFolderFocus(
+  model: FileTreeModel,
+  path: string,
+  entries: readonly ProjectEntry[],
+) {
+  // Resolve by path since other listings may have inserted rows above this one.
+  const children = onlyChildren(entries);
+  let target = path.slice(0, -1);
+  let child = children.get(target);
+  while (child?.kind === "directory") {
+    target = child.path;
+    child = children.get(target);
+  }
+  if (`${target}/` === path) return;
+  model.focusPath(`${target}/`);
+
+  // Focus scrolls its target into view. If the user has already scrolled past
+  // the folder, keep keyboard focus in the viewport without selecting a file.
+  const viewport = model
+    .getFileTreeContainer()
+    ?.shadowRoot?.querySelector<HTMLElement>("[data-file-tree-virtualized-scroll]");
+  const height = model.getItemHeight();
+  if (!viewport || viewport.clientHeight < 2 * height) return;
+  const index = model.getFocusedIndex();
+  const first = Math.ceil(viewport.scrollTop / height);
+  const last = Math.floor((viewport.scrollTop + viewport.clientHeight) / height) - 1;
+  const nearest = Math.max(first, Math.min(last, index));
+  if (nearest === index) return;
+  const anchor = model.getVisibleRows(nearest, nearest)[0];
+  if (anchor) model.focusPath(anchor.path);
 }
 
 // A symlink to its own parent lists itself as an only child without end.
@@ -604,6 +639,7 @@ export default function FileBrowserPanel({
       return;
     }
     const updates = buildFileTreePathUpdates(previousTreePaths, treePaths);
+    const focusedPath = model.getFocusedPath();
     if (shouldRebuildFileTree(previousTreePaths, treePaths, updates)) {
       // A reset keeps old search matches, so search closes first and recomputes afterwards.
       const activeSearch = model.isSearchOpen() ? model.getSearchValue() : null;
@@ -617,10 +653,17 @@ export default function FileBrowserPanel({
     } else {
       return;
     }
+    if (
+      focusedPath?.endsWith("/") &&
+      model.getFocusedPath() !== focusedPath &&
+      !model.isSearchOpen()
+    ) {
+      restoreFlattenedFolderFocus(model, focusedPath, entries);
+    }
     if (followedRevealRef.current !== null) {
       model.scrollToPath(followedRevealRef.current, { focus: false, offset: "center" });
     }
-  }, [ready, entryKinds, entryKindsRef, model, treePaths]);
+  }, [ready, entries, entryKinds, entryKindsRef, model, treePaths]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {
