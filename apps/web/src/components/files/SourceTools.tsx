@@ -28,8 +28,11 @@ function paintMap(canvas: HTMLCanvasElement, folding: FileFolding) {
   const { width, height } = canvas;
   ctx.clearRect(0, 0, width, height);
   const visible = lines.length - folding.hidden.size;
-  const samples = Math.min(visible, Math.floor(height / 2));
+  // A two-pixel row pitch leaves a gap between strokes even in very long files.
+  const samples = Math.min(visible, Math.max(1, Math.floor(height / 4)));
   const step = height / samples;
+  const column = (width - 16) / 88;
+  ctx.fillStyle = getComputedStyle(canvas).color;
 
   let offset = 0;
   const iterator = folding.hiddenBlocks.values();
@@ -42,18 +45,12 @@ function paintMap(canvas: HTMLCanvasElement, folding: FileFolding) {
       index += size;
       next = iterator.next();
     }
-    const text = lines[index]!.slice(0, 120).replaceAll("\t", "    ");
+    const text = lines[index]!.slice(0, 88).replaceAll("\t", "    ").slice(0, 88);
     const indent = text.search(/\S/);
     if (indent < 0) continue;
-    ctx.globalAlpha = indent === 0 ? 0.9 : 0.68;
-    ctx.fillStyle = indent === 0 ? "#9284cd" : "#8495a9";
+    ctx.globalAlpha = indent === 0 ? 0.58 : 0.36;
     for (const word of text.matchAll(/\S+/g)) {
-      ctx.fillRect(
-        6 + word.index * 2.1,
-        Math.floor(i * step),
-        word[0].length * 1.92,
-        Math.max(1, Math.min(3, Math.floor(step * 0.7))),
-      );
+      ctx.fillRect(8 + word.index * column, Math.round(i * step), word[0].length * column, 2);
     }
   }
 }
@@ -113,7 +110,7 @@ export function SourceTools({
       }
       const size = Math.min(
         railHeight,
-        Math.max(12, Math.round((railHeight * clientHeight) / scrollHeight)),
+        Math.max(18, Math.round((railHeight * clientHeight) / scrollHeight)),
       );
       const progress = Math.max(0, Math.min(1, scrollTop / (scrollHeight - clientHeight)));
       slider.style.height = `${size}px`;
@@ -188,12 +185,12 @@ export function SourceTools({
       <div
         hidden
         data-source-map=""
-        className="peer group absolute top-1.5 right-2 z-20 h-[45%] max-h-[360px] w-[clamp(40px,12%,96px)] overflow-hidden rounded-xs select-none hover:bg-code active:bg-code"
+        className="peer group absolute top-1.5 right-2 z-20 h-[45%] max-h-[360px] w-[clamp(40px,12%,96px)] overflow-hidden rounded-md text-(--code-foreground) select-none hover:bg-code active:bg-code"
       >
         <canvas
           ref={canvas}
-          width={160}
-          className="absolute inset-0 size-full cursor-pointer touch-none opacity-75 group-hover:opacity-100"
+          width={192}
+          className="absolute inset-0 size-full cursor-pointer touch-none opacity-80 group-hover:opacity-100"
           aria-hidden="true"
           onPointerDown={(event) => {
             if (!thumb.current || event.button !== 0) return;
@@ -216,7 +213,7 @@ export function SourceTools({
         />
         <div
           ref={thumb}
-          className="pointer-events-none absolute inset-x-0 top-0 bg-foreground/14 group-hover:bg-foreground/22"
+          className="pointer-events-none absolute inset-x-0 top-0 rounded-sm bg-current/10 after:absolute after:inset-y-0.5 after:right-0.5 after:w-0.5 after:rounded-full after:bg-current/55 group-hover:bg-current/15 group-active:bg-current/20"
         />
       </div>
       {scope && jump === null && (

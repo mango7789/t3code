@@ -23,23 +23,15 @@ export const FILE_SURFACE_SUBHEADER_CLASS =
 
 export const FILE_LINK_REVEAL_ATTRIBUTE = "data-file-link-reveal";
 
-// Pierre centers its two-pixel caret on the insertion point. Start cell shapes at that point.
-const cursorShapes = {
-  line: "width: 2px;",
-  "line-thin": "width: 1px !important; left: 1px !important;",
-  block:
-    "left: 1px !important; width: 1ch !important; background: white !important; mix-blend-mode: difference;",
-  "block-outline":
-    "left: 1px !important; width: 1ch !important; background: transparent !important; box-shadow: inset 0 0 0 1px currentColor;",
-  underline: "left: 1px !important; width: 1ch !important; clip-path: inset(calc(100% - 2px) 0 0);",
-  "underline-thin":
-    "left: 1px !important; width: 1ch !important; clip-path: inset(calc(100% - 1px) 0 0);",
-} satisfies Record<ClientSettings["codeCursorStyle"], string>;
-
+// Invert the rendered cell so the character remains legible on either editor background.
 export function editorCursorCSS(style: ClientSettings["codeCursorStyle"]) {
+  const shape =
+    style === "block"
+      ? "left: 1px !important; width: 1ch !important; border-radius: 1.5px; background: rgb(255 255 255 / 88%) !important; mix-blend-mode: difference;"
+      : "width: 2px; background: var(--code-foreground) !important;";
   return `
     [data-editor-overlay] [data-caret] {
-      ${cursorShapes[style]}
+      ${shape}
       animation: none !important;
     }
     @media (prefers-reduced-motion: no-preference) {

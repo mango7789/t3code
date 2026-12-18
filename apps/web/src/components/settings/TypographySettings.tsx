@@ -36,6 +36,7 @@ import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./Setti
 import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import {
   SettingResetButton,
   SettingsRow,
@@ -256,42 +257,27 @@ function CodeCursorRow() {
   const searchableSetting = useSearchableSetting();
   const { codeCursorStyle: style } = useScopedSettings();
   const update = useUpdateScopedSettings();
-  const choices = {
-    block: [gt`Block`, "bg-current"],
-    "block-outline": [gt`Block outline`, "border border-current"],
-    line: [gt`Line`, "border-l-2 border-current"],
-    "line-thin": [gt`Thin line`, "border-l border-current"],
-    underline: [gt`Underline`, "border-b-2 border-current"],
-    "underline-thin": [gt`Thin underline`, "border-b border-current"],
-  } as const;
-  const preview = ([label, shape]: (typeof choices)[keyof typeof choices]) => (
-    <span className="inline-flex items-center gap-2">
-      <span aria-hidden="true" className={`h-3.5 w-2 ${shape}`} />
-      {label}
-    </span>
-  );
   return (
     <SettingsRow
       {...searchableSetting("code-cursor")}
       control={
-        <Select
-          value={style}
-          onValueChange={(value) => {
-            if (value && Object.hasOwn(choices, value))
-              update({ codeCursorStyle: value as keyof typeof choices });
+        <ToggleGroup
+          aria-label={gt`Code cursor`}
+          value={[style]}
+          onValueChange={([codeCursorStyle]) => {
+            if (codeCursorStyle === "block" || codeCursorStyle === "line")
+              update({ codeCursorStyle });
           }}
         >
-          <SelectTrigger size="sm" aria-label={gt`Code cursor`}>
-            <SelectValue>{preview(choices[style])}</SelectValue>
-          </SelectTrigger>
-          <SelectPopup align="end" alignItemWithTrigger={false}>
-            {Object.entries(choices).map(([id, choice]) => (
-              <SelectItem key={id} value={id}>
-                {preview(choice)}
-              </SelectItem>
-            ))}
-          </SelectPopup>
-        </Select>
+          <ToggleGroupItem value="block">
+            <span aria-hidden="true" className="h-3.5 w-2 rounded-xs bg-current" />
+            {gt`Block`}
+          </ToggleGroupItem>
+          <ToggleGroupItem value="line">
+            <span aria-hidden="true" className="h-3.5 w-0.5 bg-current" />
+            {gt`Line`}
+          </ToggleGroupItem>
+        </ToggleGroup>
       }
     />
   );

@@ -546,12 +546,23 @@ export const ClientSettingsSchema = Schema.Struct({
   fontFamilyChat: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   codeCursorStyle: Schema.Literals([
     "line",
-    "line-thin",
     "block",
+    // Collapse saved styles from the original six-way picker on read.
+    "line-thin",
     "block-outline",
     "underline",
     "underline-thin",
-  ]).pipe(Schema.withDecodingDefault(Effect.succeed("block" as const))),
+  ]).pipe(
+    Schema.decodeTo(
+      Schema.Literals(["line", "block"]),
+      SchemaTransformation.transform({
+        decode: (style): "line" | "block" =>
+          style === "block" || style === "block-outline" ? "block" : "line",
+        encode: (style) => style,
+      }),
+    ),
+    Schema.withDecodingDefault(Effect.succeed("block" as const)),
+  ),
   codeColorScheme: Schema.Literals([
     "auto",
     "quiet-light",
