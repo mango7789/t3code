@@ -1,3 +1,5 @@
+import { SourceTools } from "./SourceTools";
+import { useFileFolding } from "./fileFolding";
 import { useGitGutter, withChangeBlock, InlineChange } from "./useGitGutter";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
@@ -896,6 +898,11 @@ function useFileLineReveal(
         const currentContents = instance.file?.contents;
         const line = resolveRevealLine(currentContents, revealLine, complete);
         if (line === null && currentContents !== undefined && complete === false) return;
+        if (line !== null && instance.isLineInCollapsedContext(line)) {
+          instance.revealLine(line);
+          if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
+          return;
+        }
         const targetTop = line === null ? null : resolveScrollTarget(line);
         if (line === null || targetTop === null) {
           if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
@@ -1027,6 +1034,7 @@ function EditableFileSurface({
   if (contents !== (editedContents ?? externalFile.contents)) {
     setExternalFile(editableFileContents(environmentId, cwd, relativePath, contents));
     setEditedContents(null);
+    setSelectionOverride(null);
     // A reload from disk can remove the line a comment draft sits on; the draft would stay
     // hidden yet keep line selection and the comment button off for the whole file.
     // Lone CR breaks lines too, as the editor and resolveRevealLine count them.
@@ -1215,9 +1223,10 @@ function EditableFileSurface({
       );
     });
   };
-  const hasOpenCommentForm = lineAnnotations.some((annotation) =>
+  const draftLine = lineAnnotations.find((annotation) =>
     annotation.metadata.entries.some((entry) => entry.kind === "draft"),
-  );
+  )?.lineNumber;
+  const hasOpenCommentForm = draftLine !== undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- installs selection dismissal listeners on the editor surface DOM node
   useEffect(() => {
     const root = surfaceRef.current;
@@ -1280,13 +1289,7 @@ function EditableFileSurface({
     setSelectedRange(range);
     beginComment(range);
   };
-  const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
-    setSelectedRange(range);
-    if (range) {
-      beginComment(range);
-    }
-  };
-
+  const { folding, renderFolds } = useFileFolding(draftLine);
   const { opened, decorate } = useGitGutter(
     environmentId,
     cwd,
@@ -1301,7 +1304,10 @@ function EditableFileSurface({
   const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
-    if (phase !== "unmount") decorate(fileContainer);
+    if (phase !== "unmount") {
+      decorate(fileContainer);
+      renderFolds(fileContainer, instance);
+    }
 
     if (selectionFrameRef.current !== null) {
       cancelAnimationFrame(selectionFrameRef.current);
@@ -1318,7 +1324,7 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={setSurfaceElement} className="flex min-h-0 flex-1">
+      <div ref={setSurfaceElement} className="relative flex min-h-0 min-w-0 flex-1">
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1335,9 +1341,12 @@ function EditableFileSurface({
               disableFileHeader: true,
               enableGutterUtility: !hasOpenCommentForm,
               enableLineSelection: !hasOpenCommentForm,
-              onGutterUtilityClick: setSelectedRange,
+              onGutterUtilityClick: (range) => {
+                setSelectedRange(range);
+                beginComment(range);
+              },
               onLineSelectionChange: setSelectedRange,
-              onLineSelectionEnd: handleLineSelectionEnd,
+              onLineSelectionEnd: setSelectedRange,
               overflow: wordWrap ? "wrap" : "scroll",
               theme: diffThemeName,
               preferredHighlighter: PREFERRED_HIGHLIGHTER,
@@ -1396,6 +1405,16 @@ function EditableFileSurface({
             className="min-h-full"
           />
         </Virtualizer>
+        <SourceTools
+          folding={folding}
+          container={scrollContainer}
+          focusEditor={(line) =>
+            editorRef.current?.focus({
+              preventScroll: true,
+              ...(line !== undefined ? { lineNumber: line } : {}),
+            })
+          }
+        />
         <FileSelectionToolbar
           container={scrollContainer}
           disabled={hasOpenCommentForm}

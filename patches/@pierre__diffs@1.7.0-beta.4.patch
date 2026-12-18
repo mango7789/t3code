@@ -1,3 +1,136 @@
+diff --git a/dist/components/CodeView.js b/dist/components/CodeView.js
+index 0b14f54..9747bf8 100644
+--- a/dist/components/CodeView.js
++++ b/dist/components/CodeView.js
+@@ -667,7 +667,7 @@ var CodeView = class CodeView {
+ 	}
+ 	isSearchMatchHidden(item, match) {
+ 		if (item.item.collapsed === true) return true;
+-		return item.type === "diff" && item.instance.isLineInCollapsedContext(match.lineNumber, match.side);
++		return item.instance.isLineInCollapsedContext(match.lineNumber, match.side);
+ 	}
+ 	revealSearchMatch(item, match) {
+ 		const { item: collapsedItem } = item;
+@@ -681,7 +681,7 @@ var CodeView = class CodeView {
+ 			const { onItemCollapsedChange } = this.options;
+ 			onItemCollapsedChange?.(collapsedItem, openedItem);
+ 		}
+-		if (item.type === "diff" && item.instance.isLineInCollapsedContext(match.lineNumber, match.side)) item.instance.revealLine(match.lineNumber, match.side);
++		if (item.instance.isLineInCollapsedContext(match.lineNumber, match.side)) item.instance.revealLine(match.lineNumber, match.side);
+ 	}
+ 	getSearchTopInset() {
+ 		const { root, searchPanel } = this;
+diff --git a/dist/components/VirtualizedFile.d.ts b/dist/components/VirtualizedFile.d.ts
+index 2f3e1a6..f0f1399 100644
+--- a/dist/components/VirtualizedFile.d.ts
++++ b/dist/components/VirtualizedFile.d.ts
+@@ -29,6 +29,11 @@ declare class VirtualizedFile<LAnnotation = undefined, Caret = undefined> extend
+   private hasLineAnnotations;
+   private hasUniformLineHeights;
+   private currentGhostTextRows;
++  /** One-based hidden line -> enclosing visible fold. The source document stays intact. */
++  setLineFolds(hidden: ReadonlyMap<number, { start: number; end: number }>, reveal: (line: number) => void): void;
++  getFoldSource(): string;
++  isLineInCollapsedContext(line: number): boolean;
++  revealLine(line: number): boolean;
+   getLineHeight(lineIndex: number, hasMetadataLine?: boolean): number;
+   setOptions(options: FileOptions<LAnnotation, Caret> | undefined): void;
+   setThemeType(themeType: ThemeTypes): void;
+diff --git a/dist/components/VirtualizedFile.js b/dist/components/VirtualizedFile.js
+index 39d2805..bd11a6b 100644
+--- a/dist/components/VirtualizedFile.js
++++ b/dist/components/VirtualizedFile.js
+@@ -65,7 +65,42 @@ var VirtualizedFile = class extends File {
+ 	hasLineAnnotations() {
+ 		return this.getLayoutAnnotations().some((annotation) => annotation.lineNumber > 0);
+ 	}
++	setLineFolds(hidden, reveal) {
++		const next = hidden.size ? hidden : void 0;
++		if (next === this.lineFolds) return;
++		this.getAdvancedVirtualizer()?.capturePendingLayoutAnchor();
++		if (next && this.editor) {
++			for (const { start, end } of this.editor.getViewState().selections ?? []) {
++				const fold = next.get(start.line + 1) ?? next.get(end.line + 1);
++				if (!fold) continue;
++				const position = { line: fold.start - 1, character: Number.MAX_SAFE_INTEGER };
++				this.editor.setSelections([{ start: position, end: position, direction: "none" }]);
++				break;
++			}
++		}
++		this.lineFolds = next;
++		this.onRevealFold = next && reveal;
++		this.renderChange(true);
++	}
++	getFoldSource() {
++		return this.getWorkingFile()?.contents ?? "";
++	}
++	isLineInCollapsedContext(line) {
++		return this.lineFolds?.has(line) ?? false;
++	}
++	getNearestRenderableLine(line, direction) {
++		const fold = this.lineFolds?.get(line);
++		if (!fold) return line;
++		if (direction === "up") return fold.start;
++		return fold.end < this.fileRenderer.getLineCount(this.getWorkingFile()) ? fold.end + 1 : void 0;
++	}
++	revealLine(line) {
++		if (!this.isLineInCollapsedContext(line)) return false;
++		this.onRevealFold(line);
++		return true;
++	}
+ 	hasUniformLineHeights() {
++		if (this.lineFolds != null) return false;
+ 		const { overflow = "scroll" } = this.options;
+ 		return overflow === "scroll" && !this.hasLineAnnotations() && this.cache.heights.size === 0 && this.cache.ghostTextRows.size === 0;
+ 	}
+@@ -73,6 +108,7 @@ var VirtualizedFile = class extends File {
+ 		return this.editor?.__getGhostTextRows() ?? NO_GHOST_TEXT_ROWS;
+ 	}
+ 	getLineHeight(lineIndex, hasMetadataLine = false) {
++		if (this.lineFolds?.has(lineIndex + 1)) return 0;
+ 		const { cache } = this;
+ 		const cached = cache.heights.get(lineIndex);
+ 		if (cache.ghostTextRows.size === 0) return cached ?? this.metrics.lineHeight * (hasMetadataLine ? 2 : 1);
+@@ -236,6 +272,7 @@ var VirtualizedFile = class extends File {
+ 		return this.virtualizer.type === "simple" ? this.virtualizer.getRoot() : this.virtualizer.getContainerElement();
+ 	}
+ 	scrollToLine(lineNumber, align, onDone) {
++		this.revealLine(lineNumber);
+ 		const { virtualizer } = this;
+ 		if (virtualizer.type === "advanced") {
+ 			virtualizer.scrollToInstanceLine(this, lineNumber, align, onDone);
+@@ -581,6 +618,31 @@ var VirtualizedFile = class extends File {
+ 			bufferBefore: 0,
+ 			bufferAfter: fileHeight - headerRegion - paddingBottom
+ 		};
++		// Walk visible rows, skipping whole folds. Keep source coordinates for highlighting and editing.
++		if (this.lineFolds != null) {
++			const startTop = Math.max(codeRegionTop, top - fileTop - hunkLineCount * lineHeight);
++			const checkpoint = this.getLayoutCheckpointBeforeTop(startTop);
++			let start = checkpoint?.lineIndex ?? 0;
++			let y = checkpoint?.top ?? codeRegionTop;
++			const next = (i) => this.lineFolds.get(i + 1)?.end ?? i + 1;
++			while (start < lineCount && y + this.getLineHeight(start) <= startTop) {
++				y += this.getLineHeight(start);
++				start = next(start);
++			}
++			const bufferBefore = start === 0 ? 0 : y - headerRegion;
++			let end = start;
++			while (end < lineCount && y < bottom - fileTop + hunkLineCount * lineHeight) {
++				y += this.getLineHeight(end);
++				end = next(end);
++			}
++			return {
++				startingLine: start,
++				totalLines: Math.min(end, lineCount) - start,
++				bufferBefore,
++				bufferAfter: Math.max(0, fileHeight - paddingBottom - y),
++				lineFolds: this.lineFolds
++			};
++		}
+ 		if (lineCount <= hunkLineCount) return {
+ 			startingLine: 0,
+ 			totalLines: hunkLineCount,
 diff --git a/dist/components/web-components.js b/dist/components/web-components.js
 index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ddb71ccb45915f5011ca0eed5aa2d09ede3fdad2 100644
 --- a/dist/components/web-components.js
@@ -45,7 +178,7 @@ index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ddb71ccb45915f5011ca0eed5aa2d09e
  	customElements.define(DIFFS_TAG_NAME, FileDiffContainer);
  }
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216d22a09a7 100644
+index b4c2803..c4fa927 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
 @@ -95,6 +95,8 @@ var Editor = class {
@@ -100,6 +233,29 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216
  			else if (this.#selections !== void 0 && this.#selections.length > 0 && this.#contentHasFocus && !this.#retainSearchPanelFocus) this.focus({ preventScroll: true });
  			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
  			if (restoreEditorStateOnSync) {
+@@ -898,18 +906,18 @@ var Editor = class {
+ 		return isVirtualizedEditorComponent(this.#fileInstance) ? this.#fileInstance : void 0;
+ 	}
+ 	#isLineInCollapsedContext(line) {
+-		return this.#fileDiffInstance?.isLineInCollapsedContext?.(line + 1) ?? false;
++		return this.#fileInstance?.isLineInCollapsedContext?.(line + 1) ?? false;
+ 	}
+ 	get #resolveRenderableLine() {
+-		const fileInstance = this.#fileDiffInstance;
+-		if (fileInstance == null) return;
++		const fileInstance = this.#fileInstance;
++		if (fileInstance?.getNearestRenderableLine == null) return;
+ 		return (line, direction) => {
+ 			const nearest = fileInstance.getNearestRenderableLine(line + 1, direction);
+ 			return nearest == null ? void 0 : nearest - 1;
+ 		};
+ 	}
+ 	#revealLineIfCollapsed(line) {
+-		if (this.#isLineInCollapsedContext(line)) this.#fileDiffInstance?.revealLine?.(line + 1);
++		if (this.#isLineInCollapsedContext(line)) this.#fileInstance?.revealLine?.(line + 1);
+ 	}
+ 	get #diffSyle() {
+ 		return this.#fileDiffInstance?.options.diffStyle ?? "split";
 @@ -1022,6 +1030,19 @@ var Editor = class {
  		this.#tokenizer?.applyStyle();
  		this.#spriteElement = createSpriteElement();
@@ -359,6 +515,22 @@ index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea
  	}
  	/**
  	* Re-measure the '0' character width against the font that is loaded right
+diff --git a/dist/layout/FileLayout.js b/dist/layout/FileLayout.js
+index 2ef0e20..b92af7d 100644
+--- a/dist/layout/FileLayout.js
++++ b/dist/layout/FileLayout.js
+@@ -53,6 +53,11 @@ var FileLayout = class {
+ 		const end = Math.min(renderRange.startingLine + renderRange.totalLines, totalLines);
+ 		for (let line = renderRange.startingLine; line < end; line++) {
+ 			const lineNumber = line + 1;
++			const fold = renderRange.lineFolds?.get(lineNumber);
++			if (fold != null) {
++				line = fold.end - 1;
++				continue;
++			}
+ 			const key = `a${model.lineId(line)}`;
+ 			positions.set(key, column.specs.length);
+ 			pushRow(column, this.#lineRow(input, line, key));
 diff --git a/dist/rows/RowSource.js b/dist/rows/RowSource.js
 index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940411259d8 100644
 --- a/dist/rows/RowSource.js
@@ -419,6 +591,19 @@ index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940
  function areTokensEqual(a, b) {
  	if (a === b) return true;
  	if (a.length !== b.length) return false;
+diff --git a/dist/utils/areRenderRangesEqual.js b/dist/utils/areRenderRangesEqual.js
+index 68f88da..ddbbb11 100644
+--- a/dist/utils/areRenderRangesEqual.js
++++ b/dist/utils/areRenderRangesEqual.js
+@@ -1,7 +1,7 @@
+ //#region src/utils/areRenderRangesEqual.ts
+ function areRenderRangesEqual(renderRangeA, renderRangeB) {
+ 	if (renderRangeA == null || renderRangeB == null) return renderRangeA === renderRangeB;
+-	return renderRangeA.startingLine === renderRangeB.startingLine && renderRangeA.totalLines === renderRangeB.totalLines && renderRangeA.bufferBefore === renderRangeB.bufferBefore && renderRangeA.bufferAfter === renderRangeB.bufferAfter;
++	return renderRangeA.lineFolds === renderRangeB.lineFolds && renderRangeA.startingLine === renderRangeB.startingLine && renderRangeA.totalLines === renderRangeB.totalLines && renderRangeA.bufferBefore === renderRangeB.bufferBefore && renderRangeA.bufferAfter === renderRangeB.bufferAfter;
+ }
+ //#endregion
+ export { areRenderRangesEqual };
 diff --git a/dist/utils/parsePatchFiles.js b/dist/utils/parsePatchFiles.js
 index 48568bd6f669ba4826de17ba03caad466e1f0000..9c45bcd30c4423e9f28513cb5782d1518be3cff5 100644
 --- a/dist/utils/parsePatchFiles.js

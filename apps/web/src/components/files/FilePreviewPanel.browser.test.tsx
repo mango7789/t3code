@@ -280,6 +280,143 @@ function deepActiveElement() {
 }
 
 describe("source file focus", () => {
+  it.each(["src/example.ts", "/outside/example.ts"])(
+    "folds nested blocks and reveals original lines in %s",
+    async (relativePath) => {
+      using _settings = setup();
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+      const contents = [
+        "export function formatNames(users: User[]) {",
+        "  const names = [];",
+        "  for (const user of users) {",
+        "    if (user.name) {",
+        "      names.push(user.name.trim());",
+        "    }",
+        "  }",
+        "  return names;",
+        "}",
+        "",
+        "function buildIndex() {",
+        ...Array.from({ length: 600 }, (_, i) => `  index.add(${i});`),
+        "}",
+        "",
+        "export const version = 1;",
+      ].join("\n");
+      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      const view = (line: number | null) => (
+        <div style={{ height: 440, width: 510, display: "flex", flexDirection: "column" }}>
+          {filePreview(relativePath, null, line ? { line, requestId: 1 } : null)}
+        </div>
+      );
+      await using screen = await render(view(null));
+      const shadow = () => screen.container.querySelector("diffs-container")?.shadowRoot;
+      const row = (line: number) => shadow()?.querySelector<HTMLElement>(`[data-line="${line}"]`);
+      const fold = (line: number) =>
+        shadow()?.querySelector<HTMLButtonElement>(`[data-fold-line="${line}"]`);
+      await vi.waitFor(() => expect(fold(3)).toBeTruthy());
+      if (relativePath.startsWith("src/")) await userEvent.click(row(4)!);
+      await userEvent.click(fold(3)!);
+      await vi.waitFor(() => expect(row(4)).toBeNull());
+      expect(row(7)).toBeTruthy();
+      await userEvent.click(fold(1)!);
+      await vi.waitFor(() => expect(row(3)).toBeNull());
+      await userEvent.click(fold(1)!);
+      await vi.waitFor(() => expect(fold(3)?.getAttribute("aria-expanded")).toBe("false"));
+      expect(row(4)).toBeNull();
+      await userEvent.click(fold(11)!);
+      await vi.waitFor(() => expect(row(614)?.textContent).toContain("version"));
+      expect(row(12)).toBeNull();
+      await screen.rerender(view(401));
+      await vi.waitFor(() => expect(row(401)?.textContent).toContain("index.add(389)"));
+      expect(state.writeFile).not.toHaveBeenCalled();
+      if (relativePath.startsWith("src/")) {
+        await userEvent.click(row(401)!);
+        await userEvent.keyboard(
+          isMacPlatform(navigator.platform) ? "{Meta>}f{/Meta}" : "{Control>}f{/Control}",
+        );
+        await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
+        await userEvent.keyboard("names.push");
+        await vi.waitFor(() => expect(row(5)?.textContent).toContain("names.push"));
+      }
+    },
+  );
+
+  it("keeps line selection separate from comments and protects a draft inside a fold", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = "function run() {\n  return [1,2];\n}\n";
+    state.file = {
+      relativePath: "run.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(
+      <div className="flex h-96 flex-col">{filePreview("run.ts")}</div>,
+    );
+    const root = () => screen.container.querySelector("diffs-container")?.shadowRoot;
+    const cell = () => root()?.querySelector<HTMLElement>('[data-column-number="2"]');
+    const fold = () => root()?.querySelector<HTMLButtonElement>('[data-fold-line="1"]');
+    await vi.waitFor(() => expect(cell()).toBeTruthy());
+    await userEvent.click(cell()!);
+    expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
+    await userEvent.hover(cell()!);
+    await userEvent.click(cell()!.querySelector<HTMLElement>("[data-utility-button]")!);
+    await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Note");
+    await vi.waitFor(() => expect(fold()?.disabled).toBe(true));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await vi.waitFor(() => expect(fold()?.disabled).toBe(false));
+    await userEvent.click(fold()!);
+    await vi.waitFor(() => expect(cell()).toBeNull());
+    expect(state.writeFile).not.toHaveBeenCalled();
+  });
+
+  it.each(["src/code.ts", "/outside/code.ts"])(
+    "jumps with Ctrl+G and tracks the function in %s",
+    async (relativePath) => {
+      using _settings = setup();
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+      const contents = [
+        "export function buildIndex() {",
+        ...Array.from({ length: 500 }, (_, i) => "  index.add(" + i + ");"),
+        "}",
+      ].join("\n");
+      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      await using screen = await render(
+        <div className="flex h-96 flex-col">{filePreview(relativePath)}</div>,
+      );
+      const root = () => screen.container.querySelector("diffs-container")?.shadowRoot;
+      const row = (line: number) => root()?.querySelector<HTMLElement>(`[data-line="${line}"]`);
+      const map = () =>
+        screen.container.querySelector<HTMLCanvasElement>("[data-source-map] canvas");
+      const sticky = () => screen.container.querySelector<HTMLElement>("[data-sticky-scope]");
+      await vi.waitFor(() => expect(map()?.clientHeight).toBeGreaterThan(0));
+      await userEvent.click(row(2)!);
+      await userEvent.keyboard("{Control>}g{/Control}");
+      await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
+      await userEvent.keyboard("401{Enter}");
+      await vi.waitFor(() => expect(row(401)?.hasAttribute("data-jump-line")).toBe(true));
+      await vi.waitFor(() => expect(sticky()?.textContent).toContain("buildIndex"));
+      await userEvent.click(sticky()!);
+      await vi.waitFor(() => expect(row(1)).toBeTruthy());
+      await userEvent.click(map()!);
+      await vi.waitFor(() => expect(row(251)).toBeTruthy());
+      expect(state.writeFile).not.toHaveBeenCalled();
+    },
+  );
+
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();
     const style = document.createElement("style");
@@ -405,12 +542,18 @@ describe("source file focus", () => {
 
     await using screen = await render(file("const a = 1;\nconst b = 2;\nconst c = 3;\n"));
     await vi.waitFor(() => expect(lineNumber(3)).toBeDefined());
-    await userEvent.click(lineNumber(3)!);
+    const addComment = async (line: number) => {
+      await userEvent.hover(lineNumber(line)!);
+      const button = () => lineNumber(line)?.querySelector<HTMLElement>("[data-utility-button]");
+      await vi.waitFor(() => expect(button()).toBeTruthy());
+      await userEvent.click(button()!);
+    };
+    await addComment(3);
     await screen.getByRole("textbox", { name: "Comment on lines L3" }).fill("Unsent note");
 
     await screen.rerender(file("const a = 1;\n"));
     await vi.waitFor(() => expect(lineNumber(3)).toBeUndefined());
-    await userEvent.click(lineNumber(1)!);
+    await addComment(1);
     await expect
       .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
       .toBeInTheDocument();

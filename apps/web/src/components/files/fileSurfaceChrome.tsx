@@ -33,6 +33,49 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     color: var(--code-foreground, var(--foreground)) !important;
   }
 
+  :host([data-file-folds]) [data-column-number] { padding-inline: 26px 17px; }
+  :host([data-file-folds]) [data-gutter-utility-slot] { left: 8px; right: auto; }
+  :host([data-file-folds]) [data-utility-button] { width: 16px; height: 16px; margin: calc(0.5lh - 8px) 0 0; }
+  :host([data-file-folds]) [data-utility-button]::before { left: 0; }
+  [data-fold-line] {
+    position: absolute; top: 0; right: 0; z-index: 3;
+    width: 16px; height: 1lh; padding: 0; border: 0;
+    display: grid; place-items: center; font: inherit; color: var(--code-foreground, var(--foreground));
+    background: transparent; cursor: pointer; opacity: 0.7;
+  }
+  [data-fold-line]::before {
+    content: ""; width: 5px; height: 5px;
+    border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  [data-fold-line][aria-expanded="false"]::before {
+    transform: translateX(-1px) rotate(-45deg);
+  }
+  @media (hover: hover) {
+    [data-fold-line][aria-expanded="true"]:not(:focus-visible) { opacity: 0; }
+    [data-gutter]:hover [data-fold-line][aria-expanded="true"],
+    [data-column-number]:hover [data-fold-line][aria-expanded="true"] { opacity: 0.7; }
+    [data-fold-line]:hover { opacity: 1 !important; }
+  }
+  [data-fold-line]:disabled { cursor: default; opacity: 0.3 !important; }
+  [data-line] {
+    --guide-color: color-mix(in srgb, var(--code-foreground, var(--foreground)) 16%, transparent);
+    background: var(--file-guides, none);
+    background-origin: content-box;
+  }
+  ::highlight(t3-bracket-0) { color: light-dark(#064ab5, #ffd700); }
+  ::highlight(t3-bracket-1) { color: light-dark(#a3158f, #da70d6); }
+  ::highlight(t3-bracket-2) { color: light-dark(#04775d, #3caeff); }
+  [data-jump-line] { --diffs-line-bg: color-mix(in srgb, var(--diffs-bg) 82%, #408ad6); }
+  [data-folded] {
+    --diffs-line-bg: color-mix(in srgb, var(--diffs-bg) 92%, #408ad6);
+  }
+  [data-folded] > span:last-child::after {
+    content: ""; display: inline-block; vertical-align: middle;
+    width: 15px; height: 4px; margin-inline-start: 0.6ch;
+    color: var(--code-foreground, var(--foreground)); opacity: 0.55;
+    background: radial-gradient(circle, currentColor 1px, transparent 1.5px) 0 center / 5px 4px repeat-x;
+  }
   [data-column-number]:has(> [data-git-mark]) { position: relative; }
   [data-git-mark] {
     position: absolute; inset: 0 auto 0 0; width: 8px; z-index: 3;

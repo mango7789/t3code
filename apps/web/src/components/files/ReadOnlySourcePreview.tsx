@@ -1,3 +1,5 @@
+import { SourceTools } from "./SourceTools";
+import { useFileFolding } from "./fileFolding";
 import type { CodeViewItem, File as FileInstance, FileDiff, PostRenderPhase } from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
@@ -130,13 +132,17 @@ export default function ReadOnlySourcePreview(props: {
     root.ownerDocument.getSelection()?.selectAllChildren(pre);
     selection.sync(root, text);
   };
+  const { folding, renderFolds } = useFileFolding();
   const drawSelection = (
     node: HTMLElement,
     instance: FileInstance<unknown, undefined> | FileDiff<unknown, undefined>,
     phase: PostRenderPhase,
   ) => {
     if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, text);
-    if (onPostRender && "file" in instance) return onPostRender(node, instance, phase);
+    if ("file" in instance) {
+      if (phase !== "unmount") renderFolds(node, instance);
+      return onPostRender?.(node, instance, phase);
+    }
   };
   const items: CodeViewItem<unknown>[] = [
     {
@@ -205,7 +211,7 @@ export default function ReadOnlySourcePreview(props: {
       <div
         // Not keyed on the text: a file that grows or finishes downloading keeps its scroll position.
         key={`${props.name}:${resolvedTheme}`}
-        className="contents"
+        className="relative flex min-h-0 min-w-0 flex-1"
       >
         <StyledDiffCodeView<unknown>
           // Mounts after the diff worker pool is ready, which can be after this component commits.
@@ -225,6 +231,7 @@ export default function ReadOnlySourcePreview(props: {
             onPostRender: drawSelection,
           }}
         />
+        <SourceTools folding={folding} container={scrollContainer} />
       </div>
       {onQuoteSelection ? (
         <FileSelectionToolbar

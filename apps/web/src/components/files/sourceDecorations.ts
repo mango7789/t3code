@@ -1,0 +1,202 @@
+interface Block {
+  start: number;
+  indent: number;
+  parent: Block | undefined;
+  scope: boolean;
+}
+
+export interface Fold {
+  start: number;
+  end: number;
+  header: string;
+}
+
+function isFunctionHeader(text: string) {
+  return (
+    /^(?:(?:export|default|public|private|protected|static|async|override|pub|unsafe|final|inline|abstract)\s+)*(?:function\b|def\s|func\s|fn\s|fun\s|class\s|constructor\s*\()/.test(
+      text,
+    ) ||
+    /=>\s*\{?\s*$/.test(text) ||
+    (!/^(?:if|else|for|while|switch|catch|with|return|try)\b/.test(text) &&
+      /^[\w$][\w$<>.,\s:*&]*\([^;]*\)[^{;]*\{\s*$/.test(text))
+  );
+}
+
+// Use the same parent chain for guides, sticky headers and indentation folds.
+// A line number here (and in the gutter) always refers to the original file.
+export function sourceStructure(text: string) {
+  const lines = text.split(/\r\n?|\n/);
+  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+  const ranges = new Map<number, Fold>();
+  const parents: (Block | undefined)[] = [];
+  const regions: number[] = [];
+  let parent: Block | undefined;
+  let last = 0;
+  let previousIndent = 0;
+  const close = (indent: number) => {
+    while (parent && parent.indent >= indent) {
+      const { start } = parent;
+      ranges.set(start, { start, end: last, header: lines[start - 1]! });
+      parent = parent.parent;
+    }
+  };
+  let line = 0;
+  for (const value of lines) {
+    line++;
+    const content = value.trimStart();
+    if (!content) {
+      parents[line] = parent;
+      continue;
+    }
+    let indent = 0;
+    for (let i = 0; i < value.length - content.length; i++) {
+      indent += value[i] === "\t" ? 4 - (indent % 4) : 1;
+    }
+    close(indent);
+    if (last && indent > previousIndent) {
+      parent = {
+        start: last,
+        indent: previousIndent,
+        parent,
+        scope: isFunctionHeader(lines[last - 1]!.trimStart()),
+      };
+    }
+    parents[line] = parent;
+    if (/^(?:\/\/\s*)?#region\b/i.test(content)) regions.push(line);
+    if (/^(?:\/\/\s*)?#endregion\b/i.test(content)) {
+      const start = regions.pop();
+      if (start !== undefined && line > start + 1)
+        ranges.set(start, { start, end: line - 1, header: lines[start - 1]! });
+    }
+    previousIndent = indent;
+    last = line;
+  }
+  close(-1);
+  return { lines, ranges, parents };
+}
+
+// Paint ranges without wrapping tokens. Pierre uses the original text nodes
+// and offsets to map clicks, selections and edits back to the document.
+const colors = ["t3-bracket-0", "t3-bracket-1", "t3-bracket-2"];
+type Mark = { column: number; level: number };
+export class SourceDecorations {
+  // Keep sparse lexer state, never a range for every bracket in a long file.
+  private checkpoints = new Map<number, { stack: string[]; quote: string }>();
+  private scanned = 0;
+  private stack: string[] = [];
+  private quote = "";
+  private mounted = new Map<
+    HTMLElement,
+    { node: ChildNode | null; ranges: [Highlight, StaticRange][] }
+  >();
+
+  clear() {
+    for (const entry of this.mounted.values()) {
+      for (const [highlight, range] of entry.ranges) highlight.delete(range);
+    }
+    this.mounted.clear();
+  }
+
+  // Scan only as far as the viewport. Ignore common string literals and comments.
+  private scan(lines: string[], through: number, hashComments: boolean) {
+    const open = "([{";
+    const close = ")]}";
+    if (through <= this.scanned) {
+      this.scanned = Math.floor((through - 1) / 128) * 128;
+      while (this.scanned > 0 && !this.checkpoints.has(this.scanned)) this.scanned -= 128;
+      const checkpoint = this.checkpoints.get(this.scanned);
+      this.stack = checkpoint?.stack.slice() ?? [];
+      this.quote = checkpoint?.quote ?? "";
+    }
+    const marks: Mark[] = [];
+    while (this.scanned < through && this.scanned < lines.length) {
+      if (this.scanned % 128 === 0 && this.stack.length <= 128) {
+        this.checkpoints.set(this.scanned, { stack: this.stack.slice(), quote: this.quote });
+      }
+      const text = lines[this.scanned++]!;
+      const paint = this.scanned === through;
+      for (let i = 0; i < text.length; i++) {
+        const char = text[i]!;
+        if (this.quote) {
+          if (this.quote === "*/") {
+            if (char === "*" && text[i + 1] === "/") {
+              this.quote = "";
+              i++;
+            }
+          } else if (char === "\\") i++;
+          else if (char === this.quote) this.quote = "";
+          continue;
+        }
+        if (hashComments ? char === "#" : char === "/" && text[i + 1] === "/") break;
+        if (!hashComments && char === "/" && text[i + 1] === "*") {
+          this.quote = "*/";
+          i++;
+        } else if (char === '"' || char === "'" || char === "`") this.quote = char;
+        else if (open.includes(char)) {
+          if (paint) marks.push({ column: i, level: this.stack.length % colors.length });
+          this.stack.push(close[open.indexOf(char)]!);
+        } else if (this.stack.at(-1) === char) {
+          this.stack.pop();
+          if (paint) marks.push({ column: i, level: this.stack.length % colors.length });
+        }
+      }
+      if (this.quote === "'" || this.quote === '"') this.quote = "";
+    }
+    return marks;
+  }
+
+  paint(rows: HTMLElement[], source: ReturnType<typeof sourceStructure>, name: string) {
+    const view = rows[0]?.ownerDocument.defaultView;
+    const visible = new Set(rows);
+    for (const [row, entry] of this.mounted) {
+      if (visible.has(row) && row.firstChild === entry.node) continue;
+      for (const [highlight, range] of entry.ranges) highlight.delete(range);
+      this.mounted.delete(row);
+    }
+    if (!view) return;
+    const registry = view.CSS.highlights;
+    const brackets = registry && !/\.(?:txt|log|md|csv)$/i.test(name);
+    const hashComments = /\.(?:py|pyi|rb|sh|bash|zsh|yaml|yml|toml|r)$/i.test(name);
+    for (const row of rows) {
+      if (this.mounted.has(row)) continue;
+      const line = Number(row.dataset.line);
+      const ranges: [Highlight, StaticRange][] = [];
+      this.mounted.set(row, { node: row.firstChild, ranges });
+      const guides: string[] = [];
+      for (let block = source.parents[line]; block && guides.length < 32; block = block.parent) {
+        guides.push(
+          `linear-gradient(var(--guide-color) 0 0) ${block.indent}ch 0 / 1px 100% no-repeat`,
+        );
+      }
+      row.style.setProperty("--file-guides", guides.join(","));
+      if (!brackets) continue;
+      const marks = this.scan(source.lines, line, hashComments);
+      if (!marks.length) continue;
+      const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let offset = 0;
+      let index = 0;
+      for (let node = walker.nextNode(); node && index < marks.length; node = walker.nextNode()) {
+        const end = offset + (node.nodeValue?.length ?? 0);
+        while (index < marks.length && marks[index]!.column < end) {
+          const { column, level } = marks[index++]!;
+          const key = colors[level]!;
+          let highlight = registry.get(key);
+          if (!highlight) {
+            highlight = new view.Highlight();
+            registry.set(key, highlight);
+          }
+          const startOffset = column - offset;
+          const range = new view.StaticRange({
+            startContainer: node,
+            startOffset,
+            endContainer: node,
+            endOffset: startOffset + 1,
+          });
+          highlight.add(range);
+          ranges.push([highlight, range]);
+        }
+        offset = end;
+      }
+    }
+  }
+}
