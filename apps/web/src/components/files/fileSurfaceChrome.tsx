@@ -33,6 +33,19 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     color: var(--code-foreground, var(--foreground)) !important;
   }
 
+  [data-column-number]:has(> [data-git-mark]) { position: relative; }
+  [data-git-mark] {
+    position: absolute; inset: 0 auto 0 0; width: 8px; z-index: 3;
+    cursor: pointer; padding: 0; border: none; background: transparent;
+    border-left: 4px solid light-dark(#2090d3, #1b81a8);
+  }
+  [data-git-mark="added"] { border-color: light-dark(#48985d, #487e02); }
+  [data-git-mark="deleted"] { border: none; }
+  [data-git-mark="deleted"]::after {
+    content: ""; position: absolute; inset: 0; background: #e51400;
+    clip-path: polygon(0 52%,100% 78%,0 100%);
+  }
+  [data-git-mark]:hover { width: 10px; border-left-width: 6px; }
   /* Tint through --diffs-line-bg, not background-color. The editor paints row
      tints on a layer below its text selection; a background on the row itself
      covers the selection and makes selected text on this line invisible. */

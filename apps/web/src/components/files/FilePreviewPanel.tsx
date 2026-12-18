@@ -1,3 +1,4 @@
+import { useGitGutter, withChangeBlock, InlineChange } from "./useGitGutter";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import {
@@ -1074,7 +1075,9 @@ function EditableFileSurface({
     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
     changeFileSaveSession(saveTarget, file.contents);
     if (!nextLineAnnotations) return;
-    const remapped = remapFileCommentAnnotations(nextLineAnnotations);
+    const remapped = remapFileCommentAnnotations(
+      nextLineAnnotations.filter((item) => item.metadata.entries.length > 0),
+    );
     // The editor hands back the array it was given until an edit moves an annotation.
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
     for (const annotation of remapped) {
@@ -1284,9 +1287,21 @@ function EditableFileSurface({
     }
   };
 
+  const { opened, decorate } = useGitGutter(
+    environmentId,
+    cwd,
+    relativePath,
+    editedContents ?? contents,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- update mounted gutter cells when Git finishes loading
+  useEffect(() => {
+    const host = scrollContainer?.querySelector<HTMLElement>("diffs-container");
+    if (host) decorate(host);
+  }, [scrollContainer, decorate]);
   const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
+    if (phase !== "unmount") decorate(fileContainer);
 
     if (selectionFrameRef.current !== null) {
       cancelAnimationFrame(selectionFrameRef.current);
@@ -1331,16 +1346,18 @@ function EditableFileSurface({
               onPostRender: handlePostRender,
             }}
             selectedLines={selectedRange}
-            lineAnnotations={lineAnnotations}
+            lineAnnotations={withChangeBlock(lineAnnotations, opened)}
             renderAnnotation={(annotation) => {
               // Sent comments stay annotated so a failed send can restore them at remapped lines.
               const entries = promptFileCommentEntries(
                 annotation.metadata.entries,
                 promptCommentIds,
               );
-              if (entries.length === 0) return null;
+              const change = opened?.end === annotation.lineNumber ? opened : null;
+              if (entries.length === 0 && !change) return null;
               return (
                 <div className="py-1">
+                  {change && <InlineChange block={change} />}
                   {entries.map((entry) => (
                     <DiffCommentAnnotation
                       enterToSave
