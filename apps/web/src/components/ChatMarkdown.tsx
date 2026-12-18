@@ -268,6 +268,7 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
+  agentFileSource?: ((path: string) => string | null) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
@@ -631,6 +632,7 @@ function useChatMarkdownState(
     inline = false,
     cwd,
     agentDirectories,
+    agentFileSource,
     threadRef,
     pullRequestPanelRef,
     environmentId: explicitEnvironmentId,
@@ -850,17 +852,18 @@ function useChatMarkdownState(
   const openIssueLink = useOpenIssueLink(threadRef, pullRequestPanelRef);
   const openDeferredMarkdownLink = useOpenLink(threadRef);
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
+  const reportLinkFailure = (href: string, cause: unknown) => {
+    reportMarkdownActionFailure({ operation: "open-link-external", target: href }, cause);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: gt`Unable to open in browser`,
+        description: thrownErrorMessage(cause, messages) ?? gt`An error occurred.`,
+      }),
+    );
+  };
   const openExternalLink = (href: string) =>
-    openInSystemBrowser(href).catch((cause: unknown) => {
-      reportMarkdownActionFailure({ operation: "open-link-external", target: href }, cause);
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Unable to open in browser`,
-          description: thrownErrorMessage(cause, messages) ?? gt`An error occurred.`,
-        }),
-      );
-    });
+    openInSystemBrowser(href).catch((cause: unknown) => reportLinkFailure(href, cause));
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
@@ -952,6 +955,7 @@ function useChatMarkdownState(
     });
   };
   const findWorkspaceFileMatch = async (fileLinkMeta: MarkdownFileLinkMeta) => {
+    const unresolved = { path: null, missing: false };
     const workspaceRelativePath = fileLinkMeta.workspaceLookupPath;
     if (
       !workspaceRelativePath ||
@@ -959,10 +963,10 @@ function useChatMarkdownState(
       environmentId === null ||
       !readEnvironmentScope(environmentId, AuthFilesystemReadScope)
     ) {
-      return null;
+      return unresolved;
     }
     const query = workspaceLinkLookupQuery(workspaceRelativePath, cwd);
-    if (query === null) return null;
+    if (query === null) return unresolved;
     const basenameLookup = needsWorkspaceBasenameLookup(workspaceRelativePath);
     // Search can be truncated or still scanning, so it cannot rule out the literal
     // path. A path with a folder opens as written whenever it exists.
@@ -971,11 +975,11 @@ function useChatMarkdownState(
         environmentId,
         input: { paths: [resolveWorkspaceFilePath(workspaceRelativePath, cwd)] },
       });
-      if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
+      if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return unresolved;
     }
     const searchRoot = async (root: string) => {
       const rootQuery = workspaceLinkLookupQuery(workspaceRelativePath, root);
-      if (rootQuery === null) return { root, entries: [] };
+      if (rootQuery === null) return { root, entries: [], complete: false };
       const result = await searchProjectEntries({
         environmentId,
         input: {
@@ -985,11 +989,20 @@ function useChatMarkdownState(
           kind: "file",
         },
       });
-      return { root, entries: result._tag === "Success" ? result.value.entries : [] };
+      return {
+        root,
+        entries: result._tag === "Success" ? result.value.entries : [],
+        complete: result._tag === "Success" && !result.value.truncated,
+      };
     };
     const own = await searchRoot(cwd);
     const ownMatch = pickWorkspaceLinkMatch(workspaceRelativePath, cwd, own.entries);
-    if (ownMatch !== null) return ownMatch;
+    if (ownMatch !== null) return { path: ownMatch, missing: false };
+    // Only a confirmed miss can redirect a file click. Keep ambiguous or failed lookups local.
+    const missing =
+      !basenameLookup &&
+      own.complete &&
+      !own.entries.some((entry) => entry.path.endsWith("/" + workspaceRelativePath));
     const threadProjectId = threadRef ? readThreadShell(threadRef)?.projectId : undefined;
     // An assistant's shortened path is scoped to its workspace and observed working folders.
     const otherRoots = agentDirectories
@@ -1002,29 +1015,36 @@ function useChatMarkdownState(
             : [],
         );
     const agentRoots = (agentDirectories?.() ?? []).filter((root) => root !== cwd);
-    if (otherRoots.length === 0 && agentRoots.length === 0) return null;
+    if (otherRoots.length === 0 && agentRoots.length === 0) return { path: null, missing };
     // Another project's file never replaces a thread-local file the search missed.
     if (basenameLookup) {
       const metadata = await getFilesystemMetadata({
         environmentId,
         input: { paths: [resolveWorkspaceFilePath(workspaceRelativePath, cwd)] },
       });
-      if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
+      if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return unresolved;
     }
     const projectSearches = await Promise.all(otherRoots.map(searchRoot));
     const projectMatch = pickProjectLinkMatch(workspaceRelativePath, [own, ...projectSearches]);
-    if (projectMatch !== null || agentRoots.length === 0) return projectMatch;
+    if (projectMatch !== null || agentRoots.length === 0)
+      return { path: projectMatch, missing: false };
     // An unresolved project lookup falls back to the agent's working directories.
     const agentPaths = agentRoots.map((root) =>
       resolveWorkspaceFilePath(workspaceRelativePath, root),
     );
     const metadata = await getFilesystemMetadata({ environmentId, input: { paths: agentPaths } });
-    if (metadata._tag !== "Success") return null;
+    if (metadata._tag !== "Success") return unresolved;
     const literal = agentPaths.find((_, index) => metadata.value.entries[index]?.kind === "file");
     if (literal !== undefined || !basenameLookup) {
-      return literal ?? null;
+      return {
+        path: literal ?? null,
+        missing: missing && agentPaths.every((_, index) => metadata.value.entries[index] === null),
+      };
     }
-    return findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot);
+    return {
+      path: await findAgentDirectoryMatch(workspaceRelativePath, agentRoots, searchRoot),
+      missing: false,
+    };
   };
   const threadPanelRoot = (ref: ScopedThreadRef) => {
     const shell = readThreadShell(ref);
@@ -1035,7 +1055,11 @@ function useChatMarkdownState(
       )?.workspaceRoot
     );
   };
-  const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
+  const openFileInPanel = (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    panelPath: string,
+    inlineCode = false,
+  ) => {
     if (!threadRef) return;
     // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
     // checkout of its repository, which can be another folder.
@@ -1069,7 +1093,18 @@ function useChatMarkdownState(
         useRightPanelStore.getState().getUserActionRevision(panelRef) !== userActionRevision
       )
         return;
-      openAt(match ?? panelPath);
+      if (inlineCode && match.missing && fileLinkMeta.workspaceLookupPath) {
+        const source = agentFileSource?.(fileLinkMeta.workspaceLookupPath);
+        if (source) {
+          const { line, endLine } = fileLinkMeta;
+          const anchor = line ? `#L${line}${endLine ? `-L${endLine}` : ""}` : "";
+          await openDeferredMarkdownLink(source + anchor).catch((cause: unknown) =>
+            reportLinkFailure(source, cause),
+          );
+          return;
+        }
+      }
+      openAt(match.path ?? panelPath);
     })();
   };
   // The diff panel shows the route thread, so a guest thread (side chat) or another folder's link
@@ -1113,11 +1148,12 @@ function useChatMarkdownState(
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
     // Read aloud says a path in code and a link labelled with its file, not an image.
-    spoken: boolean,
+    kind: "inline" | "spoken" | "silent",
     mediaSource?: string,
     // A link's own descriptive label, which then renders as the link instead of a chip.
     linkLabel?: ReactNode,
   ) => {
+    const spoken = kind !== "silent";
     const label = fileLinkLabel(
       {
         path: fileLinkMeta.filePath,
@@ -1154,7 +1190,7 @@ function useChatMarkdownState(
       resolveMarkdownFileHostPath({
         meta: fileLinkMeta,
         cwd,
-        findWorkspaceMatch: () => findWorkspaceFileMatch(fileLinkMeta),
+        findWorkspaceMatch: async () => (await findWorkspaceFileMatch(fileLinkMeta)).path,
       });
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =
@@ -1211,7 +1247,7 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path, kind === "inline")}
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia
@@ -1360,7 +1396,7 @@ function MarkdownCode({
       return fileLinkChip(
         fileLinkMeta,
         `\`${codeText}\``,
-        true,
+        "inline",
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
       );
     }
@@ -1878,7 +1914,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     return fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
-      labelledWithFile,
+      labelledWithFile ? "spoken" : "silent",
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
       labelledWithFile ? undefined : children,
     );
@@ -1964,7 +2000,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (fileLinkMeta && insideLink) {
         return <span data-markdown-copy={copyMarkdown}>{altText || fileLinkMeta.basename}</span>;
       }
-      if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, false, srcString);
+      if (fileLinkMeta) return fileLinkChip(fileLinkMeta, copyMarkdown, "silent", srcString);
     }
     const kind = mediaKind ?? "image";
     const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;

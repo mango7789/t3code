@@ -8,7 +8,7 @@ import {
 } from "../../lib/turnFiles";
 import { useTurnChanges } from "../../state/recordedEdits";
 import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
-import { parseSshFileHref } from "../../markdown-links";
+import { parseSshFileHref, replyGitHubSource } from "../../markdown-links";
 import { SshFileLink } from "./SshFileLink";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
@@ -97,6 +97,11 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
+              agentFileSource={(path) =>
+                ctx.threadRef && row.projectedItem
+                  ? replyGitHubSource(readThreadTurnItems(ctx.threadRef), row.projectedItem, path)
+                  : null
+              }
               agentDirectories={() =>
                 ctx.threadRef && row.projectedItem && ctx.markdownCwd
                   ? agentWorkingDirectories(

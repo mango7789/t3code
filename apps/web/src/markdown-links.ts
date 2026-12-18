@@ -93,6 +93,61 @@ export function resolveInlineCodeFileLinkMeta(
   );
 }
 
+// Only use literal public GitHub file URLs in command inputs. Never forward a query,
+// credentials, shell substitutions or text from command output to the browser.
+const GITHUB_FILE_URL =
+  /(?:^|[\s"'])(?:https:\/\/raw\.githubusercontent\.com\/([\w.-]+\/[\w.-]+)\/|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\/)([\w.-]+)\/([\w./-]+)(?:#L\d+(?:-L\d+)?)?(?=$|[\s"';|])/gu;
+
+interface ReplySource {
+  readonly sourceThreadId: string;
+  readonly sourceItemId: string;
+}
+
+/** Resolve a shortened code citation using only commands above that reply, including earlier turns. */
+export function replyGitHubSource(
+  items: ReadonlyArray<
+    ReplySource & {
+      readonly item: {
+        readonly type: string;
+        readonly status: string;
+        readonly input?: unknown;
+        readonly exitCode?: number | undefined;
+      };
+    }
+  >,
+  reply: ReplySource,
+  path: string,
+): string | null {
+  if (!path.includes("/") || path.split("/").some((part) => !part || part === "." || part === ".."))
+    return null;
+  const end = items.findIndex(
+    (row) => row.sourceThreadId === reply.sourceThreadId && row.sourceItemId === reply.sourceItemId,
+  );
+  let source: string | null = null;
+  for (let i = end - 1; i >= 0; i--) {
+    const row = items[i]!;
+    const { item } = row;
+    if (
+      row.sourceThreadId !== reply.sourceThreadId ||
+      item.type !== "command_execution" ||
+      item.status !== "completed" ||
+      (item.exitCode ?? 0) !== 0 ||
+      typeof item.input !== "string" ||
+      !item.input.includes(path)
+    )
+      continue;
+    for (const [, rawRepo, blobRepo, ref, file] of item.input.matchAll(GITHUB_FILE_URL)) {
+      if (!file || (file !== path && !file.endsWith("/" + path))) continue;
+      const target = (rawRepo ?? blobRepo) + "/blob/" + ref + "/" + file;
+      if (target.split("/").some((part) => !part || part === "." || part === "..")) continue;
+      const url = "https://github.com/" + target;
+      if (source && source !== url) return null;
+      source = url;
+    }
+  }
+  return source;
+}
+
 // Short paths in a macOS bundle can start at either the app or its Contents folder.
 // An embedded plug-in can have its own Contents/MacOS with an identically named file.
 export function replyAppBundleRoot(links: Iterable<MarkdownFileLinkMeta>): string | null {

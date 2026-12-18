@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isLocalEditorFileHref,
   replyAppBundleRoot,
+  replyGitHubSource,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   resolveReplyBundleLink,
@@ -58,6 +59,46 @@ describe("relative links inside a rendered host file", () => {
       filePath: "/repo/docs/src/main.ts",
       workspaceRelativePath: "docs/src/main.ts",
     });
+  });
+});
+
+describe("replyGitHubSource", () => {
+  it("only opens an unambiguous GitHub file from prior successful commands without forwarding secrets", () => {
+    const path = "core/tray/mod.rs";
+    const url = "https://raw.githubusercontent.com/org/repo/v1/src/" + path;
+    const blob = "https://github.com/org/repo/blob/v1/src/" + path;
+    const reply = {
+      sourceThreadId: "thread",
+      sourceItemId: "reply",
+      item: { type: "assistant_message", status: "completed" },
+    };
+    const command = (input: string) => ({
+      sourceThreadId: "thread",
+      sourceItemId: "command",
+      item: { type: "command_execution", status: "completed", input },
+    });
+    const fetch = command(`curl -sL "${url}" | head`);
+    const other = command(`curl ${url.replace("/v1/", "/v2/")}`);
+    expect(replyGitHubSource([fetch, command("curl " + blob), reply, other], reply, path)).toBe(
+      blob,
+    );
+    expect(replyGitHubSource([fetch, other, reply], reply, path)).toBeNull();
+    expect(replyGitHubSource([fetch, reply], reply, "mod.rs")).toBeNull();
+    expect(
+      replyGitHubSource(
+        [
+          command("curl " + url + "?token=private"),
+          command("curl " + url.replace("https://", "https://user@")),
+          command("curl " + url.replace("/src/", "/../")),
+          { ...fetch, sourceThreadId: "elsewhere" },
+          { ...fetch, item: { ...fetch.item, exitCode: 1 } },
+          reply,
+          fetch,
+        ],
+        reply,
+        path,
+      ),
+    ).toBeNull();
   });
 });
 
