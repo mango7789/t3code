@@ -500,6 +500,10 @@ it.effect(
           expect(notices).toEqual([]);
         }
         expect(records.thread.historyOrigin).toBe("v1_import");
+        expect(records.thread.settledOverride).toBeNull();
+        expect(records.thread.settledAt).toBeNull();
+        expect(records.thread.autoSettleDisabledAt).toBeDefined();
+        expect(records.thread.autoSettleDisabledAt).not.toBeNull();
         expect(records.thread.worktreePath).toBe(source.worktree?.path ?? null);
         expect(records.thread.branch).toBe(source.worktree?.branch ?? null);
         expect(records.thread.activeProviderThreadId).toBe(records.providerThreads[0]?.id);

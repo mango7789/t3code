@@ -387,8 +387,10 @@ const make = Effect.gen(function* () {
             createdAt,
             updatedAt,
             archivedAt: null,
-            settledOverride: "settled",
-            settledAt: updatedAt,
+            settledOverride: null,
+            settledAt: null,
+            // Historical timestamps can already exceed the inactivity threshold on import.
+            autoSettleDisabledAt: yield* DateTime.now,
             unsettledAt: null,
             snoozedUntil: null,
             snoozedAt: null,
