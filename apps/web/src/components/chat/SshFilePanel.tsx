@@ -3,6 +3,8 @@ import {
   type DesktopSshDirectory,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { useTheme } from "~/hooks/useTheme";
+import { MaterialEntryIcon } from "../files/MaterialEntryIcon";
 import { useGT } from "gt-react";
 import {
   ArrowUpIcon,
@@ -12,8 +14,6 @@ import {
   WrapTextIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
-  FileIcon,
-  FolderIcon,
   FolderOpenIcon,
   RefreshCwIcon,
   XIcon,
@@ -67,6 +67,7 @@ export default function SshFilePanel({
   threadRef: ScopedThreadRef;
 }) {
   const gt = useGT();
+  const { resolvedTheme } = useTheme();
   const defaultWrap = useClientSettings((settings) => settings.wordWrap);
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
   const wrap = wrapOverride ?? defaultWrap;
@@ -268,11 +269,11 @@ export default function SshFilePanel({
                       : void open(child, entry.directory ? 0 : undefined)
                   }
                 >
-                  {entry.directory ? (
-                    <FolderIcon className="size-4 shrink-0 text-info" />
-                  ) : (
-                    <FileIcon className="size-4 shrink-0 text-muted-foreground" />
-                  )}
+                  <MaterialEntryIcon
+                    pathValue={entry.name}
+                    kind={entry.directory ? "directory" : "file"}
+                    theme={resolvedTheme}
+                  />
                   <span className="break-all">{entry.name}</span>
                 </button>
               );

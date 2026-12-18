@@ -3,12 +3,34 @@ import type { CSSProperties, PointerEvent } from "react";
 export const PIERRE_TREE_UNSAFE_CSS = `
   :host {
     --trees-bg-override: transparent;
+    --trees-item-row-gap-override: 6px;
     --trees-selected-bg-override: color-mix(in srgb, currentColor 12%, transparent);
     --trees-hover-bg-override: color-mix(in srgb, currentColor 7%, transparent);
     --trees-border-color-override: color-mix(in srgb, currentColor 14%, transparent);
     --trees-font-family-override: var(--font-sans);
     --trees-font-size-override: 0.75rem;
   }
+  /* Pierre reserves the folder icon slot for its chevron. Use the decoration slot instead. */
+  [data-item-type='folder'] > [data-item-section='icon'],
+  [data-item-type='file'] > [data-item-section='decoration'] { display: none; }
+  /* Keep each indent at half an icon, independent of Pierre's row gap. */
+  [data-item-section='spacing'] {
+    order: -2;
+    padding-left: 0;
+    margin-right: calc(-1 * var(--trees-item-row-gap));
+  }
+  [data-item-section='spacing'] > [data-item-section='spacing-item'] {
+    box-sizing: border-box;
+    width: calc(var(--trees-icon-width) / 2);
+    margin: 0;
+    transform: translateX(4px);
+  }
+  [data-item-type='folder'] > [data-item-section='decoration'] {
+    order: -1;
+    flex: 0 0 var(--trees-icon-width);
+    align-items: center;
+  }
+  [data-item-section='content'] { flex: 1 1 auto; }
   [data-truncate-content='visible'] { overflow: hidden; text-overflow: ellipsis; }
   [data-truncate-marker] { display: none; }
   button[data-type='item'], button[data-type='item']::before { border-radius: var(--radius-md); }

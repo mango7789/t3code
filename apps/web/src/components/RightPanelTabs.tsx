@@ -120,7 +120,7 @@ import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
-import { PierreEntryIcon } from "./chat/PierreEntryIcon";
+import { MaterialEntryIcon } from "~/components/files/MaterialEntryIcon";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail.logic";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -761,7 +761,7 @@ function SurfaceIcon({
       return <Files className="size-3 shrink-0" />;
     case "file":
       return (
-        <PierreEntryIcon
+        <MaterialEntryIcon
           pathValue={surface.relativePath}
           kind="file"
           theme={theme}

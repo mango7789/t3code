@@ -5,7 +5,7 @@ import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 
-import { PierreEntryIcon } from "~/components/chat/PierreEntryIcon";
+import { MaterialEntryIcon } from "~/components/files/MaterialEntryIcon";
 import {
   Menu,
   MenuGroup,
@@ -165,7 +165,11 @@ function BreadcrumbMenuContent(props: {
               const isCurrentFile = entry.kind === "file" && entry.path === props.currentFilePath;
               const row = (
                 <>
-                  <PierreEntryIcon pathValue={entry.path} kind={entry.kind} theme={resolvedTheme} />
+                  <MaterialEntryIcon
+                    pathValue={entry.path}
+                    kind={entry.kind}
+                    theme={resolvedTheme}
+                  />
                   <SharedTooltipTrigger
                     render={
                       <span

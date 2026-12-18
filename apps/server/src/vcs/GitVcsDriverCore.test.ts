@@ -6019,9 +6019,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const status = yield* driver.statusDetails(cwd);
 
         assert.deepEqual(status.workingTree.files, [
-          { path: "café notes.md", insertions: 1, deletions: 0 },
-          { path: "src/new.ts", insertions: 1, deletions: 0 },
-          { path: "src/old.ts", insertions: 0, deletions: 0 },
+          { path: "café notes.md", status: "modified", insertions: 1, deletions: 0 },
+          { path: "src/new.ts", status: "renamed", insertions: 1, deletions: 0 },
+          { path: "src/old.ts", status: "deleted", insertions: 0, deletions: 0 },
         ]);
         yield* git(cwd, ["config", "i18n.commitEncoding", "ISO-8859-1"]);
         yield* driver.commit(cwd, "Update café notes", "Résumé", {
@@ -6054,9 +6054,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const status = yield* driver.statusDetails(nestedCwd);
 
         assert.deepEqual(status.workingTree.files, [
-          { path: "nested/new.txt", insertions: 0, deletions: 0 },
-          { path: "nested/tracked.txt", insertions: 1, deletions: 0 },
-          { path: "README.md", insertions: 1, deletions: 0 },
+          { path: "nested/new.txt", status: "untracked", insertions: 0, deletions: 0 },
+          { path: "nested/tracked.txt", status: "modified", insertions: 1, deletions: 0 },
+          { path: "README.md", status: "modified", insertions: 1, deletions: 0 },
         ]);
         // The root is what the paths above are relative to, not the nested cwd, and it keeps
         // the trailing space so the resolved editor target is the file that exists.

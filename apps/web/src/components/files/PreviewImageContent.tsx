@@ -1,3 +1,5 @@
+import { isSvgAttachment } from "@t3tools/shared/image";
+import { svgSpritePreview } from "./svgSpritePreview";
 import { useRegionComment } from "./RegionComment";
 import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -28,6 +30,20 @@ export default function PreviewImageContent(props: {
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
   const allowLargeFile = props.isLocalFile === true || loadAnyway || props.src.startsWith("blob:");
+  const [sprite, setSprite] = useState<{ source: string; url: string } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolve an SVG symbol sheet alongside the native image without blocking ordinary SVGs
+  useEffect(() => {
+    const source = props.src;
+    if (!isSvgAttachment({ name: props.name, mimeType: props.mimeType ?? "" })) return;
+    const controller = new AbortController();
+    void svgSpritePreview(source, controller.signal).then(
+      (url) => {
+        if (url && !controller.signal.aborted) setSprite({ source, url });
+      },
+      () => undefined,
+    );
+    return () => controller.abort();
+  }, [props.src, props.name, props.mimeType]);
   const [expanded, setExpanded] = useState(false);
   const [natural, setNatural] = useState({ width: 0, height: 0, src: props.src });
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null);
@@ -180,7 +196,7 @@ export default function PreviewImageContent(props: {
                 name={props.name}
                 mimeType={props.mimeType}
                 // A discarded render never mounts, so it cannot cancel a download it started.
-                src={viewport ? props.src : undefined}
+                src={viewport ? (sprite?.source === props.src ? sprite.url : props.src) : undefined}
                 allowLargeFile={allowLargeFile}
                 alt={props.name}
                 className="block max-w-none"

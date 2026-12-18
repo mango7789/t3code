@@ -26,7 +26,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useWorkspaceMutationRefresh } from "~/hooks/useWorkspaceMutationRefresh";
 import { useFileContextMenu, type FileContextMenuAction } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
-import { T3_PIERRE_ICONS } from "~/pierre-icons";
+import { materialFolderIcon, materialTreeIcons } from "./materialIcons";
 import {
   PIERRE_TREE_UNSAFE_CSS,
   pierreTreeStyle,
@@ -38,9 +38,9 @@ import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
-  coalesceReentrantCalls,
   onlyChildren,
   readExpandedDirectories,
+  subscribeOncePerTask,
   setAllDirectoriesExpanded,
   writeExpandedDirectories,
 } from "./fileTreeExpansion";
@@ -48,12 +48,43 @@ import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathR
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
+import { fileTreeGitStatus, worktreeStatuses } from "./fileTreeGitStatus";
+import { useEnvironmentQuery } from "~/state/query";
+import { vcsEnvironment } from "~/state/vcs";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
 import { isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+
+const FILE_BROWSER_CSS =
+  PIERRE_TREE_UNSAFE_CSS +
+  `
+  :host {
+    --trees-git-modified-color-override: light-dark(#895503, #e2c08d);
+    --trees-git-added-color-override: light-dark(#587c0c, #81b88b);
+    --trees-git-deleted-color-override: light-dark(#ad0707, #c74e39);
+    --trees-git-renamed-color-override: light-dark(#007100, #73c991);
+    --trees-git-untracked-color-override: light-dark(#007100, #73c991);
+  }
+  /* Pierre counts ignored children as changes. Only show our explicit aggregate. */
+  [data-item-type="folder"] > [data-item-section="git"] {
+    opacity: 1;
+    color: var(--trees-item-git-status-color);
+  }
+  [data-item-type="folder"] > [data-item-section="git"] > span {
+    display: none;
+  }
+  [data-item-type="folder"][data-item-git-status]:not([data-item-git-status="ignored"]) > [data-item-section="git"] > span {
+    display: flex;
+    font-size: 0;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+`;
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
@@ -139,24 +170,28 @@ function FileSearchField({
   );
 }
 
-function buildTreeEntries(
+function isRecentPointer(at: number) {
+  return performance.now() - at < 1000;
+}
+
+function mergeSearchEntries(
   directoryEntries: readonly ProjectEntry[],
   searchEntries: readonly ProjectEntry[],
-  searchPending: boolean,
-  query: string,
 ) {
+  if (searchEntries.length === 0) return directoryEntries;
   const result = new Map(directoryEntries.map((entry) => [entry.path, entry]));
-  if (query.trim() && !searchPending) {
-    for (const entry of searchEntries) {
-      if (!result.has(entry.path)) result.set(entry.path, entry);
-      const segments = entry.path.split("/");
-      for (let index = 1; index < segments.length; index++) {
-        const path = segments.slice(0, index).join("/");
-        if (!result.has(path)) result.set(path, { path, kind: "directory" });
-      }
+  for (const entry of searchEntries) {
+    if (!result.has(entry.path)) result.set(entry.path, entry);
+    const segments = entry.path.split("/");
+    for (let index = 1; index < segments.length; index++) {
+      const path = segments.slice(0, index).join("/");
+      if (!result.has(path)) result.set(path, { path, kind: "directory" });
     }
   }
-  const entries = [...result.values()];
+  return [...result.values()];
+}
+
+function buildTreeEntries(entries: readonly ProjectEntry[]) {
   const entryKinds: ReadonlyMap<string, ProjectEntry["kind"]> = new Map(
     entries.map((entry) => [entry.path, entry.kind] as const),
   );
@@ -203,6 +238,13 @@ export default function FileBrowserPanel({
     isPending,
     loadingDirectories,
   } = useDirectoryEntries(environmentId, cwd);
+  const git = useEnvironmentQuery(
+    vcsEnvironment.status({
+      environmentId,
+      input: { cwd, includeRemote: false, omitWorkingTreeFiles: false },
+    }),
+  );
+  const changes = worktreeStatuses(cwd, git.data?.workingTree);
   const [query, setQuery] = useState("");
   const rebuildingTreeRef = useRef(false);
   const [expandAll, setExpandAll] = useState(false);
@@ -213,7 +255,12 @@ export default function FileBrowserPanel({
     messages,
   );
   const { entries, entryKinds, treePaths, directoryPaths, expandableDirectoryPaths } =
-    buildTreeEntries(directoryEntries, pathSearch.entries, pathSearch.isPending, query);
+    buildTreeEntries(
+      mergeSearchEntries(
+        directoryEntries,
+        query.trim() && !pathSearch.isPending ? pathSearch.entries : [],
+      ),
+    );
   const entryKindsRef = useRef(entryKinds);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const syncingSelectionRef = useRef(false);
@@ -241,7 +288,7 @@ export default function FileBrowserPanel({
       const relativePath = item.path.replace(/\/$/, "");
       const mention = serializeComposerFileLink(panelPath(relativePath));
       const pointer = contextMenuPointerRef.current;
-      const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
+      const pointerIsFresh = pointer !== null && isRecentPointer(pointer.at);
       const anchorRect = context.anchorElement.getBoundingClientRect();
       const position = pointerIsFresh
         ? { x: pointer.x, y: pointer.y }
@@ -333,6 +380,7 @@ export default function FileBrowserPanel({
   const dragMention = createFileTreeDragMentionController(
     hostFolder ? { mentionPath: (path: string) => joinHostPath(cwd, path) } : {},
   );
+  const icons = materialTreeIcons(resolvedTheme, treePaths);
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -347,7 +395,7 @@ export default function FileBrowserPanel({
     fileTreeSearchMode: "hide-non-matches",
     flattenEmptyDirectories: true,
     initialExpansion: "closed",
-    icons: T3_PIERRE_ICONS,
+    icons,
     onSelectionChange: (selectedPaths) => {
       // Update drag selection even for reveals so subsequent drags cannot use stale paths.
       dragMention.handleSelectionChange(selectedPaths);
@@ -369,15 +417,24 @@ export default function FileBrowserPanel({
       revalidateDirectory(open ? path : path.slice(0, Math.max(0, path.lastIndexOf("/"))));
       return open && loadingDirectoriesRef.current.has(path)
         ? { icon: "t3-tree-icon-loading", title: gt`Loading…` }
-        : null;
+        : row.kind === "directory"
+          ? { icon: materialFolderIcon(path, open) }
+          : null;
     },
     search: false,
     // Pierre reports a trimmed, lowercased query; only its close (Escape in the tree) changes the field.
     onSearchChange: (value) => {
       if (value === null && !rebuildingTreeRef.current) setQuery("");
     },
-    unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
+    unsafeCSS: FILE_BROWSER_CSS,
   });
+  const mountedIcons = useRef(icons);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync the mounted Pierre shadow root with theme changes
+  useEffect(() => {
+    if (mountedIcons.current.spriteSheet === icons.spriteSheet) return;
+    mountedIcons.current = icons;
+    model.setIcons(icons);
+  }, [model, icons]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- makes the Pierre tree model re-render row decorations when loading directories change
   useEffect(() => {
     if (loadingDirectoriesRef.current === loadingDirectories) return;
@@ -460,7 +517,7 @@ export default function FileBrowserPanel({
       childItem.expand();
     };
     // Restoring calls item.expand(), which notifies subscribers synchronously.
-    const loadExpanded = coalesceReentrantCalls(() => {
+    const loadExpanded = () => {
       if (model.isSearchOpen()) return;
       let changed = false;
       for (const path of directoryPaths) {
@@ -489,21 +546,15 @@ export default function FileBrowserPanel({
           ...pendingExpandedPaths,
         ]);
       }
-    });
+    };
+    const unsubscribe = subscribeOncePerTask(model, loadExpanded);
     loadExpanded();
-    return model.subscribe(loadExpanded);
+    return unsubscribe;
   }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the imperative tree with directory listings and Git updates
   useEffect(() => {
-    model.setGitStatus(
-      entries
-        .filter((entry) => entry.ignored)
-        .map((entry) => ({
-          path: treePath(entry),
-          status: "ignored",
-        })),
-    );
-  }, [entries, model]);
+    model.setGitStatus(fileTreeGitStatus(entries, changes));
+  }, [entries, changes, model]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected file's ancestor directories and aborts on cleanup
   useEffect(() => {
     if (!selectedPath) return;
@@ -528,6 +579,7 @@ export default function FileBrowserPanel({
   };
   const handleRefresh = () => {
     refreshDirectories();
+    git.refresh();
     if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
@@ -568,7 +620,7 @@ export default function FileBrowserPanel({
     if (followedRevealRef.current !== null) {
       model.scrollToPath(followedRevealRef.current, { focus: false, offset: "center" });
     }
-  }, [ready, entryKinds, model, treePaths]);
+  }, [ready, entryKinds, entryKindsRef, model, treePaths]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {

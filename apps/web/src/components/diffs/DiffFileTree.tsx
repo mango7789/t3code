@@ -18,6 +18,7 @@ import {
   setAllDirectoriesExpanded,
   subscribeOncePerTask,
 } from "../files/fileTreeExpansion";
+import { materialFolderIcon } from "../files/materialIcons";
 import { Button } from "../ui/button";
 import {
   buildDiffFileTreeUpdates,
@@ -61,7 +62,7 @@ export function DiffFileTree({
   const gt = useGT();
   const { resolvedTheme } = useTheme();
   const paths = entries.map((entry) => entry.path);
-  const presented = diffFileTreeModel(paths);
+  const presented = diffFileTreeModel(paths, resolvedTheme);
   const modelPaths = presented.paths;
   const icons = presented.icons;
   const directoryPaths = collectDirectoryPaths(modelPaths);
@@ -99,6 +100,8 @@ export function DiffFileTree({
     density: "compact",
     flattenEmptyDirectories: true,
     initialExpansion: "open",
+    renderRowDecoration: ({ item, row }) =>
+      row.kind === "directory" ? { icon: materialFolderIcon(item.path, row.isExpanded) } : null,
     icons,
     onSelectionChange: handleSelectionChange,
     paths: [],

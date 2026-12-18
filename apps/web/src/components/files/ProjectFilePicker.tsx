@@ -9,7 +9,7 @@ import { useTheme } from "~/hooks/useTheme";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 
-import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+import { MaterialEntryIcon } from "~/components/files/MaterialEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { type CommandPaletteActionItem } from "../CommandPalette.logic";
 import { CommandPaletteResults } from "../CommandPaletteResults";
@@ -117,7 +117,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
         indices={match.pathMatchIndices}
       />
     ),
-    icon: <PierreEntryIcon pathValue={match.path} kind="file" theme={resolvedTheme} />,
+    icon: <MaterialEntryIcon pathValue={match.path} kind="file" theme={resolvedTheme} />,
     run: async () => {
       useRightPanelStore.getState().openFile(target.threadRef, match.path);
     },

@@ -41,6 +41,7 @@ import {
   trimAsciiWhitespace,
   type VcsCreateWorktreeInput,
   type VcsRef,
+  type VcsStatusResult,
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, refSearchMatches } from "@t3tools/shared/git";
@@ -420,6 +421,18 @@ function indexEntriesByPath(stdout: string): Map<string, string> {
     entries.set(file, `${entries.get(file) ?? ""}${record}\0`);
   }
   return entries;
+}
+
+type WorkingFile = VcsStatusResult["workingTree"]["files"][number];
+
+function porcelainFileStatus(record: string): NonNullable<WorkingFile["status"]> {
+  if (record.startsWith("? ")) return "untracked";
+  if (record.startsWith("u ")) return "modified";
+  const xy = record.slice(2, 4);
+  if (xy.includes("D")) return "deleted";
+  if (xy.includes("R")) return "renamed";
+  if (xy.includes("A") || xy.includes("C")) return "added";
+  return "modified";
 }
 
 function parsePorcelainPath(record: string): string | null {
@@ -4486,7 +4499,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     let behindCount = 0;
     let aheadOfDefaultCount = 0;
     let hasWorkingTreeChanges = false;
-    const changedFilesWithoutNumstat = new Set<string>();
+    const fileStatuses = new Map<string, NonNullable<WorkingFile["status"]>>();
     const untrackedRoots: string[] = [];
 
     const statusRecords = statusStdout.split("\0");
@@ -4524,14 +4537,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         hasWorkingTreeChanges = true;
         const pathValue = parsePorcelainPath(line);
         if (pathValue) {
-          changedFilesWithoutNumstat.add(pathValue);
+          fileStatuses.set(pathValue, porcelainFileStatus(line));
           if (line.startsWith("? ")) untrackedRoots.push(pathValue);
         }
         // A rename record is followed by its original path as a separate record. Listing it
         // keeps the deletion selectable when committing only some files.
         if (line.startsWith("2 ")) {
           const originalPath = statusRecords[++index];
-          if (originalPath) changedFilesWithoutNumstat.add(originalPath);
+          if (originalPath) fileStatuses.set(originalPath, "deleted");
         }
       }
     }
@@ -4605,10 +4618,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     let insertions = 0;
     let deletions = 0;
-    const files = Array.from(fileStatMap.entries()).map(([filePath, stat]) => {
+    const files: WorkingFile[] = Array.from(fileStatMap.entries()).map(([filePath, stat]) => {
       insertions += stat.insertions;
       deletions += stat.deletions;
-      return { path: filePath, insertions: stat.insertions, deletions: stat.deletions };
+      return {
+        path: filePath,
+        status: fileStatuses.get(filePath) ?? "modified",
+        insertions: stat.insertions,
+        deletions: stat.deletions,
+      };
     });
 
     const isDefaultBranch =
@@ -4652,9 +4670,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       aheadOfDefaultCount = baseAheadCount;
     }
 
-    for (const filePath of changedFilesWithoutNumstat) {
+    for (const [filePath, status] of fileStatuses) {
       if (fileStatMap.has(filePath)) continue;
-      files.push({ path: filePath, insertions: 0, deletions: 0 });
+      files.push({ path: filePath, status, insertions: 0, deletions: 0 });
     }
     files.sort((a, b) => a.path.localeCompare(b.path));
 

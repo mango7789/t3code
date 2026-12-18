@@ -241,6 +241,9 @@ const VcsStatusLocalShape = {
     files: Schema.Array(
       Schema.Struct({
         path: GitFilePath,
+        status: Schema.optional(
+          Schema.Literals(["added", "modified", "deleted", "renamed", "untracked"]),
+        ),
         insertions: NonNegativeInt,
         deletions: NonNegativeInt,
       }),

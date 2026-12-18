@@ -11,8 +11,22 @@ import { environmentCatalog } from "~/connection/catalog";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { projectEnvironment } from "~/state/projects";
 
+// Query wrappers unmount between panels. Weak keys keep this snapshot tied to
+// the environment's query lifetime without starting a second request on a miss.
+const recentListings = new WeakMap<
+  object,
+  { at: number; generation: number; entries: readonly ProjectEntry[] }
+>();
+
+function directChildren(entries: readonly ProjectEntry[], directoryPath: string) {
+  return entries.filter(
+    (entry) => entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))) === directoryPath,
+  );
+}
+
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const m = useMessages();
+  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
   const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
   const [errors, setErrors] = useState(new Map<string, string>());
   const [pending, setPending] = useState(1);
@@ -20,7 +34,7 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     () => new Set([""]),
   );
   // Source of truth for `directories`, so a listing can purge folders it no longer holds.
-  const listings = useRef(new Map<string, readonly ProjectEntry[]>());
+  const listings = useRef(directories);
   const requests = useRef(new Map<string, Promise<void>>());
   const detachedRequests = useRef(new Map<string, Promise<void>>());
   const followUpRefreshes = useRef(new Map<string, Promise<void>>());
@@ -38,6 +52,18 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     stale.current.delete(directoryPath);
     const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
     const detached = detachedRequests.current.get(directoryPath);
+    const generation = appAtomRegistry.get(sessionGeneration);
+    const cached = recentListings.get(atom);
+    if (
+      !refresh &&
+      !detached &&
+      cached &&
+      generation === cached.generation &&
+      Date.now() - cached.at < 30_000
+    ) {
+      listings.current = new Map(listings.current).set(directoryPath, cached.entries);
+      setDirectories(listings.current);
+    }
     const request = (async () => {
       // A shared query still waiting would join the removed folder's read.
       if (detached) await detached;
@@ -59,10 +85,10 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
         if (!active.current || !result || requests.current.get(directoryPath) !== request) return;
         if (result._tag === "Success") {
-          const children = result.value.entries.filter(
-            (entry) =>
-              entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))) === directoryPath,
-          );
+          const children = directChildren(result.value.entries, directoryPath);
+          if (children.length <= 2000)
+            recentListings.set(atom, { at: Date.now(), generation, entries: children });
+          else recentListings.delete(atom);
           const listed = listings.current.get(directoryPath);
           const next = new Map(listings.current).set(directoryPath, children);
           const childDirectories = new Set(
@@ -75,6 +101,12 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
             return !childDirectories.has(slash === -1 ? path : path.slice(0, slash));
           });
           for (const path of removed) {
+            recentListings.delete(
+              projectEnvironment.listEntries({
+                environmentId,
+                input: { cwd, directoryPath: path },
+              }),
+            );
             next.delete(path);
             loaded.current.delete(path);
             requested.current.delete(path);
@@ -114,6 +146,12 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
             return remaining;
           });
         } else {
+          recentListings.delete(atom);
+          if (listings.current.has(directoryPath) && !refresh) {
+            listings.current = new Map(listings.current);
+            listings.current.delete(directoryPath);
+            setDirectories(listings.current);
+          }
           loaded.current.delete(directoryPath);
           const cause = Cause.squash(result.cause);
           setErrors((previous) =>
@@ -175,7 +213,6 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
 
   // A folder read fails at once while its environment is unreachable; read it again once a new
   // session is up rather than leaving the error until someone retries by hand.
-  const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
   // A listener alone does not compute the atom, so nothing would follow the connection.
   useAtomMount(sessionGeneration);
   useAtomSubscribe(sessionGeneration, () => {

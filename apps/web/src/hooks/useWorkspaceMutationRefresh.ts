@@ -14,7 +14,10 @@ export function useWorkspaceMutationRefresh(input: {
   readonly resourceKey: string;
 }): void {
   const { enabled = true, mutationId, refresh, resourceKey } = input;
-  const handledTokenRef = useRef<string | null>(null);
+  // The initial directory request already covers the revision present at mount.
+  const handledTokenRef = useRef(
+    enabled ? workspaceMutationRefreshToken(resourceKey, mutationId) : null,
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetches the resource once per new workspace mutation token
   useEffect(() => {
