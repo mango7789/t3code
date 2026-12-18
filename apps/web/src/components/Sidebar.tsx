@@ -156,6 +156,7 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import {
   readThreadShell,
   useAllEnvironmentProjectSnapshotsReady,
@@ -643,22 +644,31 @@ function projectThreadTree(
 
 function groupProjectFolders<T extends { group: SidebarProjectSnapshot; containsCurrent: boolean }>(
   folders: readonly T[],
-  current: EnvironmentId | null,
+  environmentOrder: ReadonlyMap<EnvironmentId, number>,
   expandedById: Readonly<Record<string, boolean>>,
 ) {
-  // Keep merged repositories together, regardless of which member represents them.
+  const rank = (id: EnvironmentId) => environmentOrder.get(id) ?? environmentOrder.size;
   const sections = new Map<string, { ids: EnvironmentId[]; folders: T[] }>();
   for (const folder of folders) {
+    // Keep the persisted collapse key independent of the environment display order.
     const ids = [...new Set(folder.group.memberProjectRefs.map((ref) => ref.environmentId))].sort();
     const key = JSON.stringify(ids);
-    const section = sections.get(key) ?? { ids, folders: [] };
+    let section = sections.get(key);
+    if (!section) {
+      if (ids.length > 1) ids.sort((a, b) => rank(a) - rank(b));
+      section = { ids, folders: [] };
+      sections.set(key, section);
+    }
     section.folders.push(folder);
-    sections.set(key, section);
   }
-  const priority = (ids: EnvironmentId[]) =>
-    current && ids.includes(current) ? (ids.length === 1 ? 0 : 1) : 2;
+  // Project activity can reorder folders. Never let their insertion order rank environments.
   return [...sections.entries()]
-    .sort(([, a], [, b]) => priority(a.ids) - priority(b.ids))
+    .sort(
+      ([keyA, a], [keyB, b]) =>
+        rank(a.ids[0]!) - rank(b.ids[0]!) ||
+        a.ids.length - b.ids.length ||
+        keyA.localeCompare(keyB),
+    )
     .map(([key, { ids, folders }]) => {
       const rowId = `project-environment:${key}`;
       const expanded = expandedById[rowId] ?? true;
@@ -674,7 +684,7 @@ function groupProjectFolders<T extends { group: SidebarProjectSnapshot; contains
 }
 
 function useSidebarThreads(input: {
-  readonly currentEnvironmentId: EnvironmentId | null;
+  readonly projectEnvironmentOrder: ReadonlyMap<EnvironmentId, number>;
   readonly families: ReturnType<typeof sidebarFamilies> | null;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
@@ -904,7 +914,7 @@ function useSidebarThreads(input: {
           });
   const projectSections =
     visibleFolders &&
-    groupProjectFolders(visibleFolders, input.currentEnvironmentId, projectExpandedById);
+    groupProjectFolders(visibleFolders, input.projectEnvironmentOrder, projectExpandedById);
   const projectFolders = projectSections?.flatMap((section) => section.folders) ?? null;
   const orderedThreads = [
     ...visibleTopWorkingThreads,
@@ -1193,6 +1203,11 @@ function isOptimisticDropReleased(input: {
 function useSidebarLookups() {
   const projects = useProjects();
   const environments = useEnvironmentIdentities();
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const projectEnvironmentOrder = new Map(
+    environments.map(({ environmentId }, index) => [environmentId, index] as const),
+  );
+  if (localEnvironmentId !== null) projectEnvironmentOrder.set(localEnvironmentId, -1);
   const serverConfigs = useServerConfigs();
   const providerEntriesByEnvironment = useAtomValue(sidebarProviderEntriesAtom);
   const projectGroups = useSidebarProjectGroups();
@@ -1234,6 +1249,7 @@ function useSidebarLookups() {
     serverConfigs,
     projectGroups,
     environmentLabelById,
+    projectEnvironmentOrder,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -1294,6 +1310,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     projectGroups,
     environmentLabelById,
+    projectEnvironmentOrder,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -1744,8 +1761,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeys,
     activeKeys,
   } = useSidebarThreads({
-    currentEnvironmentId:
-      routeThreadRef?.environmentId ?? routeDraftThread?.environmentId ?? primaryEnvironmentId,
+    projectEnvironmentOrder,
     families,
     projectScopeKey,
     scopedProjectKeys,
