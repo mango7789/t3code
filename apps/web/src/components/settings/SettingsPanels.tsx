@@ -833,6 +833,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       fontFamilyChat: DEFAULT_UNIFIED_SETTINGS.fontFamilyChat,
       fontSizeChat: DEFAULT_UNIFIED_SETTINGS.fontSizeChat,
       codeColorScheme: DEFAULT_UNIFIED_SETTINGS.codeColorScheme,
+      codeCursorStyle: DEFAULT_UNIFIED_SETTINGS.codeCursorStyle,
       fontFamilySidebar: DEFAULT_UNIFIED_SETTINGS.fontFamilySidebar,
       fontSizeSidebar: DEFAULT_UNIFIED_SETTINGS.fontSizeSidebar,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,

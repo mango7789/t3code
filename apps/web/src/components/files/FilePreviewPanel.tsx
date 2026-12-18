@@ -146,12 +146,14 @@ import {
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
+  editorCursorCSS,
   FILE_LINK_REVEAL_ATTRIBUTE,
   FILE_LINK_REVEAL_UNSAFE_CSS,
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,
   FileSurfaceFailure,
   FileSurfaceLoading,
+  observeCursorMotion,
 } from "./fileSurfaceChrome";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 import {
@@ -1007,6 +1009,8 @@ function EditableFileSurface({
   onEditorChange,
 }: EditableFileSurfaceProps) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
+  const cursorStyle = useClientSettings((settings) => settings.codeCursorStyle);
+  const cursorMotion = useRef<MutationObserver | undefined>(undefined);
   const gt = useGT();
   const messages = useMessages();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -1063,11 +1067,17 @@ function EditableFileSurface({
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
+    onFocus: () => {
+      cursorMotion.current?.disconnect();
+      cursorMotion.current = observeCursorMotion(surfaceRef.current);
+    },
+    onBlur: () => cursorMotion.current?.disconnect(),
     onAttach: (editor) => {
       editorRef.current = editor;
       onEditorChange(editor);
     },
     onComplete: () => {
+      cursorMotion.current?.disconnect();
       editorRef.current = null;
       onEditorChange(null);
     },
@@ -1417,7 +1427,7 @@ function EditableFileSurface({
               theme: diffThemeName,
               preferredHighlighter: PREFERRED_HIGHLIGHTER,
               themeType: resolvedTheme,
-              unsafeCSS: FILE_LINK_REVEAL_UNSAFE_CSS,
+              unsafeCSS: FILE_LINK_REVEAL_UNSAFE_CSS + editorCursorCSS(cursorStyle),
               onPostRender: handlePostRender,
             }}
             selectedLines={selectedRange}

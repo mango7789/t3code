@@ -251,6 +251,52 @@ function CodeColorsRow() {
   );
 }
 
+function CodeCursorRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const { codeCursorStyle: style } = useScopedSettings();
+  const update = useUpdateScopedSettings();
+  const choices = {
+    block: [gt`Block`, "bg-current"],
+    "block-outline": [gt`Block outline`, "border border-current"],
+    line: [gt`Line`, "border-l-2 border-current"],
+    "line-thin": [gt`Thin line`, "border-l border-current"],
+    underline: [gt`Underline`, "border-b-2 border-current"],
+    "underline-thin": [gt`Thin underline`, "border-b border-current"],
+  } as const;
+  const preview = ([label, shape]: (typeof choices)[keyof typeof choices]) => (
+    <span className="inline-flex items-center gap-2">
+      <span aria-hidden="true" className={`h-3.5 w-2 ${shape}`} />
+      {label}
+    </span>
+  );
+  return (
+    <SettingsRow
+      {...searchableSetting("code-cursor")}
+      control={
+        <Select
+          value={style}
+          onValueChange={(value) => {
+            if (value && Object.hasOwn(choices, value))
+              update({ codeCursorStyle: value as keyof typeof choices });
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Code cursor`}>
+            <SelectValue>{preview(choices[style])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {Object.entries(choices).map(([id, choice]) => (
+              <SelectItem key={id} value={id}>
+                {preview(choice)}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+
 function CodeFontRow({
   title,
   resetLabel,
@@ -407,6 +453,7 @@ function FontSettingsGroup() {
       <ChatFontRow />
       <PromptFontRow />
       <CodeColorsRow />
+      <CodeCursorRow />
       <CodeFontRow />
       <TerminalFontRow />
     </>
@@ -445,6 +492,7 @@ function SimpleFontRows() {
       <InterfaceFontRow preview={<PromptFontPreview />} />
       <ChatFontRow />
       <CodeColorsRow />
+      <CodeCursorRow />
       <CodeFontRow
         title={gt`Monospace font`}
         resetLabel={gt`Reset monospace font to default`}

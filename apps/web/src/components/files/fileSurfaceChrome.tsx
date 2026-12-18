@@ -5,6 +5,7 @@ import {
   type ReactNode,
 } from "react";
 import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
+import type { ClientSettings } from "@t3tools/contracts/settings";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 
 import { T, useGT, useMessages } from "gt-react";
@@ -21,6 +22,69 @@ export const FILE_SURFACE_SUBHEADER_CLASS =
   "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent";
 
 export const FILE_LINK_REVEAL_ATTRIBUTE = "data-file-link-reveal";
+
+// Pierre centers its two-pixel caret on the insertion point. Start cell shapes at that point.
+const cursorShapes = {
+  line: "width: 2px;",
+  "line-thin": "width: 1px !important; left: 1px !important;",
+  block:
+    "left: 1px !important; width: 1ch !important; background: white !important; mix-blend-mode: difference;",
+  "block-outline":
+    "left: 1px !important; width: 1ch !important; background: transparent !important; box-shadow: inset 0 0 0 1px currentColor;",
+  underline: "left: 1px !important; width: 1ch !important; clip-path: inset(calc(100% - 2px) 0 0);",
+  "underline-thin":
+    "left: 1px !important; width: 1ch !important; clip-path: inset(calc(100% - 1px) 0 0);",
+} satisfies Record<ClientSettings["codeCursorStyle"], string>;
+
+export function editorCursorCSS(style: ClientSettings["codeCursorStyle"]) {
+  return `
+    [data-editor-overlay] [data-caret] {
+      ${cursorShapes[style]}
+      animation: none !important;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      @keyframes code-cursor-blink {
+        0%, 20%, 100% { opacity: 1; }
+        60%, 65% { opacity: 0; }
+      }
+      [data-content]:not([data-composing]):focus ~ [data-editor-overlay] [data-caret] {
+        animation: code-cursor-blink 1s ease-in-out 0.4s infinite !important;
+      }
+    }
+  `;
+}
+
+// Each move replaces the caret node. Only animate single-caret moves in the focused overlay.
+export function observeCursorMotion(surface: HTMLElement | null) {
+  const root = surface?.querySelector("diffs-container")?.shadowRoot;
+  const overlay = root?.querySelector("[data-editor-overlay]");
+  const view = surface?.ownerDocument.defaultView;
+  if (!overlay || !view) return;
+  const reduced = view.matchMedia("(prefers-reduced-motion: reduce)");
+  const observer = new view.MutationObserver((changes) => {
+    if (reduced.matches || !overlay.matches("[data-content]:not([data-composing]):focus ~ *"))
+      return;
+    let previous: HTMLElement | undefined;
+    for (const change of changes) {
+      for (const node of change.removedNodes) {
+        if (node instanceof view.HTMLElement && node.hasAttribute("data-caret")) {
+          if (previous) return;
+          previous = node;
+        }
+      }
+    }
+    if (!previous) return;
+    const carets = overlay.querySelectorAll<HTMLElement>("[data-caret]");
+    const next = carets[0];
+    if (!next || carets.length !== 1 || next.style.transform === previous.style.transform) return;
+    next.animate([{ transform: previous.style.transform }, { transform: next.style.transform }], {
+      duration: 80,
+      easing: "ease-out",
+    });
+  });
+  observer.observe(overlay, { childList: true });
+  return observer;
+}
 
 export const FILE_LINK_REVEAL_UNSAFE_CSS = `
   ${DIFF_SURFACE_THEME_UNSAFE_CSS}

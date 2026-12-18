@@ -85,6 +85,7 @@ type TypographySettings = Pick<
   | "fontFamilyChat"
   | "fontSizeChat"
   | "codeColorScheme"
+  | "codeCursorStyle"
   | "fontFamilySidebar"
   | "fontSizeSidebar"
   | "fontFamilyComposer"
@@ -120,6 +121,9 @@ export function getChangedTypographySettingLabels(
       : []),
     ...(settings.codeColorScheme !== DEFAULT_UNIFIED_SETTINGS.codeColorScheme
       ? [resolve(msg("Code colors"))]
+      : []),
+    ...(settings.codeCursorStyle !== DEFAULT_UNIFIED_SETTINGS.codeCursorStyle
+      ? [resolve(msg("Code cursor"))]
       : []),
     ...(settings.fontFamilyCode !== DEFAULT_UNIFIED_SETTINGS.fontFamilyCode ||
     settings.fontSizeCode !== DEFAULT_UNIFIED_SETTINGS.fontSizeCode

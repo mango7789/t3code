@@ -149,11 +149,7 @@ export function SourceTools({
       event.stopPropagation();
       setJump(folding.source.lines.length);
     };
-    const resize = new view.ResizeObserver(([entry]) => {
-      // Leave long lines accessible in a narrow split until the pointer reaches the map.
-      if (entry) rail.toggleAttribute("data-compact", entry.contentRect.width < 480);
-      schedule();
-    });
+    const resize = new view.ResizeObserver(schedule);
     resize.observe(container);
     const unsubscribe = folding.subscribe(schedule);
     container.addEventListener("scroll", schedule, { passive: true });
@@ -192,7 +188,7 @@ export function SourceTools({
       <div
         hidden
         data-source-map=""
-        className="peer group absolute top-1.5 right-2 z-20 h-[30%] max-h-36 w-[clamp(2.5rem,10%,4rem)] overflow-hidden rounded-xs select-none hover:bg-code active:bg-code data-compact:not-hover:not-active:w-2"
+        className="peer group absolute top-1.5 right-2 z-20 h-[45%] max-h-[360px] w-[clamp(40px,12%,96px)] overflow-hidden rounded-xs select-none hover:bg-code active:bg-code"
       >
         <canvas
           ref={canvas}
@@ -228,7 +224,7 @@ export function SourceTools({
           type="button"
           data-sticky-scope=""
           onClick={() => navigate(scope.start)}
-          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-20 pl-2.5 text-left font-mono text-(length:--diffs-font-size) text-foreground shadow-xs peer-[[hidden]]:pr-2"
+          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-28 pl-2.5 text-left font-mono text-(length:--diffs-font-size) text-foreground shadow-xs peer-[[hidden]]:pr-2"
         >
           <span
             className="shrink-0 text-right text-muted-foreground"

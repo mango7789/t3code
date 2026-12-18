@@ -544,6 +544,14 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
   ),
   fontFamilyChat: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  codeCursorStyle: Schema.Literals([
+    "line",
+    "line-thin",
+    "block",
+    "block-outline",
+    "underline",
+    "underline-thin",
+  ]).pipe(Schema.withDecodingDefault(Effect.succeed("block" as const))),
   codeColorScheme: Schema.Literals([
     "auto",
     "quiet-light",

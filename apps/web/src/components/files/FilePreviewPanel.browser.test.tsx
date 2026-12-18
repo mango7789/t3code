@@ -397,7 +397,7 @@ describe("source file focus", () => {
       ].join("\n");
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
       await using screen = await render(
-        <div className="flex h-96 flex-col">{filePreview(relativePath)}</div>,
+        <div className="flex h-96 w-96 flex-col">{filePreview(relativePath)}</div>,
       );
       const root = () => screen.container.querySelector("diffs-container")?.shadowRoot;
       const row = (line: number) => root()?.querySelector<HTMLElement>(`[data-line="${line}"]`);
@@ -411,9 +411,18 @@ describe("source file focus", () => {
       // The map floats over the upper-right corner without reserving a column.
       expect(editor.width).toBe(scroller.parentElement!.getBoundingClientRect().width);
       expect(overview.right).toBeLessThanOrEqual(editor.right);
+      expect(overview.width).toBeGreaterThanOrEqual(40);
       expect(overview.left).toBeGreaterThan(editor.left + editor.width / 2);
       expect(overview.bottom).toBeLessThan(editor.top + editor.height / 2);
       await userEvent.click(row(2)!);
+      if (relativePath.startsWith("src/")) {
+        await vi.waitFor(() => {
+          const caret = root()?.querySelector<HTMLElement>("[data-caret]");
+          expect(caret?.offsetWidth).toBeGreaterThan(2);
+        });
+      } else {
+        expect(root()?.querySelector("[data-caret]")).toBeNull();
+      }
       await userEvent.keyboard("{Control>}g{/Control}");
       await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
       await userEvent.keyboard("401{Enter}");

@@ -473,6 +473,11 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "code-cursor",
+    title: msg("Code cursor"),
+    to: "/settings/appearance",
+  },
+  {
     id: "code-font",
     title: msg("Code font"),
     to: "/settings/appearance",
