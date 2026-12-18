@@ -281,7 +281,8 @@ export function ChunkedMarkdown(props: {
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const homeDirectory = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef.environmentId),
-  )?.homeDirectory;
+    (config) => config?.homeDirectory,
+  );
   const positionKey = previewPositionKey(
     props.threadRef.environmentId,
     props.threadRef.threadId,
