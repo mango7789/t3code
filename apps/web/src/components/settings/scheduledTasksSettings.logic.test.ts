@@ -138,6 +138,13 @@ describe("fixed-time scheduled tasks", () => {
     ).toMatchObject({ threadId: "", existingWorktreePath: "/repos/checkout" });
   });
 
+  it.each(["last", 31, 1] as const)("preserves monthly day %s when editing", (dayOfMonth) => {
+    const schedule = { type: "monthly", dayOfMonth, timeOfDay: "23:30" } as const;
+    const draft = taskToDraft({ ...legacyTask, schedule });
+    expect(scheduleFromDraft(draft)).toEqual(schedule);
+    expect(scheduleFromDraft({ ...draft, timeOfDay: "" })).toBeNull();
+  });
+
   it("keeps a fixed run time and rejects a cleared one", () => {
     const draft = taskToDraft({
       ...legacyTask,

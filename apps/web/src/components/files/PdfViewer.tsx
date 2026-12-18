@@ -18,6 +18,7 @@ import { useMessages, msg, useGT, plural, part } from "gt-react";
 
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
+import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand } from "~/keybindings";
@@ -312,6 +313,7 @@ export default function PdfViewer(props: {
   const [pageWidth, setPageWidth] = useState(612);
   const [viewport, setViewport] = useState({ width: 600, height: 800 });
   const [scrolled, setScrolled] = useState({ top: 0, width: 0, pdf });
+  const [editingPage, setEditingPage] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<number[]>([]);
@@ -709,6 +711,27 @@ export default function PdfViewer(props: {
         )
           return;
         if (!(event.target instanceof Node) || !event.currentTarget.contains(event.target)) return;
+        if (
+          (event.key === "ArrowLeft" || event.key === "ArrowRight") &&
+          event.target === scroll.current &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.shiftKey
+        ) {
+          const selection = event.currentTarget.ownerDocument.getSelection();
+          if (
+            selection &&
+            !selection.isCollapsed &&
+            event.currentTarget.contains(selection.anchorNode)
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          const delta = event.key === "ArrowLeft" ? -1 : 1;
+          if (current + delta >= 0 && current + delta < ratios.length) stepPage(delta);
+          return;
+        }
         if (findOpen && event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
@@ -733,15 +756,59 @@ export default function PdfViewer(props: {
     >
       {ready ? (
         <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border/60 px-1 py-1 text-xs">
-          <span className="mr-auto px-1 whitespace-nowrap tabular-nums" aria-live="polite">
-            {gt`${plural(
-              { count: pdf.numPages },
-              {
-                one: part`${{ current: String(current + 1) }} / ${{ count: pdf.numPages }} page`,
-                other: part`${{ current: String(current + 1) }} / ${{ count: pdf.numPages }} pages`,
-              },
-            )}`}
-          </span>
+          <div className="mr-auto flex items-center gap-1 whitespace-nowrap tabular-nums">
+            {editingPage ? (
+              <>
+                <Input
+                  nativeInput
+                  size="compact"
+                  className="w-14"
+                  inputMode="numeric"
+                  enterKeyHint="go"
+                  aria-label={gt`Page number`}
+                  defaultValue={current + 1}
+                  autoFocus
+                  onFocus={(event) => event.currentTarget.select()}
+                  onBlur={() => setEditingPage(false)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                    if (event.key !== "Enter" && event.key !== "Escape") return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (event.key === "Enter") {
+                      const value = event.currentTarget.value.trim();
+                      const page = Number(value);
+                      if (!/^\d+$/.test(value) || page < 1 || page > pdf.numPages) {
+                        event.currentTarget.select();
+                        return;
+                      }
+                      showPage(page - 1);
+                    }
+                    setEditingPage(false);
+                    scroll.current?.focus({ preventScroll: true });
+                  }}
+                />
+                <span>/ {pdf.numPages}</span>
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                title={gt`Go to page`}
+                aria-live="polite"
+                onClick={() => setEditingPage(true)}
+              >
+                {gt`${plural(
+                  { count: pdf.numPages },
+                  {
+                    one: part`${{ current: String(current + 1) }} / ${{ count: pdf.numPages }} page`,
+                    other: part`${{ current: String(current + 1) }} / ${{ count: pdf.numPages }} pages`,
+                  },
+                )}`}
+              </Button>
+            )}
+          </div>
           <FileSurfaceAction
             label={gt`Previous page`}
             disabled={current === 0}
@@ -783,7 +850,8 @@ export default function PdfViewer(props: {
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
-          {comment.action}
+          {/* Touch needs an explicit mode because dragging normally scrolls the page. */}
+          <div className="hidden any-pointer-coarse:contents">{comment.action}</div>
           {props.actions}
         </div>
       ) : null}
@@ -862,7 +930,15 @@ export default function PdfViewer(props: {
           role="region"
           aria-label={props.title}
           tabIndex={0}
-          aria-keyshortcuts="Space Shift+Space C"
+          aria-keyshortcuts="Space Shift+Space C ArrowLeft ArrowRight"
+          onPointerDownCapture={(event) => {
+            if (
+              event.button === 0 &&
+              event.target instanceof Element &&
+              event.target.matches("[data-auto-region]")
+            )
+              event.currentTarget.focus({ preventScroll: true });
+          }}
           data-workspace-focus-default
           className={cn(
             "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40",

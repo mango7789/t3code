@@ -545,6 +545,7 @@ function ScheduledTaskEditor(props: {
 
   const disabled = !canOperate || saving || environmentUnavailable;
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
+  const offersMonthly = config?.environment.capabilities.monthlySchedules === true;
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true || task?.schedule.type === "once";
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
@@ -609,6 +610,13 @@ function ScheduledTaskEditor(props: {
         m(
           msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
         ),
+      );
+      return;
+    }
+    if (currentDraft.schedule.mode === "monthly" && !offersMonthly) {
+      void showAlert(
+        m(msg("Could not save task")),
+        m(msg("Update this environment to schedule monthly tasks.")),
       );
       return;
     }
@@ -713,6 +721,9 @@ function ScheduledTaskEditor(props: {
   const scheduleOptions = [
     { value: "fixed_time" as const, label: m(msg("At a time")) },
     // Older servers reject one-time schedules on save.
+    ...(offersMonthly || draft.schedule.mode === "monthly"
+      ? [{ value: "monthly" as const, label: m(msg("Monthly")) }]
+      : []),
     ...(offersOnce || draft.schedule.mode === "once"
       ? [
           {
@@ -1042,7 +1053,7 @@ function ScheduledTaskEditor(props: {
       </GroupedSection>
       <GroupedSection
         title={m(msg({ context: "noun, section heading" })`Schedule`)}
-        {...(draft.schedule.mode === "fixed_time"
+        {...(draft.schedule.mode === "fixed_time" || draft.schedule.mode === "monthly"
           ? {
               footer: m(
                 msg("Time uses the environment's time zone, which may differ from your phone's."),
@@ -1078,7 +1089,7 @@ function ScheduledTaskEditor(props: {
             }}
           />
         </View>
-        {draft.schedule.mode === "fixed_time" ? (
+        {draft.schedule.mode === "fixed_time" || draft.schedule.mode === "monthly" ? (
           <>
             <FormField
               key={`time:${base.schedule.timeOfDay}`}
@@ -1088,47 +1099,76 @@ function ScheduledTaskEditor(props: {
               disabled={disabled}
               onChange={(timeOfDay) => updateSchedule({ timeOfDay: timeOfDay.trim() })}
             />
-            <View
-              key="days"
-              layout={{
-                flexDirection: "row",
-                justifyContent: "space-between",
-                paddingLeft: 14,
-                paddingRight: 14,
-                paddingTop: 8,
-                paddingBottom: 12,
-              }}
-            >
-              {DAYS.map((day) => {
-                const on = draft.schedule.weekdays.includes(day);
-                return (
-                  <Pressable
-                    key={day}
-                    onPress={() => {
-                      if (disabled) return;
-                      updateDraft((current) => ({
-                        ...current,
-                        schedule: {
-                          ...current.schedule,
-                          weekdays: toggleWeekday(current.schedule.weekdays, day),
-                        },
-                      }));
-                    }}
-                    layout={{
-                      width: 40,
-                      height: 32,
-                      justifyContent: "center",
-                      alignItems: "center",
-                    }}
-                    style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
-                  >
-                    <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
-                      {weekdayShortLabel(day, locale)}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            {draft.schedule.mode === "monthly" ? (
+              <ValueRow
+                key="monthDay"
+                label={m(msg("Day of month"))}
+                value={
+                  draft.schedule.dayOfMonth === "last"
+                    ? m(msg("Last day"))
+                    : String(draft.schedule.dayOfMonth)
+                }
+                chevron="down"
+                disabled={disabled}
+                menu={
+                  <MenuOverlay
+                    items={["last", ...Array.from({ length: 31 }, (_, i) => String(i + 1))].map(
+                      (id) => ({
+                        id,
+                        title: id === "last" ? m(msg("Last day")) : id,
+                        group: "day",
+                        on: id === String(draft.schedule.dayOfMonth),
+                      }),
+                    )}
+                    onSelect={(id) =>
+                      updateSchedule({ dayOfMonth: id === "last" ? "last" : Number(id) })
+                    }
+                  />
+                }
+              />
+            ) : (
+              <View
+                key="days"
+                layout={{
+                  flexDirection: "row",
+                  justifyContent: "space-between",
+                  paddingLeft: 14,
+                  paddingRight: 14,
+                  paddingTop: 8,
+                  paddingBottom: 12,
+                }}
+              >
+                {DAYS.map((day) => {
+                  const on = draft.schedule.weekdays.includes(day);
+                  return (
+                    <Pressable
+                      key={day}
+                      onPress={() => {
+                        if (disabled) return;
+                        updateDraft((current) => ({
+                          ...current,
+                          schedule: {
+                            ...current.schedule,
+                            weekdays: toggleWeekday(current.schedule.weekdays, day),
+                          },
+                        }));
+                      }}
+                      layout={{
+                        width: 40,
+                        height: 32,
+                        justifyContent: "center",
+                        alignItems: "center",
+                      }}
+                      style={{ background: on ? theme.primary : theme.screen, cornerRadius: 16 }}
+                    >
+                      <Text fontSize={13} color={on ? theme.primaryForeground : theme.secondary}>
+                        {weekdayShortLabel(day, locale)}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
           </>
         ) : draft.schedule.mode === "once" ? (
           <ValueRow

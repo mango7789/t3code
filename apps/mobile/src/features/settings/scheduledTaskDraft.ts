@@ -54,7 +54,8 @@ export function scheduledTaskDefaultModel(
 }
 
 export type ScheduleDraft = {
-  readonly mode: "fixed_time" | "once" | "interval" | "webhook";
+  readonly dayOfMonth: "last" | number;
+  readonly mode: "monthly" | "fixed_time" | "once" | "interval" | "webhook";
   readonly timeOfDay: string;
   /** ISO time for a one-time run. Empty until the user picks the "Once" mode. */
   readonly runAt: string;
@@ -72,6 +73,7 @@ export type ScheduleDraft = {
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
   mode: "fixed_time",
+  dayOfMonth: "last",
   timeOfDay: "09:00",
   runAt: "",
   weekdays: [1, 2, 3, 4, 5],
@@ -87,6 +89,13 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
 
 export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): ScheduleDraft {
   switch (task.schedule.type) {
+    case "monthly":
+      return {
+        ...DEFAULT_SCHEDULE,
+        mode: "monthly",
+        timeOfDay: task.schedule.timeOfDay,
+        dayOfMonth: task.schedule.dayOfMonth,
+      };
     case "fixed_time":
       return {
         ...DEFAULT_SCHEDULE,
@@ -183,9 +192,12 @@ export function scheduleFromDraft(draft: ScheduleDraft): ScheduledTaskUpsertSche
     const everyMs = Math.round(minutes * 60_000);
     return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
   }
+  if (!/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay)) return null;
+  if (draft.mode === "monthly") {
+    return { type: "monthly", timeOfDay: draft.timeOfDay, dayOfMonth: draft.dayOfMonth };
+  }
   const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
   if (
-    !/^([01]?\d|2[0-3]):[0-5]\d$/.test(draft.timeOfDay) ||
     weekdays.length === 0 ||
     weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)
   ) {
@@ -231,6 +243,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((option) => [option.id, option.value]),
     draft.schedule.mode,
+    draft.schedule.dayOfMonth,
     draft.schedule.timeOfDay,
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),

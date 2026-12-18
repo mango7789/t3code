@@ -14,6 +14,7 @@ function formatFraction(value: number, locale: string | undefined): string {
 export function formatContextWindowTokens(
   value: number | null,
   locale: string | undefined,
+  unit: "auto" | "k" = "auto",
 ): string {
   if (value === null || !Number.isFinite(value)) {
     return "0";
@@ -21,7 +22,7 @@ export function formatContextWindowTokens(
   if (value < 1_000) {
     return `${Math.round(value)}`;
   }
-  if (value < 10_000) {
+  if (unit === "k" || value < 10_000) {
     return `${formatFraction(Math.round(value / 100) / 10, locale)}k`;
   }
   if (value < 999_500) {

@@ -89,7 +89,8 @@ import { environmentAtomList, environmentIdsKey } from "../../state/environmentA
 import { usePaginatedBranches, useThreadSearch } from "../../state/queries";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { providersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
-import { threadFamilies } from "../../state/threads";
+import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+import { threadEnvironment, threadFamilies } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { WorktreeBaseBranchPicker } from "../WorktreeBaseBranchPicker";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
@@ -116,6 +117,7 @@ import {
   scheduleFromDraft,
   scheduleLabel,
   scheduledTaskDefaultModel,
+  scheduledTaskModel,
   weekdayShortLabel,
   taskToDraft,
   unbindDraftFromThread,
@@ -203,6 +205,7 @@ const EMPTY_DRAFT: DraftState = {
   scheduleMode: "fixed",
   intervalMinutes: "15",
   timeOfDay: "09:00",
+  dayOfMonth: "last",
   runAt: "",
   savedRunAt: "",
   weekdays: new Set([1, 2, 3, 4, 5]),
@@ -1012,6 +1015,11 @@ function ScheduledTaskRow({
               {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
             </Badge>
           ) : null}
+          <ScheduledTaskModelPicker
+            environmentId={environmentId}
+            task={task}
+            disabled={busy || !canOperate || task.lastRunStatus === "running"}
+          />
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
@@ -1071,6 +1079,107 @@ function ScheduledTaskRow({
           ) : null}
         </div>
       }
+    />
+  );
+}
+
+function ScheduledTaskModelPicker({
+  environmentId,
+  task,
+  disabled,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly task: ScheduledTask;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const settings = useEnvironmentSettings(environmentId);
+  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
+  const thread = useScheduledTaskThread(environmentId, task.threadId);
+  const selection = task.threadId === null ? task.modelSelection : thread?.modelSelection;
+  const [saving, setSaving] = useState(false);
+  const updateThread = useOrchestrationCommand(threadEnvironment.setModelSelection, {
+    label: "change scheduled thread model",
+  });
+  const updateTask = useAtomCommand(serverEnvironment.upsertScheduledTask, {
+    label: "change scheduled task model",
+  });
+  const entries = providerInstanceEntriesFor(providers, settings, task.projectId).filter(
+    (entry) =>
+      entry.enabled &&
+      entry.isAvailable &&
+      entry.installed &&
+      entry.snapshot.auth.status !== "unauthenticated" &&
+      (entry.status === "ready" || entry.status === "warning"),
+  );
+  const options = getCustomModelOptionsByInstance(
+    settings,
+    providers,
+    selection?.instanceId,
+    selection?.model,
+  );
+  if (!selection) return null;
+  const unavailable = !entries.some((entry) => entry.instanceId === selection.instanceId);
+  const choose = async (instanceId: ProviderInstanceId, model: string) => {
+    if (
+      disabled ||
+      saving ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      (instanceId === selection.instanceId && model === selection.model)
+    )
+      return;
+    const entry = entries.find((item) => item.instanceId === instanceId);
+    if (!entry) return;
+    const modelSelection = scheduledTaskModel(entry, model);
+    setSaving(true);
+    // Bound runs read the thread at dispatch time. Only new threads use the task's saved model.
+    const result =
+      task.threadId !== null
+        ? await updateThread({ environmentId, input: { threadId: task.threadId, modelSelection } })
+        : await updateTask({
+            environmentId,
+            input: {
+              id: task.id,
+              requireExisting: true,
+              title: task.title,
+              prompt: task.prompt,
+              enabled: task.enabled,
+              projectId: task.projectId,
+              schedule: task.schedule,
+              workspaceStrategy: task.workspaceStrategy,
+              runtimeMode: task.runtimeMode,
+              interactionMode: task.interactionMode,
+              modelSelection,
+            },
+          });
+    setSaving(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not update scheduled task`,
+          description: String(squashAtomCommandFailure(result)),
+        }),
+      );
+    }
+  };
+  return (
+    <ProviderModelPicker
+      environmentId={environmentId}
+      disabled={disabled || saving || entries.length === 0}
+      activeInstanceId={
+        unavailable ? (entries[0]?.instanceId ?? selection.instanceId) : selection.instanceId
+      }
+      model={unavailable ? "" : selection.model}
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={options}
+      isComposerOwned={false}
+      size="xs"
+      triggerClassName="max-w-56"
+      {...(unavailable ? { triggerLabel: gt`${{ model: selection.model }} (Unavailable)` } : {})}
+      triggerDetail={task.threadId ? gt`Changes the linked thread’s model` : null}
+      onInstanceModelChange={(instanceId, model) => void choose(instanceId, model)}
     />
   );
 }
@@ -1616,7 +1725,9 @@ function ScheduledTaskEditorForm({
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
   const environment = useEnvironment(environmentId);
-  // Older servers reject one-time schedules, so offer Once only where it can save.
+  const offersMonthly =
+    environment?.serverConfig?.environment.capabilities.monthlySchedules === true ||
+    task?.schedule.type === "monthly";
   const offersOnce =
     environment?.serverConfig?.environment.capabilities.oneTimeSchedules === true ||
     task?.schedule.type === "once";
@@ -1786,6 +1897,13 @@ function ScheduledTaskEditorForm({
       (!Number.isSafeInteger(schedule.everyMs) || schedule.everyMs < MIN_SCHEDULED_TASK_INTERVAL_MS)
     ) {
       reportFailure(gt`Invalid interval`, gt`Enter an interval of at least one minute.`);
+      return;
+    }
+    if (schedule.type === "monthly" && !offersMonthly) {
+      reportFailure(
+        gt`Could not save task`,
+        gt`Update this environment to schedule monthly tasks.`,
+      );
       return;
     }
     if (schedule.type === "once" && !offersOnce) {
@@ -2135,9 +2253,11 @@ function ScheduledTaskEditorForm({
                 onInstanceModelChange={(instanceId, model) => {
                   if (instanceId === activeSelection?.instanceId && model === activeSelection.model)
                     return;
+                  const entry = instanceEntries.find((item) => item.instanceId === instanceId);
+                  if (!entry) return;
                   setDraft((current) => ({
                     ...current,
-                    modelSelection: createModelSelection(instanceId, model),
+                    modelSelection: scheduledTaskModel(entry, model),
                   }));
                 }}
               />
@@ -2184,6 +2304,7 @@ function ScheduledTaskEditorForm({
                   const mode = values[0] as ScheduleMode | undefined;
                   if (
                     mode === "fixed" ||
+                    mode === "monthly" ||
                     mode === "once" ||
                     mode === "interval" ||
                     mode === "webhook"
@@ -2212,6 +2333,11 @@ function ScheduledTaskEditorForm({
                 <Toggle value="fixed">
                   <T>At a time</T>
                 </Toggle>
+                {offersMonthly || draft.scheduleMode === "monthly" ? (
+                  <Toggle value="monthly">
+                    <T>Monthly</T>
+                  </Toggle>
+                ) : null}
                 {offersOnce || draft.scheduleMode === "once" ? (
                   <Toggle value="once">
                     <T>Once</T>
@@ -2429,7 +2555,7 @@ function ScheduledTaskEditorForm({
                   }
                 />
               </div>
-            ) : draft.scheduleMode === "fixed" ? (
+            ) : draft.scheduleMode === "fixed" || draft.scheduleMode === "monthly" ? (
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex items-center gap-2">
                   <Label htmlFor="scheduled-task-time">
@@ -2453,36 +2579,75 @@ function ScheduledTaskEditorForm({
                       {runAtZone}
                     </span>
                   )}
-                  <span className="text-xs text-muted-foreground">
-                    <T context="between the run time and the weekday buttons, as in Run at 9:00 on Mon Wed">
-                      on
-                    </T>
-                  </span>
+                  {draft.scheduleMode === "fixed" ? (
+                    <span className="text-xs text-muted-foreground">
+                      <T context="between the run time and the weekday buttons, as in Run at 9:00 on Mon Wed">
+                        on
+                      </T>
+                    </span>
+                  ) : null}
                 </div>
-                <ToggleGroup
-                  multiple
-                  variant="outline"
-                  size="sm"
-                  aria-label={gt`Days to run`}
-                  value={[...draft.weekdays].map(String)}
-                  onValueChange={(values) => {
-                    if (values.length === 0) return;
-                    setDraft((current) => ({
-                      ...current,
-                      weekdays: new Set(values.map(Number)),
-                    }));
-                  }}
-                >
-                  {WEEKDAY_ORDER.map((day) => (
-                    <Toggle
-                      key={day}
-                      value={String(day)}
-                      aria-label={weekdayShortLabel(day, locale)}
+                {draft.scheduleMode === "monthly" ? (
+                  <>
+                    <Select
+                      value={String(draft.dayOfMonth)}
+                      onValueChange={(value) => {
+                        if (value !== null)
+                          setDraft((current) => ({
+                            ...current,
+                            dayOfMonth: value === "last" ? "last" : Number(value),
+                          }));
+                      }}
                     >
-                      {messages(WEEKDAY_SHORT[day])}
-                    </Toggle>
-                  ))}
-                </ToggleGroup>
+                      <SelectTrigger size="sm" className="w-auto" aria-label={gt`Day of month`}>
+                        <SelectValue>
+                          {draft.dayOfMonth === "last"
+                            ? gt`Last day`
+                            : gt`Day ${{ day: draft.dayOfMonth }}`}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup>
+                        <SelectItem value="last">{gt`Last day`}</SelectItem>
+                        {Array.from({ length: 31 }, (_, index) => index + 1).map((day) => (
+                          <SelectItem
+                            key={day}
+                            value={String(day)}
+                          >{gt`Day ${{ day }}`}</SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                    {draft.dayOfMonth !== "last" && draft.dayOfMonth > 28 ? (
+                      <span className="text-xs text-muted-foreground">
+                        <T>Skips months without this day</T>
+                      </span>
+                    ) : null}
+                  </>
+                ) : (
+                  <ToggleGroup
+                    multiple
+                    variant="outline"
+                    size="sm"
+                    aria-label={gt`Days to run`}
+                    value={[...draft.weekdays].map(String)}
+                    onValueChange={(values) => {
+                      if (values.length === 0) return;
+                      setDraft((current) => ({
+                        ...current,
+                        weekdays: new Set(values.map(Number)),
+                      }));
+                    }}
+                  >
+                    {WEEKDAY_ORDER.map((day) => (
+                      <Toggle
+                        key={day}
+                        value={String(day)}
+                        aria-label={weekdayShortLabel(day, locale)}
+                      >
+                        {messages(WEEKDAY_SHORT[day])}
+                      </Toggle>
+                    ))}
+                  </ToggleGroup>
+                )}
               </div>
             ) : (
               <div className="flex items-center gap-2">

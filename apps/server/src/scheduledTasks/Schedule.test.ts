@@ -1,9 +1,52 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { isSameSchedule, nextScheduledRunAt } from "./Schedule.ts";
+import {
+  currentFixedTimeSlot,
+  isMissedFixedTimeRun,
+  isSameSchedule,
+  nextScheduledRunAt,
+} from "./Schedule.ts";
 
 describe("scheduled task schedule calculation", () => {
+  const monthly = { type: "monthly", dayOfMonth: "last", timeOfDay: "23:30" } as const;
+  it.each([
+    ["2026-12-18", "2026-12-31"],
+    ["2026-12-31", "2027-01-31"],
+    ["2027-01-31", "2027-02-28"],
+    ["2028-01-31", "2028-02-29"],
+    ["2028-02-29", "2028-03-31"],
+    ["2028-03-31", "2028-04-30"],
+  ])("runs at month end after %s", (from, expected) => {
+    const now = DateTime.makeZonedUnsafe(from + "T15:30:00Z", { timeZone: "Asia/Shanghai" });
+    const next = nextScheduledRunAt(monthly, now);
+    expect(next && DateTime.formatIso(next)).toBe(expected + "T15:30:00.000Z");
+  });
+
+  it("skips missing dates and preserves the local hour across DST", () => {
+    const schedule = { ...monthly, dayOfMonth: 31 };
+    const now = DateTime.makeZonedUnsafe("2026-02-01T07:30:00Z", {
+      timeZone: "America/Los_Angeles",
+    });
+    const next = nextScheduledRunAt(schedule, now);
+    expect(next && DateTime.formatIso(next)).toBe("2026-04-01T06:30:00.000Z");
+    expect(isSameSchedule(schedule, monthly)).toBe(false);
+    expect(isSameSchedule(monthly, { type: "fixed_time", timeOfDay: "23:30" })).toBe(false);
+    expect(
+      isSameSchedule({ ...monthly, timeOfDay: "9:15" }, { ...monthly, timeOfDay: "09:15" }),
+    ).toBe(true);
+  });
+
+  it("recovers a monthly slot only inside the grace period, including past midnight", () => {
+    const schedule = { ...monthly, timeOfDay: "23:55" };
+    const due = DateTime.makeUnsafe("2026-12-31T23:55:00Z");
+    const now = DateTime.add(due, { minutes: 10 });
+    expect(currentFixedTimeSlot(schedule, now)).toEqual(due);
+    const late = DateTime.add(now, { seconds: 1 });
+    expect(isMissedFixedTimeRun(schedule, due, late)).toBe(true);
+    expect(currentFixedTimeSlot(schedule, late)).toBeNull();
+  });
+
   it("skips to the next matching fixed-time weekday", () => {
     const next = nextScheduledRunAt(
       { type: "fixed_time", timeOfDay: "09:00", weekdays: [1, 2, 3, 4, 5] },

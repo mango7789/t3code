@@ -18,6 +18,7 @@ import { T, useGT } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
@@ -318,17 +319,16 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
     if (usedTokens == null || !maxTokens || maxTokens <= 0) return null;
     const rawPct = (usedTokens / maxTokens) * 100;
     const pct = Math.max(0, Math.min(100, rawPct));
-    const usedText = usedTokens.toLocaleString(locale);
-    const maxText = maxTokens.toLocaleString(locale);
+    const tokens = (value: number) => formatContextWindowTokens(value, locale, "k");
     return {
       pct,
       label: `${pct.toFixed(1)}%`,
-      usedText,
-      maxText,
-      left: Math.max(0, maxTokens - usedTokens).toLocaleString(locale),
+      usedText: tokens(usedTokens),
+      maxText: tokens(maxTokens),
+      left: tokens(Math.max(0, maxTokens - usedTokens)),
       split:
         input != null && cached != null && cached >= 0 && input >= cached
-          ? { cached, fresh: input - cached }
+          ? { cached: tokens(cached), fresh: tokens(input - cached) }
           : null,
     };
   })();
@@ -470,14 +470,8 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
                 />
                 {contextInfo.split ? (
                   <div className="space-y-1 border-t pt-2">
-                    <Reading
-                      label={gt`Cached input`}
-                      value={contextInfo.split.cached.toLocaleString(locale)}
-                    />
-                    <Reading
-                      label={gt`Uncached input`}
-                      value={contextInfo.split.fresh.toLocaleString(locale)}
-                    />
+                    <Reading label={gt`Cached input`} value={contextInfo.split.cached} />
+                    <Reading label={gt`Uncached input`} value={contextInfo.split.fresh} />
                   </div>
                 ) : null}
               </div>

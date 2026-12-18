@@ -146,6 +146,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
       .sort((a, b) => a.id.localeCompare(b.id))
       .map((option) => [option.id, option.value]),
     draft.schedule.mode,
+    draft.schedule.dayOfMonth,
     draft.schedule.timeOfDay,
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
@@ -276,6 +277,7 @@ const SCHEDULE_FIELD_GROUPS: FieldGroups<ScheduleDraft> = [
   ["timeOfDay"],
   ["runAt"],
   ["weekdays"],
+  ["dayOfMonth"],
   ["intervalMinutes"],
   ["signature"],
   ["maxDeliveryAgeMinutes"],

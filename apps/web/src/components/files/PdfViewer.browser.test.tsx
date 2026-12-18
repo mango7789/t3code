@@ -82,6 +82,38 @@ function testPdf(
   return new Blob([source], { type: "application/pdf" });
 }
 
+it("jumps to a typed page and cancels an invalid edit without scrolling", async () => {
+  const url = URL.createObjectURL(
+    testPdf(
+      Array.from({ length: 24 }, (_, i) => ({
+        box: "0 0 612 792",
+        rotate: 0,
+        text: "BT /F1 24 Tf 30 700 Td (Page " + (i + 1) + ") Tj ET",
+      })),
+    ),
+  );
+  try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:480px";
+    await using screen = await render(<PdfViewer src={url} title="Planning PDF" />, { container });
+    await screen.getByText("1 / 24 pages").click();
+    const field = screen.getByRole("textbox", { name: "Page number" });
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("17{Enter}");
+    await expect.element(screen.getByText("17 / 24 pages")).toBeVisible();
+    await userEvent.keyboard("{ArrowRight}");
+    await expect.element(screen.getByText("18 / 24 pages")).toBeVisible();
+    await userEvent.keyboard("{ArrowLeft}");
+    await screen.getByText("17 / 24 pages").click();
+    await userEvent.keyboard("25{ArrowLeft}{Enter}");
+    await expect.element(field).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(screen.getByText("17 / 24 pages")).toBeVisible();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+});
+
 it("fits the width, then finds split and rotated text and jumps to its page", async () => {
   textReads.count = 0;
   const url = URL.createObjectURL(testPdf());

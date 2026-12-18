@@ -68,11 +68,17 @@ export function scheduleLabel(
       ? resolve(msg`Every ${{ minutes }} min`)
       : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
   }
+  const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
+  const zone = scheduleTimeZoneLabel(timeZone, runAt);
+  if (schedule.type === "monthly") {
+    const when = zone === undefined ? time : time + " " + zone;
+    return schedule.dayOfMonth === "last"
+      ? resolve(msg`Last day of each month at ${{ time: when }}`)
+      : resolve(msg`Day ${{ day: schedule.dayOfMonth }} of each month at ${{ time: when }}`);
+  }
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)
     .toSorted((a, b) => a - b);
-  const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
-  const zone = scheduleTimeZoneLabel(timeZone, runAt);
   if (weekdays.length === 0 || weekdays.length === 7) {
     return zone === undefined
       ? resolve(msg`Daily at ${{ time }}`)
@@ -122,7 +128,7 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
   };
 }
 
-export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
+export type ScheduleMode = "fixed" | "monthly" | "once" | "interval" | "webhook";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
 export interface DraftState {
@@ -133,6 +139,7 @@ export interface DraftState {
   readonly scheduleMode: ScheduleMode;
   readonly intervalMinutes: string;
   readonly timeOfDay: string;
+  readonly dayOfMonth: number | "last";
   /** Local date and time as a `datetime-local` input value, such as 2026-11-02T15:00. */
   readonly runAt: string;
   /** The stored ISO run time, sent back unchanged when the field was not edited. */
@@ -191,7 +198,7 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
       return invalidRunTime(resolve(msg("That time does not exist in your time zone.")));
     return [];
   }
-  if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
+  if ((draft.scheduleMode === "fixed" || draft.scheduleMode === "monthly") && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
   if (draft.scheduleMode !== "webhook") return [];
   if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
@@ -314,6 +321,9 @@ export function scheduleFromDraft(
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
     return { type: "interval", everyMs };
   }
+  if (draft.scheduleMode === "monthly") {
+    return { type: "monthly", dayOfMonth: draft.dayOfMonth, timeOfDay: draft.timeOfDay };
+  }
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
   return {
     type: "fixed_time",
@@ -347,7 +357,8 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     intervalMinutes:
       schedule.type === "interval" ? String(Math.max(1, schedule.everyMs / 60_000)) : "15",
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
-    timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
+    dayOfMonth: schedule.type === "monthly" ? schedule.dayOfMonth : "last",
+    timeOfDay: "timeOfDay" in schedule ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     runAt: schedule.type === "once" ? toDateTimeLocalValue(new Date(schedule.runAt)) : "",
     savedRunAt: schedule.type === "once" ? schedule.runAt : "",
     weekdays,
@@ -416,6 +427,12 @@ export function changeDraftProject(
   return { ...unbindDraftFromThread(draft), projectId, baseRef: "", existingWorktreePath: "" };
 }
 
+export function scheduledTaskModel(entry: ProviderInstanceEntry, model: string): ModelSelection {
+  return entry.driverKind === "antigravity" && model === "gemini-4-neon"
+    ? { instanceId: entry.instanceId, model, options: [{ id: "thought_level", value: "medium" }] }
+    : { instanceId: entry.instanceId, model };
+}
+
 export function scheduledTaskDefaultModel(
   settings: ServerSettings,
   project: (LegacyProjectSettingsFields & { readonly id: ProjectId }) | null,
@@ -428,6 +445,12 @@ export function scheduledTaskDefaultModel(
       entry.isAvailable &&
       entry.snapshot.auth.status !== "unauthenticated",
   );
+  const neon = available.find(
+    (entry) =>
+      entry.driverKind === "antigravity" &&
+      entry.models.some((model) => model.slug === "gemini-4-neon" && !model.isLegacy),
+  );
+  if (neon) return scheduledTaskModel(neon, "gemini-4-neon");
   const configured = resolveProjectSettings(settings, project?.id ?? null, project).settings
     .defaultModelSelection;
   for (const selection of [configured, settings.defaultModelSelection]) {

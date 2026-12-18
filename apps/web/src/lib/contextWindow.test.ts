@@ -181,6 +181,14 @@ describe("latestProviderTurnTokenUsage", () => {
 });
 
 describe("formatContextWindowTokens", () => {
+  it("keeps context readings in thousands up to one decimal, even above a million", () => {
+    expect(
+      [0, 999, 128_000, 145_757, 1_048_576, 902_819].map((value) =>
+        formatContextWindowTokens(value, "en", "k"),
+      ),
+    ).toEqual(["0", "999", "128k", "145.8k", "1048.6k", "902.8k"]);
+  });
+
   it("rounds exact half-step token counts up in both units", () => {
     expect(
       [1_149, 1_150, 1_151, 9_950, 999_499, 999_500, 9_950_000].map((value) =>

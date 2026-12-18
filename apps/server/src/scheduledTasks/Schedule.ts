@@ -33,6 +33,25 @@ export function nextScheduledRunAt(
 
   const time = parseTimeOfDay(schedule.timeOfDay);
   if (time === null) return null;
+  if (schedule.type === "monthly") {
+    // Include the previous month for midnight zone jumps. A missing 29th–31st
+    // always exists again by the second month ahead.
+    const monthEnd = DateTime.toDate(from);
+    const month = monthEnd.getUTCMonth();
+    const year = monthEnd.getUTCFullYear();
+    for (let offset = -1; offset <= 2; offset++) {
+      monthEnd.setUTCFullYear(year, month + offset + 1, 0);
+      const last = monthEnd.getUTCDate();
+      const day = schedule.dayOfMonth === "last" ? last : schedule.dayOfMonth;
+      if (day > last) continue;
+      const candidate = DateTime.mutate(from, (date) => {
+        date.setUTCMonth(month + offset, day);
+        date.setUTCHours(time.hour, time.minute, 0, 0);
+      });
+      if (DateTime.toEpochMillis(candidate) > DateTime.toEpochMillis(from)) return candidate;
+    }
+    return null;
+  }
   const weekdays =
     schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
   const fromWeekday = DateTime.toParts(from).weekDay;
@@ -65,16 +84,15 @@ export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedul
   }
   if (a.type === "webhook") return b.type === "webhook";
   if (a.type === "once") return b.type === "once" && Date.parse(a.runAt) === Date.parse(b.runAt);
-  if (b.type !== "fixed_time") return false;
+  if (a.type === "monthly") {
+    if (b.type !== "monthly" || a.dayOfMonth !== b.dayOfMonth) return false;
+  } else if (b.type !== "fixed_time" || weekdayKey(a.weekdays) !== weekdayKey(b.weekdays))
+    return false;
   // Compare parsed times so padded-hour edits do not reschedule pending runs.
   const aTime = parseTimeOfDay(a.timeOfDay);
   const bTime = parseTimeOfDay(b.timeOfDay);
   return (
-    aTime !== null &&
-    bTime !== null &&
-    aTime.hour === bTime.hour &&
-    aTime.minute === bTime.minute &&
-    weekdayKey(a.weekdays) === weekdayKey(b.weekdays)
+    aTime !== null && bTime !== null && aTime.hour === bTime.hour && aTime.minute === bTime.minute
   );
 }
 
@@ -85,7 +103,7 @@ export function isMissedFixedTimeRun(
   dueAt: DateTime.DateTime,
   now: DateTime.DateTime,
 ): boolean {
-  if (schedule.type !== "fixed_time") return false;
+  if (schedule.type !== "fixed_time" && schedule.type !== "monthly") return false;
   return DateTime.toEpochMillis(now) - DateTime.toEpochMillis(dueAt) > MISSED_FIXED_TIME_GRACE_MS;
 }
 
@@ -97,7 +115,7 @@ export function currentFixedTimeSlot(
   schedule: ScheduledTaskSchedule,
   now: DateTime.DateTime,
 ): DateTime.DateTime | null {
-  if (schedule.type !== "fixed_time") return null;
+  if (schedule.type !== "fixed_time" && schedule.type !== "monthly") return null;
   // The search starts after `from`, so start just before the earliest slot still on time.
   const slot = nextScheduledRunAt(
     schedule,

@@ -69,6 +69,7 @@ const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
+  setModel: vi.fn(),
 }));
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
@@ -91,6 +92,7 @@ function setup() {
   state.secondary = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
+  state.setModel.mockReset().mockReturnValue(Effect.succeed({ sequence: 1 }));
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   permissions.clear();
   taskLists.clear();
@@ -115,7 +117,12 @@ function environment() {
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      ? {
+          environment: {
+            platform: "linux",
+            capabilities: { oneTimeSchedules: true, monthlySchedules: true },
+          },
+        }
       : null,
   };
 }
@@ -167,6 +174,10 @@ vi.mock(import("../../state/threads"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    threadEnvironment: {
+      ...actual.threadEnvironment,
+      setModelSelection: { ...actual.threadEnvironment.setModelSelection, run: state.setModel },
+    },
     threadFamilies: { ...actual.threadFamilies, familyAtom: (() => threadFamilyRead) as never },
   };
 });
@@ -304,6 +315,26 @@ describe("ScheduledTasksSettings", () => {
       );
     },
   );
+
+  it.each([true, false])("changes the model from the task list (bound: %s)", async (bound) => {
+    setupEffortTask();
+    if (bound) state.tasks = [task];
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: bound ? /^Bound model/ : /^GPT-5.4$/ }).click();
+    await page.getByRole("option", { name: /Plain model/ }).click();
+    await vi.waitFor(() =>
+      expect(bound ? state.setModel : state.upsert).toHaveBeenCalledWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          ...(bound
+            ? { threadId: task.threadId }
+            : { id: task.id, requireExisting: true, schedule: task.schedule }),
+          modelSelection: expect.objectContaining({ model: "plain" }),
+        }),
+      }),
+    );
+    expect(bound ? state.upsert : state.setModel).not.toHaveBeenCalled();
+  });
 
   it("saves a changed effort and drops options when switching models", async () => {
     const selection = setupEffortTask();

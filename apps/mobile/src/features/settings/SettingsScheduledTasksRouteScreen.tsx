@@ -141,9 +141,14 @@ function describeSchedule(
   }
   if (task.schedule.type === "interval")
     return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
-  const days = task.schedule.weekdays?.length
-    ? repeatLabel(task.schedule.weekdays, resolve, locale)
-    : resolve(msg("Every day"));
+  const days =
+    task.schedule.type === "monthly"
+      ? task.schedule.dayOfMonth === "last"
+        ? resolve(msg("Last day of each month"))
+        : resolve(msg`Day ${{ day: task.schedule.dayOfMonth }} of each month`)
+      : task.schedule.weekdays?.length
+        ? repeatLabel(task.schedule.weekdays, resolve, locale)
+        : resolve(msg("Every day"));
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
   return zone === undefined
@@ -803,6 +808,7 @@ function TaskForm({
     }
   };
 
+  const offersMonthly = config?.environment.capabilities.monthlySchedules === true;
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
@@ -836,6 +842,13 @@ function TaskForm({
       Dialog.alert(
         gt`Invalid age limit`,
         gt`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
+      );
+      return;
+    }
+    if (draft.schedule.mode === "monthly" && !offersMonthly) {
+      Dialog.alert(
+        m(msg("Could not save task")),
+        m(msg("Update this environment to schedule monthly tasks.")),
       );
       return;
     }
@@ -1182,6 +1195,9 @@ function TaskForm({
               options={[
                 { value: "fixed_time", label: gt`At a time` },
                 // Older servers reject one-time schedules on save.
+                ...(offersMonthly || draft.schedule.mode === "monthly"
+                  ? [{ value: "monthly" as const, label: m(msg("Monthly")) }]
+                  : []),
                 ...(offersOnce || draft.schedule.mode === "once"
                   ? [
                       {
@@ -1217,7 +1233,7 @@ function TaskForm({
               }}
             />
           </View>
-          {draft.schedule.mode === "fixed_time" ? (
+          {draft.schedule.mode === "fixed_time" || draft.schedule.mode === "monthly" ? (
             <>
               <Pressable
                 accessibilityRole="button"
@@ -1262,48 +1278,76 @@ function TaskForm({
                   }}
                 />
               ) : null}
-              <SelectRow
-                label={gt({ context: "noun, which days a task repeats on" })`Repeat`}
-                value={repeatLabel(draft.schedule.weekdays, m, locale)}
-                borderTop
-                actions={[
-                  {
-                    id: "every_day",
-                    title: gt`Every day`,
-                    state: draft.schedule.weekdays.length === 7 ? "on" : undefined,
-                  },
-                  {
-                    id: "weekdays",
-                    title: gt`Weekdays`,
-                    state: isWeekdays(draft.schedule.weekdays) ? "on" : undefined,
-                  },
-                  ...DAYS.map((day) => ({
-                    id: String(day.index),
-                    title: weekdayShortLabel(day.index, locale),
-                    attributes: { keepsMenuPresented: true },
-                    state: draft.schedule.weekdays.includes(day.index)
-                      ? ("on" as const)
-                      : undefined,
-                  })),
-                ]}
-                onSelect={(id) => {
-                  setDraft((current) => {
-                    const weekdays =
-                      id === "every_day"
-                        ? DAYS.map((day) => day.index)
-                        : id === "weekdays"
-                          ? [1, 2, 3, 4, 5]
-                          : (() => {
-                              const day = DAYS.find((item) => String(item.index) === id);
-                              if (!day) return current.schedule.weekdays;
-                              return current.schedule.weekdays.includes(day.index)
-                                ? current.schedule.weekdays.filter((index) => index !== day.index)
-                                : [...current.schedule.weekdays, day.index];
-                            })();
-                    return { ...current, schedule: { ...current.schedule, weekdays } };
-                  });
-                }}
-              />
+              {draft.schedule.mode === "monthly" ? (
+                <SelectRow
+                  borderTop
+                  label={m(msg("Day of month"))}
+                  value={
+                    draft.schedule.dayOfMonth === "last"
+                      ? m(msg("Last day"))
+                      : String(draft.schedule.dayOfMonth)
+                  }
+                  actions={["last", ...Array.from({ length: 31 }, (_, i) => String(i + 1))].map(
+                    (id) => ({
+                      id,
+                      title: id === "last" ? m(msg("Last day")) : id,
+                      state: id === String(draft.schedule.dayOfMonth) ? ("on" as const) : undefined,
+                    }),
+                  )}
+                  onSelect={(id) =>
+                    setDraft((current) => ({
+                      ...current,
+                      schedule: {
+                        ...current.schedule,
+                        dayOfMonth: id === "last" ? "last" : Number(id),
+                      },
+                    }))
+                  }
+                />
+              ) : (
+                <SelectRow
+                  label={gt({ context: "noun, which days a task repeats on" })`Repeat`}
+                  value={repeatLabel(draft.schedule.weekdays, m, locale)}
+                  borderTop
+                  actions={[
+                    {
+                      id: "every_day",
+                      title: gt`Every day`,
+                      state: draft.schedule.weekdays.length === 7 ? "on" : undefined,
+                    },
+                    {
+                      id: "weekdays",
+                      title: gt`Weekdays`,
+                      state: isWeekdays(draft.schedule.weekdays) ? "on" : undefined,
+                    },
+                    ...DAYS.map((day) => ({
+                      id: String(day.index),
+                      title: weekdayShortLabel(day.index, locale),
+                      attributes: { keepsMenuPresented: true },
+                      state: draft.schedule.weekdays.includes(day.index)
+                        ? ("on" as const)
+                        : undefined,
+                    })),
+                  ]}
+                  onSelect={(id) => {
+                    setDraft((current) => {
+                      const weekdays =
+                        id === "every_day"
+                          ? DAYS.map((day) => day.index)
+                          : id === "weekdays"
+                            ? [1, 2, 3, 4, 5]
+                            : (() => {
+                                const day = DAYS.find((item) => String(item.index) === id);
+                                if (!day) return current.schedule.weekdays;
+                                return current.schedule.weekdays.includes(day.index)
+                                  ? current.schedule.weekdays.filter((index) => index !== day.index)
+                                  : [...current.schedule.weekdays, day.index];
+                              })();
+                      return { ...current, schedule: { ...current.schedule, weekdays } };
+                    });
+                  }}
+                />
+              )}
             </>
           ) : draft.schedule.mode === "webhook" && webhookDenial !== undefined && draft.enabled ? (
             <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
@@ -1502,7 +1546,7 @@ function TaskForm({
             />
           </View>
         </SettingsSection>
-        {draft.schedule.mode === "fixed_time" ? (
+        {draft.schedule.mode === "fixed_time" || draft.schedule.mode === "monthly" ? (
           <Text className="px-2 text-sm text-foreground-muted">
             <T>Time uses the environment's time zone, which may differ from your phone's.</T>
           </Text>
