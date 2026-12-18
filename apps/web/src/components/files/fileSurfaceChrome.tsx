@@ -33,10 +33,7 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     color: var(--code-foreground, var(--foreground)) !important;
   }
 
-  :host([data-file-folds]) [data-column-number] { padding-inline: 26px 17px; }
-  :host([data-file-folds]) [data-gutter-utility-slot] { left: 8px; right: auto; }
-  :host([data-file-folds]) [data-utility-button] { width: 16px; height: 16px; margin: calc(0.5lh - 8px) 0 0; }
-  :host([data-file-folds]) [data-utility-button]::before { left: 0; }
+  :host([data-file-folds]) [data-column-number] { padding-inline: 10px 17px; }
   [data-fold-line] {
     position: absolute; top: 0; right: 0; z-index: 3;
     width: 16px; height: 1lh; padding: 0; border: 0;
@@ -63,6 +60,8 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     background: var(--file-guides, none);
     background-origin: content-box;
   }
+  [data-definition-link] { cursor: pointer; }
+  ::highlight(t3-definition) { color: light-dark(#064ab5, #69baff); text-decoration: underline; }
   ::highlight(t3-bracket-0) { color: light-dark(#064ab5, #ffd700); }
   ::highlight(t3-bracket-1) { color: light-dark(#a3158f, #da70d6); }
   ::highlight(t3-bracket-2) { color: light-dark(#04775d, #3caeff); }

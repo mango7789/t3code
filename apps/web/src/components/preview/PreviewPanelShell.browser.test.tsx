@@ -50,6 +50,49 @@ describe("PreviewPanelShell focus", () => {
 });
 
 describe("PreviewPanelShell resize", () => {
+  it("keeps the split proportional and centers within the available row with either sidebar state", async () => {
+    const key = "test:preview-panel-center";
+    const style = document.createElement("style");
+    style.textContent = stylesheet;
+    document.head.append(style);
+    using _cleanup = {
+      [Symbol.dispose]: () => {
+        style.remove();
+        localStorage.removeItem(key);
+      },
+    };
+    using _width = stubGlobal("innerWidth", 1200);
+    const panel = (collapsed: boolean, available = 1000) => (
+      <div
+        data-sidebar-state={collapsed ? "collapsed" : "expanded"}
+        style={{ display: "flex", width: available, height: 240 }}
+      >
+        <div className="flex-1" data-chat-column />
+        <PreviewPanelShell mode="inline" open defaultWidth={420} widthStorageKey={key}>
+          <div data-preview-content />
+        </PreviewPanelShell>
+      </div>
+    );
+    await using screen = await render(panel(false));
+    const separator = screen.getByRole("separator");
+    const width = () => separator.element().parentElement!.getBoundingClientRect().width;
+    expect(width()).toBe(420);
+    await screen.rerender(panel(true, 1200));
+    await vi.waitFor(() => expect(width()).toBe(504));
+    await screen.rerender(panel(false, 800));
+    await vi.waitFor(() => expect(width()).toBe(360));
+    await screen.rerender(panel(false, 900));
+    await vi.waitFor(() => expect(width()).toBe(378));
+    await separator.dblClick();
+    await vi.waitFor(() => expect(width()).toBe(450));
+    await screen.rerender(panel(true));
+    await separator.dblClick();
+    await vi.waitFor(() => expect(width()).toBe(500));
+    await screen.rerender(<div />);
+    await screen.rerender(panel(true));
+    expect(width()).toBe(500);
+  });
+
   it("resizes the clipped content without changing the width property on its descendants", async () => {
     const storageKey = "test:preview-panel-live-width";
     const styles = document.createElement("style");

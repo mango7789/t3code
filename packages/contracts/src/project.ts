@@ -476,6 +476,22 @@ export class ProjectListEntriesError extends Schema.TaggedError<ProjectListEntri
   }
 }
 
+/** The position is zero-based UTF-16, as sent to the language server. */
+export const ProjectDefinitionInput = Schema.Struct({
+  cwd: TrimmedNonEmptyString,
+  relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
+  contents: Schema.String.check(Schema.isMaxLength(1024 * 1024)),
+  line: NonNegativeInt,
+  character: NonNegativeInt,
+});
+export type ProjectDefinitionInput = typeof ProjectDefinitionInput.Type;
+
+export const ProjectDefinitionResult = Schema.Union([
+  Schema.Struct({ relativePath: Schema.NonEmptyString, line: PositiveInt }),
+  Schema.Literals(["unavailable", "notFound"]),
+]);
+export type ProjectDefinitionResult = typeof ProjectDefinitionResult.Type;
+
 export const ProjectReadFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   // Workspace-relative or absolute host path; only workspace-relative paths are writable.

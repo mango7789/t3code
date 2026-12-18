@@ -380,7 +380,7 @@ function WordWrapRow() {
   return (
     <SettingsRow
       {...searchableSetting("word-wrap")}
-      description={gt`Wrap long lines in code blocks, diffs, and file previews by default.`}
+      description={gt`Wrap long lines in code blocks and diffs by default.`}
       resetAction={
         settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? (
           <SettingResetButton
@@ -393,7 +393,7 @@ function WordWrapRow() {
         <Switch
           checked={settings.wordWrap}
           onCheckedChange={(checked) => updateSettings({ wordWrap: Boolean(checked) })}
-          aria-label={gt`Wrap code, diffs, and file previews by default`}
+          aria-label={gt`Wrap code blocks and diffs by default`}
         />
       }
     />

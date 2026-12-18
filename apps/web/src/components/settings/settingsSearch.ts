@@ -501,7 +501,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "word-wrap",
     title: msg("Word wrap"),
     to: "/settings/appearance",
-    searchTerms: [msg("long lines code blocks diffs file previews")],
+    searchTerms: [msg("long lines code blocks diffs")],
   },
   {
     id: "composer-context",

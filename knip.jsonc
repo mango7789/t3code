@@ -72,6 +72,8 @@
         "@t3tools/web",
         "ffi-rs",
         "koffi",
+        // Resolved as a separate language server executable at runtime.
+        "pyright",
         "speech-rule-engine",
         "transcribe-cpp",
         // Required by name inside the cleanup tagger's inline worker.

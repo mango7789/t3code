@@ -41,7 +41,6 @@ import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
@@ -332,9 +331,7 @@ export function AttachmentFilePreview(props: {
     return () => controller.abort();
   }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
   const failure = error ?? (needsText ? contentError : null);
-  const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
-  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-  const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const [wordWrap, setWordWrap] = useState(false);
   const visibleContent = needsText ? content : null;
   const showsRawText =
     failure === null &&
@@ -544,7 +541,7 @@ export function AttachmentFilePreview(props: {
         <FileSurfaceAction
           label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
           pressed={wordWrap}
-          onPress={() => setWordWrapOverride(!wordWrap)}
+          onPress={() => setWordWrap(!wordWrap)}
         >
           <WrapTextIcon className="size-3.5" />
         </FileSurfaceAction>

@@ -4557,6 +4557,7 @@ const layerWsRpc = (
                   }),
               ),
             ),
+          [WS_METHODS.projectsDefinition]: (input) => workspaceFileSystem.definition(input),
           [WS_METHODS.projectsReadFile]: (input) =>
             workspaceFileSystem.readFile(input).pipe(
               Effect.mapError(

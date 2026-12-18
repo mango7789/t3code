@@ -6,6 +6,8 @@ import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  ProjectDefinitionInput,
+  ProjectDefinitionResult,
   ProjectReadFileInput,
   ProjectReadFileResult,
   ProjectWriteFileInput,
@@ -28,6 +30,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
+import { makeDefinitionLookup } from "./definitionLookup.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
@@ -141,6 +144,7 @@ export class WorkspaceFileSystem extends Context.Service<
       input: FilesystemGetMetadataInput,
     ) => Effect.Effect<FilesystemGetMetadataResult>;
 
+    readonly definition: (input: ProjectDefinitionInput) => Effect.Effect<ProjectDefinitionResult>;
     readonly readFile: (
       input: ProjectReadFileInput,
     ) => Effect.Effect<
@@ -704,7 +708,21 @@ export const make = Effect.gen(function* () {
     return { relativePath: target.relativePath };
   });
 
-  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
+  const lookup = yield* makeDefinitionLookup;
+  const definition: WorkspaceFileSystem["Service"]["definition"] = Effect.fn(
+    "WorkspaceFileSystem.definition",
+  )(
+    function* (input) {
+      yield* knownWorkspaces.assertContains(input.cwd);
+      const target = yield* workspacePaths.resolveRelativePathWithinRoot({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+      });
+      return yield* lookup(input, target.absolutePath);
+    },
+    Effect.orElseSucceed(() => "unavailable" as const),
+  );
+  return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile, definition });
 });
 
 export const layer = Layer.effect(WorkspaceFileSystem, make);

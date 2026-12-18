@@ -1184,6 +1184,9 @@ importers:
       proper-lockfile:
         specifier: 4.1.2
         version: 4.1.2
+      pyright:
+        specifier: 1.1.414
+        version: 1.1.414
       saxes:
         specifier: 6.0.0
         version: 6.0.0
@@ -1208,6 +1211,9 @@ importers:
       undici:
         specifier: 8.12.4
         version: 8.12.4
+      vscode-jsonrpc:
+        specifier: 8.2.0
+        version: 8.2.0
       yaml:
         specifier: ^2.9.0
         version: 2.9.0
@@ -12989,6 +12995,11 @@ packages:
   pvutils@1.1.5:
     resolution: {integrity: sha512-KTqnxsgGiQ6ZAzZCVlJH5eOjSnvlyEgx1m8bkRJfOhmGRqfo5KLvmAlACQkrjEtOQ4B7wF9TdSLIs9O90MX9xA==}
     engines: {node: '>=16.0.0'}
+
+  pyright@1.1.414:
+    resolution: {integrity: sha512-FPZZb51jepDX4eP7TEYDeNFtmE3WgwkkEcJpvH3/QmUSsj0EAy3LXu+xB4T/FWDejtsXlCfFr/rbWFjwuwuXww==}
+    engines: {node: '>=14.0.0'}
+    hasBin: true
 
   qs@6.17.1:
     resolution: {integrity: sha512-jd3COkaKVgGUW+ZHyEHCG9bH7RoaaiWuMgzsIBjUMVjLAaWGWpoUAVwljVvBHxRu/2qEHnadLGZrkutYUBPQJA==}
@@ -26166,6 +26177,10 @@ snapshots:
       tslib: 2.8.1
 
   pvutils@1.1.5: {}
+
+  pyright@1.1.414:
+    optionalDependencies:
+      fsevents: 2.3.3
 
   qs@6.17.1:
     dependencies:

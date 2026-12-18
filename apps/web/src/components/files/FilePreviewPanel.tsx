@@ -15,7 +15,15 @@ import {
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { readLocalApi } from "~/localApi";
+import { contextMenuSourceOf } from "~/contextMenuSource";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import {
+  namedClipboardTarget,
+  useCopyToClipboard,
+  writeTextToClipboard,
+} from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import {
   type AssetResource,
@@ -27,7 +35,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import { AuthFilesystemWriteScope } from "@t3tools/contracts";
+import { AuthFilesystemWriteScope, AuthTerminalOperateScope } from "@t3tools/contracts";
 import {
   isWorkspaceAudioPreviewPath,
   isWorkspaceImagePreviewPath,
@@ -107,6 +115,8 @@ import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
+import { bindDefinitionLinks, type DefinitionPosition } from "./definitionLinks";
+import { projectDefinition } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
@@ -1281,6 +1291,7 @@ function EditableFileSurface({
         contents: currentContents(),
       }),
     );
+    setSelectedRange(null);
     editorRef.current?.setSelections([]);
     surfaceRef.current?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
   };
@@ -1290,6 +1301,53 @@ function EditableFileSurface({
     beginComment(range);
   };
   const { folding, renderFolds } = useFileFolding(draftLine);
+  const showSelectionMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (hasOpenCommentForm) return;
+    const row = event.nativeEvent
+      .composedPath()
+      .find(
+        (node) => isElementOfAnyWindow(node) && node.matches("[data-line],[data-column-number]"),
+      );
+    if (!row || !isElementOfAnyWindow(row)) return;
+    const line = Number(row.getAttribute("data-line") ?? row.getAttribute("data-column-number"));
+    const editor = editorRef.current;
+    const selections = editor?.getViewState().selections;
+    const textDocument = editor?.getEditState()?.document;
+    const range = selectedRange
+      ? normalizeFileCommentRange(selectedRange)
+      : resolveEditorSelectedLineRange(selections, textDocument?.lineCount ?? 0);
+    if (!range || line < range.startLine || line > range.endLine) return;
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const position = { x: event.clientX, y: event.clientY };
+    const source = contextMenuSourceOf(event);
+    const copy = selectedRange
+      ? folding.source.lines.slice(range.startLine - 1, range.endLine).join("\n")
+      : selections?.map((selection) => textDocument?.getText(selection)).join("\n");
+    void settlePromise(async () => {
+      const action = await api.contextMenu.show(
+        [
+          {
+            id: "quote",
+            label: gt({ context: "verb, quotes selected code into the prompt" })`Quote`,
+          },
+          {
+            id: "comment",
+            label: gt({ context: "verb, adds a comment on selected code" })`Comment`,
+          },
+          { id: "copy", label: gt`Copy` },
+        ],
+        position,
+        source,
+      );
+      if (!surfaceRef.current?.isConnected) return;
+      if (action === "comment") commentSelectedRange(range);
+      if (action === "quote") quoteSelectedRange(range);
+      if (action === "copy" && copy) await writeTextToClipboard(copy);
+    });
+  };
   const { opened, decorate } = useGitGutter(
     environmentId,
     cwd,
@@ -1324,7 +1382,20 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={setSurfaceElement} className="relative flex min-h-0 min-w-0 flex-1">
+      <div
+        ref={setSurfaceElement}
+        className="relative flex min-h-0 min-w-0 flex-1"
+        onContextMenuCapture={showSelectionMenu}
+        onPointerDownCapture={(event) => {
+          if (!selectedRange || event.button !== 0 || event.ctrlKey || hasOpenCommentForm) return;
+          if (
+            event.nativeEvent
+              .composedPath()
+              .some((node) => isElementOfAnyWindow(node) && node.hasAttribute("data-line"))
+          )
+            setSelectedRange(null);
+        }}
+      >
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -1339,12 +1410,7 @@ function EditableFileSurface({
             onEditChange={handleEditChange}
             options={{
               disableFileHeader: true,
-              enableGutterUtility: !hasOpenCommentForm,
               enableLineSelection: !hasOpenCommentForm,
-              onGutterUtilityClick: (range) => {
-                setSelectedRange(range);
-                beginComment(range);
-              },
               onLineSelectionChange: setSelectedRange,
               onLineSelectionEnd: setSelectedRange,
               overflow: wordWrap ? "wrap" : "scroll",
@@ -1572,9 +1638,8 @@ function FilePreviewPanelContent({
   const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
   const { resolvedTheme } = useTheme();
-  const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
-  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-  const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const [wrappedFiles, setWrappedFiles] = useState<ReadonlySet<string>>(() => new Set());
+  const wordWrap = relativePath !== null && wrappedFiles.has(relativePath);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const hostEnvironmentId = useAtomValue(hostEnvironmentIdAtom);
@@ -1758,6 +1823,45 @@ function FilePreviewPanelContent({
   const isCopied = hasCopied && copiedPath === previewPath;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+  const canRunTools = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
+  const findDefinition = useAtomCommand(projectDefinition, { reportFailure: false });
+  const navigateToDefinition = useStableCallback(
+    async (position: DefinitionPosition, signal: AbortSignal) => {
+      if (!relativePath || !file.data) return;
+      const contents = fileEditorRef.current?.getText() ?? file.data.contents;
+      const result = await findDefinition(
+        {
+          environmentId,
+          input: { cwd, relativePath, contents, ...position },
+        },
+        { signal },
+      );
+      if (signal.aborted) return;
+      const target = result._tag === "Success" ? result.value : "unavailable";
+      if (typeof target === "string") {
+        toastManager.add({
+          type: "info",
+          title: target === "notFound" ? gt`No definition found` : gt`Language server unavailable`,
+        });
+        return;
+      }
+      useRightPanelStore.getState().openFile(threadRef, target.relativePath, target.line);
+    },
+  );
+  const definitionKey =
+    canRunTools &&
+    !isHostFile &&
+    !file.data?.truncated &&
+    relativePath &&
+    /\.(?:pyi?|c|cc|cpp|cxx|h|hh|hpp|hxx|ipp|tpp|inl)$/i.test(relativePath)
+      ? JSON.stringify([environmentId, threadRef.threadId, cwd, relativePath, revealRequestId])
+      : null;
+  const definitionHost = useRef<HTMLDivElement | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds native shadow-DOM events and cancels late replies when the preview changes
+  useEffect(() => {
+    if (!definitionKey || !definitionHost.current) return;
+    return bindDefinitionLinks(definitionHost.current, navigateToDefinition);
+  }, [definitionKey, navigateToDefinition]);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;
@@ -1985,7 +2089,13 @@ function FilePreviewPanelContent({
             <FileSurfaceAction
               label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
               pressed={wordWrap}
-              onPress={() => setWordWrapOverride(!wordWrap)}
+              onPress={() => {
+                if (relativePath === null) return;
+                const next = new Set(wrappedFiles);
+                if (wordWrap) next.delete(relativePath);
+                else next.add(relativePath);
+                setWrappedFiles(next);
+              }}
             >
               <WrapTextIcon className="size-3.5" />
             </FileSurfaceAction>
@@ -2080,6 +2190,7 @@ function FilePreviewPanelContent({
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
+          ref={definitionHost}
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
         >
           {mayOpenEditor ? (

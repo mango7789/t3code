@@ -15,6 +15,8 @@ export interface UseResizableWidthOptions {
   readonly defaultWidth: number;
   readonly minWidth: number;
   readonly maxWidth: number;
+  /** When measured, preserve the chosen fraction of the shared row across resizes. */
+  readonly relativeTo?: number | undefined;
   readonly edge: "left" | "right";
 }
 
@@ -54,16 +56,25 @@ export function useResizableWidth(options: UseResizableWidthOptions): {
     setWidthState({ storageKey, width: readWidth() });
   }
 
-  const clampedWidth = clamp(widthState.width ?? defaultWidth);
+  const basis = options.relativeTo;
+  const preferred = widthState.width ?? defaultWidth;
+  // Existing preferences are pixels. Convert once, keeping the original proportion
+  // through temporary minimum/maximum constraints without writing during resize.
+  const fractional = preferred > 0 && preferred < 1;
+  const clampedWidth = clamp(fractional ? (basis ? preferred * basis : defaultWidth) : preferred);
+  if (basis && basis > clampedWidth && !fractional && widthState.storageKey === storageKey) {
+    setWidthState({ storageKey, width: clampedWidth / basis });
+  }
   const restoreWidth = useStableCallback((host: HTMLElement | null) => {
     host?.style.setProperty(RESIZABLE_WIDTH_PROPERTY, `${clampedWidth}px`);
   });
 
   const commitWidth = (nextStorageKey: string, nextWidth: number) => {
     // Resizing remains usable for this session when browser storage is unavailable.
-    setWidthState({ storageKey: nextStorageKey, width: nextWidth });
+    const saved = basis && basis > nextWidth ? nextWidth / basis : nextWidth;
+    setWidthState({ storageKey: nextStorageKey, width: saved });
     try {
-      setLocalStorageItem(nextStorageKey, nextWidth, WidthSchema);
+      setLocalStorageItem(nextStorageKey, saved, WidthSchema);
     } catch (error) {
       console.error("Could not persist panel width.", error);
     }

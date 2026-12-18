@@ -27,7 +27,6 @@ import {
 } from "../../rightPanelStore";
 import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
 import { useEnvironmentScope } from "../../state/session";
-import { useClientSettings } from "../../hooks/useSettings";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { FILE_SURFACE_SUBHEADER_CLASS, FileSurfaceAction } from "../files/fileSurfaceChrome";
 import ReadOnlySourcePreview from "../files/ReadOnlySourcePreview";
@@ -68,9 +67,7 @@ export default function SshFilePanel({
 }) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
-  const defaultWrap = useClientSettings((settings) => settings.wordWrap);
-  const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
-  const wrap = wrapOverride ?? defaultWrap;
+  const [wrap, setWordWrap] = useState(false);
   const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(surface.relativePath),
   });
@@ -164,7 +161,7 @@ export default function SshFilePanel({
               <FileSurfaceAction
                 label={wrap ? gt`Disable word wrap` : gt`Enable word wrap`}
                 pressed={wrap}
-                onPress={() => setWrapOverride(!wrap)}
+                onPress={() => setWordWrap(!wrap)}
               >
                 <WrapTextIcon className="size-3.5" />
               </FileSurfaceAction>

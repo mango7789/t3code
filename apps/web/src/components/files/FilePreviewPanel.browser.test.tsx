@@ -8,7 +8,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -369,7 +369,9 @@ describe("source file focus", () => {
     await userEvent.click(cell()!);
     expect(screen.container.querySelector("[data-diff-comment-annotation]")).toBeNull();
     await userEvent.hover(cell()!);
-    await userEvent.click(cell()!.querySelector<HTMLElement>("[data-utility-button]")!);
+    expect(root()?.querySelector("[data-utility-button]")).toBeNull();
+    await userEvent.click(cell()!, { button: "right" });
+    await page.getByRole("menuitem", { name: "Comment", exact: true }).click();
     await screen.getByRole("textbox", { name: "Comment on lines L2" }).fill("Note");
     await vi.waitFor(() => expect(fold()?.disabled).toBe(true));
     await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -416,6 +418,34 @@ describe("source file focus", () => {
       expect(state.writeFile).not.toHaveBeenCalled();
     },
   );
+
+  it("keeps long lines intact and enables wrapping only for the chosen file", async () => {
+    using _settings = setup();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    using _style = { [Symbol.dispose]: () => style.remove() };
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = "export const value = " + "item + ".repeat(35) + "last;";
+    const panel = (relativePath: string) => {
+      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      return <div className="flex h-96 w-96 flex-col">{filePreview(relativePath)}</div>;
+    };
+    await using screen = await render(panel("first.ts"));
+    const row = () =>
+      screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-line="1"]');
+    await vi.waitFor(() => expect(row()?.textContent).toContain("last;"));
+    const height = () => row()!.getBoundingClientRect().height;
+    const initial = height();
+    expect(initial).toBeLessThan(35);
+    await screen.getByRole("button", { name: "Enable word wrap" }).click();
+    await vi.waitFor(() => expect(height()).toBeGreaterThan(initial));
+    await screen.rerender(panel("second.ts"));
+    await vi.waitFor(() => expect(height()).toBe(initial));
+    expect(state.writeFile).not.toHaveBeenCalled();
+  });
 
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();
@@ -543,10 +573,9 @@ describe("source file focus", () => {
     await using screen = await render(file("const a = 1;\nconst b = 2;\nconst c = 3;\n"));
     await vi.waitFor(() => expect(lineNumber(3)).toBeDefined());
     const addComment = async (line: number) => {
-      await userEvent.hover(lineNumber(line)!);
-      const button = () => lineNumber(line)?.querySelector<HTMLElement>("[data-utility-button]");
-      await vi.waitFor(() => expect(button()).toBeTruthy());
-      await userEvent.click(button()!);
+      await userEvent.click(lineNumber(line)!);
+      await userEvent.click(lineNumber(line)!, { button: "right" });
+      await page.getByRole("menuitem", { name: "Comment", exact: true }).click();
     };
     await addComment(3);
     await screen.getByRole("textbox", { name: "Comment on lines L3" }).fill("Unsent note");
@@ -628,6 +657,7 @@ describe("source file scroll", () => {
       expect(Math.abs(middle(row(82)) - middle(scroller()))).toBeLessThan(2);
 
     await using screen = await render(hostFile(null));
+    await screen.getByRole("button", { name: "Enable word wrap" }).click();
     await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(3000));
     scroller()!.scrollTop = 2500;
     // The viewer has moved its window of mounted rows to the new offset.
@@ -704,6 +734,8 @@ describe("source file scroll", () => {
         </div>,
       );
 
+      // Keep the wrapped viewer's measured overscan for this window-shift scenario.
+      await screen.getByRole("button", { name: "Enable word wrap" }).click();
       const shadowRoot = () => screen.container.querySelector("diffs-container")?.shadowRoot;
       const rows = () => shadowRoot()?.querySelectorAll<HTMLElement>("[data-line]") ?? [];
       await vi.waitFor(() =>
