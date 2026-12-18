@@ -1,3 +1,4 @@
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { useGT } from "gt-react";
 import type {
   EditorId,
@@ -65,7 +66,8 @@ interface RightPanelPullRequestProps {
 }
 
 interface RightPanelFileProps {
-  readonly onAttachFile?: ((readFile: () => Promise<File>) => Promise<void>) | undefined;
+  readonly onAttachFile?: AttachPreviewFile | undefined;
+  readonly onSendComment?: ((id: string) => void) | undefined;
   readonly projectId?: ProjectId | undefined;
   readonly projectName: string | null;
   readonly workspaceRoot: string | undefined;
@@ -325,6 +327,7 @@ export function RightPanelSurfaceContent(props: {
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
             onOpenFile={files.onOpenFile}
             onAttachFile={files.onAttachFile}
+            onSendComment={files.onSendComment}
             onNavigateFolder={(relativePath, folderTrail, keepSource) =>
               useRightPanelStore
                 .getState()

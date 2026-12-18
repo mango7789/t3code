@@ -1,10 +1,21 @@
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts";
+import { FileSelectionToolbar, resolveVisibleSelectionPlacement } from "./FileSelectionToolbar";
 import { isDraftCommentEnter } from "../diffs/commentSubmitShortcut";
 import { T, useGT } from "gt-react";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { createContext, use, useState, useRef, type PointerEvent } from "react";
-import { useComposerDraftStore, type ComposerThreadTarget } from "~/composerDraftStore";
+import {
+  composerTargetKey,
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+} from "~/composerDraftStore";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-import { Popover, PopoverPopup } from "../ui/popover";
+import { CitationCommentPopover } from "../chat/AssistantCitationCommentEditor";
+import { flushSync } from "react-dom";
 import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -14,7 +25,10 @@ import { FileSurfaceAction } from "./fileSurfaceChrome";
 export const FileCommentTarget = createContext<{
   path: string;
   draft: ComposerThreadTarget;
+  environmentId: EnvironmentId;
+  projectId?: ProjectId | undefined;
   attach: AttachPreviewFile | undefined;
+  send?: ((id: string) => void) | undefined;
 } | null>(null);
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -23,6 +37,7 @@ type Selection = {
   label: string;
   excerpt: string;
   box?: Box;
+  anchorBox?: Box;
   number?: number;
   boundary?: Element | undefined;
   editing?: string;
@@ -83,9 +98,9 @@ function RegionLayer({
   capture,
   marks,
   active,
+  automatic,
   editor,
   onEdit,
-  onDismiss,
 }: {
   index: number;
   selection: Selection | null;
@@ -94,13 +109,14 @@ function RegionLayer({
   capture: boolean;
   marks: readonly ReviewCommentContext[];
   active: boolean;
-  editor: React.ReactNode;
+  automatic: boolean;
+  editor: React.ComponentProps<typeof CitationCommentPopover> | null;
   onEdit: (comment: ReviewCommentContext, boundary: Element | undefined) => void;
-  onDismiss: () => void;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<{ id: number; x: number; y: number; box?: Box } | null>(null);
-  const box = drag?.box ?? (selection?.index === index ? selection.box : undefined);
+  const box =
+    drag?.box ?? (selection?.index === index ? (selection.box ?? selection.anchorBox) : undefined);
   function bounds(event: PointerEvent<HTMLDivElement>) {
     if (!drag || drag.id !== event.pointerId) return;
     const { x, y } = point(event);
@@ -114,6 +130,7 @@ function RegionLayer({
   return (
     <div
       data-region-layer={index}
+      data-auto-region={automatic && !drag ? "" : undefined}
       className={
         active
           ? "absolute inset-0 z-10 cursor-crosshair touch-none select-none"
@@ -121,8 +138,10 @@ function RegionLayer({
       }
       onPointerDown={(event) => {
         if (!active || selection || event.target !== event.currentTarget) return;
+        if (automatic && event.pointerType === "touch") return;
         if (!event.isPrimary || event.button !== 0) return;
         event.preventDefault();
+        if (automatic) event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();
         event.currentTarget.setPointerCapture(event.pointerId);
         setDrag({ id: event.pointerId, ...point(event) });
       }}
@@ -194,31 +213,12 @@ function RegionLayer({
           }}
         />
       ) : null}
-      {box && selection?.box && selection.index === index ? (
-        <Popover
-          open
-          onOpenChange={(open, details) => {
-            if (!open && details.reason === "escape-key") onDismiss();
-          }}
-        >
-          <PopoverPopup
-            anchor={anchor}
-            collisionBoundary={selection.boundary}
-            align="start"
-            sideOffset={8}
-            padding="none"
-            width="sm"
-            finalFocus={false}
-          >
-            {editor}
-          </PopoverPopup>
-        </Popover>
-      ) : null}
+      {box && editor ? <CitationCommentPopover {...editor} anchor={anchor} /> : null}
     </div>
   );
 }
 
-export function useRegionComment(kind: "image" | "slide" | "page" | "cell") {
+export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pdf") {
   const target = use(FileCommentTarget);
   const gt = useGT();
   const comments = useComposerDraftStore((store) =>
@@ -227,41 +227,42 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell") {
   const marks =
     comments?.filter((comment) => comment.filePath === target?.path && comment.region) ?? [];
   const nextNumber = marks.reduce((max, item) => Math.max(max, item.region?.number ?? 0), 0) + 1;
-  const [passage, setPassage] = useState<Selection | null>(null);
+  const pdf = kind === "pdf";
   const [active, setActive] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [text, setText] = useState("");
   function cancel() {
-    setPassage(null);
     setActive(false);
     setSelection(null);
     setText("");
   }
-  function submit() {
-    if (!target || !selection || !text.trim()) return;
-    if (selection.editing && !marks.some((mark) => mark.id === selection.editing)) {
+  function add(item: Selection, body: string, send?: (id: string) => void) {
+    if (!target) return false;
+    if (item.editing && !marks.some((mark) => mark.id === item.editing)) {
       cancel();
-      return;
+      return false;
     }
-    const { index, label, excerpt, crop } = selection;
-    const id = selection.editing ?? nextFileCommentId();
-    useComposerDraftStore.getState().addReviewComment(target.draft, {
-      id,
-      sectionId: "file:" + target.path,
-      sectionTitle: label,
-      filePath: target.path,
-      startIndex: index,
-      endIndex: index,
-      rangeLabel: label,
-      ...(selection.box
-        ? { region: { ...selection.box, number: selection.number ?? nextNumber } }
-        : {}),
-      text: text.trim(),
-      diff: excerpt,
-      fenceLanguage: "text",
-    });
+    const { index, label, excerpt, crop } = item;
+    const id = item.editing ?? nextFileCommentId();
+    const save = () =>
+      useComposerDraftStore.getState().addReviewComment(target.draft, {
+        id,
+        sectionId: "file:" + target.path,
+        sectionTitle: label,
+        filePath: target.path,
+        startIndex: index,
+        endIndex: index,
+        rangeLabel: label,
+        ...(item.box ? { region: { ...item.box, number: item.number ?? nextNumber } } : {}),
+        text: body,
+        diff: excerpt,
+        fenceLanguage: "text",
+      });
+    // The composer reads its committed draft synchronously when sending a text-only quote.
+    if (send) flushSync(save);
+    else save();
     if (crop && target.attach) {
-      void target.attach(
+      const attached = target.attach(
         () =>
           new Promise<File>((resolve, reject) =>
             crop.toBlob((blob) => {
@@ -270,36 +271,42 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell") {
             }, "image/png"),
           ),
       );
+      if (send)
+        void attached.then((ok) => {
+          if (ok) send(id);
+        });
+    } else if (!item.box || item.editing || !target.attach) {
+      send?.(id);
     }
     setSelection(null);
     setText("");
-    setActive(!!selection.box);
+    if (!pdf) setActive(!!item.box);
+    return true;
+  }
+  function submit() {
+    if (selection && text.trim()) add(selection, text.trim());
   }
   function label(index: number) {
     const number = String(index + 1);
     if (kind === "slide") return gt`Slide ${{ number }}`;
-    if (kind === "page") return gt`Page ${{ number }}`;
+    if (kind === "page" || pdf) return gt`Page ${{ number }}`;
     if (kind === "cell") return gt`Cell ${{ number }}`;
     return gt`Preview annotation`;
   }
   const action = target ? (
     <FileSurfaceAction
-      label={active ? gt`Cancel annotation` : passage ? gt`Add a comment…` : gt`Annotate preview`}
+      label={active ? gt`Cancel annotation` : gt`Annotate preview`}
       pressed={active}
       onPress={() => {
-        if (active) cancel();
-        else {
-          setActive(true);
-          setSelection(passage);
-          setPassage(null);
-        }
+        if (active || selection) cancel();
+        else setActive(true);
       }}
     >
       <MessageSquarePlusIcon className="size-3.5" />
     </FileSurfaceAction>
   ) : null;
   const editor =
-    target && selection ? (
+    target && selection && !selection.box && !selection.anchorBox ? (
       <div className="flex shrink-0 flex-col gap-1.5 border-b bg-background p-2">
         <Textarea
           autoFocus
@@ -327,26 +334,65 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell") {
             <T>Cancel</T>
           </Button>
           <Button size="xs" disabled={!text.trim()} onClick={submit}>
-            {selection.editing ? gt`Save` : gt`Add to chat`}
+            {gt`Add to chat`}
           </Button>
         </div>
       </div>
     ) : null;
+  function readPassage(container: HTMLElement) {
+    if (!target || active || selection) return null;
+    const selected = container.ownerDocument.getSelection();
+    if (!selected || selected.isCollapsed || selected.rangeCount !== 1) return null;
+    const range = selected.getRangeAt(0);
+    const page = range.startContainer.parentElement?.closest<HTMLElement>("[data-comment-page]");
+    if (!page || !container.contains(page) || !page.contains(range.endContainer)) return null;
+    const excerpt = selected.toString().trim();
+    if (!excerpt) return null;
+    const placement = resolveVisibleSelectionPlacement(
+      container.getBoundingClientRect(),
+      Array.from(range.getClientRects()),
+    );
+    if (!placement) return null;
+    const rect = range.getBoundingClientRect();
+    const bounds = page.getBoundingClientRect();
+    const index = Number(page.dataset.commentPage);
+    const passage: Selection = {
+      index,
+      label: label(index),
+      excerpt,
+      boundary: container,
+      anchorBox: {
+        left: (rect.left - bounds.left) / bounds.width,
+        top: (rect.top - bounds.top) / bounds.height,
+        width: rect.width / bounds.width,
+        height: rect.height / bounds.height,
+      },
+    };
+    return {
+      range: passage,
+      placement,
+      tooLong: excerpt.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+    };
+  }
   return {
     action,
-    editor: selection?.box ? null : editor,
-    readPassage: (container: HTMLElement) => {
-      if (!target || active) return;
-      const selected = window.getSelection();
-      const page = selected?.anchorNode?.parentElement?.closest<HTMLElement>("[data-comment-page]");
-      const last = selected?.focusNode?.parentElement?.closest<HTMLElement>("[data-comment-page]");
-      const excerpt =
-        page && last === page && container.contains(page)
-          ? selected?.toString().trim().slice(0, 4000)
-          : null;
-      const index = Number(page?.dataset.commentPage);
-      setPassage(excerpt ? { index, label: label(index), excerpt } : null);
-    },
+    editor,
+    textToolbar: (container: HTMLElement | null) =>
+      target && container && !selection && !active ? (
+        <FileSelectionToolbar<Selection>
+          container={container}
+          resetKey={target.path}
+          resolveSelection={() => readPassage(container)}
+          onQuote={(item) => {
+            container.ownerDocument.getSelection()?.removeAllRanges();
+            add(item, "");
+          }}
+          onComment={(item) => {
+            container.ownerDocument.getSelection()?.removeAllRanges();
+            setSelection(item);
+          }}
+        />
+      ) : null,
     onKeyDown: (event: React.KeyboardEvent) => {
       if (
         !target ||
@@ -355,42 +401,70 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell") {
         event.defaultPrevented
       )
         return;
-      if (active && event.key === "Escape") {
+      if ((active || selection) && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         cancel();
-      } else if (
-        !active &&
-        passage &&
-        event.key === "c" &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey
-      ) {
+      } else if (pdf && event.key === "c" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        const container = event.currentTarget.querySelector<HTMLElement>("[data-region-boundary]");
+        if (!container || !container.contains(event.target as Node)) return;
+        const passage = readPassage(container);
+        if (!passage || passage.tooLong) return;
         event.preventDefault();
         event.stopPropagation();
-        setActive(true);
-        setSelection(passage);
-        setPassage(null);
+        container.ownerDocument.getSelection()?.removeAllRanges();
+        setSelection(passage.range);
       }
     },
     overlay: (index: number) =>
-      target && (active || marks.length > 0) ? (
+      target && (pdf || active || marks.length > 0) ? (
         <RegionLayer
           index={index}
           label={label(index)}
           capture={!!target.attach}
           selection={selection}
-          active={active}
+          active={active || pdf}
+          automatic={pdf && !active}
           marks={marks}
-          editor={editor}
-          onDismiss={() => {
-            setSelection(null);
-            setText("");
-          }}
+          editor={
+            selection?.index === index
+              ? {
+                  environmentId: target.environmentId,
+                  projectId: target.projectId,
+                  editorKey: JSON.stringify([
+                    "region",
+                    composerTargetKey(target.draft),
+                    target.path,
+                    index,
+                    selection.editing ?? selection.box ?? selection.anchorBox,
+                  ]),
+                  savedComment: text,
+                  collisionBoundary: selection.boundary,
+                  align: "start",
+                  side: "bottom",
+                  commentEditor: {
+                    open: true,
+                    onOpenChange: (open) => {
+                      if (!open) {
+                        setSelection(null);
+                        setText("");
+                      }
+                    },
+                    onCancel: cancel,
+                    onSave: (comment) => add(selection, comment.trim()),
+                    ...(target.send
+                      ? {
+                          onSaveAndSend: (comment: string) =>
+                            add(selection, comment.trim(), target.send),
+                        }
+                      : {}),
+                  },
+                }
+              : null
+          }
           onEdit={(mark, boundary) => {
             if (!mark.region || selection) return;
-            setActive(true);
+            if (!pdf) setActive(true);
             setText(mark.text);
             setSelection({
               index,

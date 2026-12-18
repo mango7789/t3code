@@ -1,4 +1,5 @@
 /* oxlint-disable react/no-array-index-key -- Positions identify source rows and columns. */
+import { ReadingCaret } from "./ReadingCaret";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
@@ -282,6 +283,7 @@ function RowPage(
             {props.columnsVisible.map((column) => (
               <div
                 key={column}
+                data-source-cell={props.source ? "" : undefined}
                 role={props.source ? undefined : "cell"}
                 aria-colindex={props.source ? undefined : column + 1}
                 className={
@@ -729,6 +731,7 @@ function ScaledRows(
       }}
     >
       <div className="relative" style={{ height: scrollHeight }}>
+        {props.source && <ReadingCaret container={ref} plain />}
         {!props.source ? (
           <div
             ref={rowProbeRef}

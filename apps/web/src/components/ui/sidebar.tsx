@@ -112,6 +112,11 @@ function useSidebarMobile() {
   return context;
 }
 
+export function useDesktopSidebarCollapsed() {
+  const context = React.use(SidebarContext);
+  return context !== null && !context.isMobile && !context.open;
+}
+
 function useSidebarVisibility() {
   const { isMobile, open, openMobile } = useSidebar();
   return isMobile ? openMobile : open;

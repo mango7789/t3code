@@ -41,7 +41,6 @@ import { useSearchableSetting } from "./settingsSearch";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
-import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
@@ -407,7 +406,6 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
-        <ThreadDetailsItemsRow />
         <SidebarRowLayoutRow />
         <SettingsRow
           {...searchableSetting("effort-display")}

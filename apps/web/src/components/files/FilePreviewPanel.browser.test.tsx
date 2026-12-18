@@ -422,6 +422,10 @@ describe("source file focus", () => {
         });
       } else {
         expect(root()?.querySelector("[data-caret]")).toBeNull();
+        const caret = screen.container.querySelector<HTMLElement>("[data-reading-caret]")!;
+        await vi.waitFor(() => expect(caret.offsetWidth).toBeGreaterThan(2));
+        await userEvent.keyboard("{ArrowLeft}{Shift>}{ArrowLeft}{/Shift}");
+        await vi.waitFor(() => expect(document.getSelection()?.toString()).toHaveLength(1));
       }
       await userEvent.keyboard("{Control>}g{/Control}");
       await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));

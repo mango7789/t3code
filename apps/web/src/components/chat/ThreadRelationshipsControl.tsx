@@ -93,7 +93,7 @@ import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
+import { requestWorkspaceContentFocus } from "../../lib/workspaceFocus";
 import { openSideThread, resolveThreadOpenRoute } from "../../lib/sideChatPane";
 import {
   rightPanelHostRef,
@@ -570,14 +570,7 @@ export function ThreadRelationshipsPanel(props: {
     if (subagentsOpen) {
       panels.setMaximized(rightPanelHostRef(ref), false);
       panels.close(ref);
-      // Closing the panel can remount this button in the inline details card.
-      requestWorkspaceFocus(
-        {
-          area: "details",
-          selector: '[data-thread-details-panel="inline"] [data-lineage-subagents]',
-        },
-        view.document,
-      );
+      requestWorkspaceContentFocus(view.document);
     } else {
       panels.open(ref, "subagents");
     }

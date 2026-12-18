@@ -413,6 +413,7 @@ export interface ChatComposerHandle {
     clipboardData: DataTransfer,
     options: { bypassAutoAttachment: boolean },
   ) => boolean;
+  sendReviewComment: (id: string) => boolean;
   citeAssistantText: (
     citation: AssistantCitation,
     sourceAnchor: AssistantCitationSourceAnchor,
@@ -4164,6 +4165,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         return insertComposerTextAtEndStable(paste.text);
       },
+      sendReviewComment: (id) =>
+        pendingUserInputs.length === 0 &&
+        !projectSelectionRequired &&
+        composerReviewComments.some((comment) => comment.id === id) &&
+        submitCitationAndSendStable(),
       citeAssistantText: (citation, sourceAnchor) =>
         insertComposerTextStable(
           formatAssistantCitationForComposer(citation, citation.comment),
@@ -4403,6 +4409,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerTerminalContextsRef,
       composerPreviewAnnotations,
       composerReviewComments,
+      submitCitationAndSendStable,
       composerThreadContexts,
       composerEnvironmentContexts,
       focusComposer,

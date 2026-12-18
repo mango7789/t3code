@@ -61,6 +61,7 @@ import {
 } from "./recentThreadSwitcher.logic";
 import { recentThreadList } from "./recentThreadVisits.logic";
 import {
+  openThreadPicker,
   readThreadVisits,
   recordThreadVisit,
   setRecentThreadSwitcherOpen,
@@ -172,6 +173,15 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const open = (event: KeyboardEvent, backwards: boolean) => {
     if (isCommandPaletteOpen() || document.querySelector(MODAL_SELECTOR) !== null) return false;
     takeEvent(event);
+    const current = routeThreadRef();
+    if (
+      !backwards &&
+      event.ctrlKey &&
+      event.key === "Tab" &&
+      current &&
+      openThreadPicker(scopedThreadKey(current))
+    )
+      return;
     const list = readList(backwards);
     // Only Ctrl is held for the list; any other binding switches at once.
     if (!event.ctrlKey) {

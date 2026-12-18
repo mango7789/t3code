@@ -27,7 +27,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 - **聊天与排版**：
   - 宽度支持 0–100% 插值（25%/50%/75% 预设、自定义整数、独立全宽；旧「均衡」对应 50%）。
   - 侧栏与聊天正文独立设置字体和字号；正文默认跟随界面（支持预览与重置），覆盖用户与助手消息，不改输入框与代码块。命令摘要与展开命令使用相同等宽字体和字号，时间与状态用界面字体。
-  - 设置 → 外观 → 字体排版 → 代码配色保留自动及 Quiet Light、Dark Modern、One Dark Pro、GitHub Light、GitHub Dark、Dracula。
+  - 设置 → 外观 → 字体排版 → 代码配色保留自动、VSCode Modern、One Pro、GitHub、Dracula，各组随界面明暗切换。One Pro 浅色用 One Light Pro 均衡版，深色保留 One Dark Pro。
   - 自己发送的文字用浅蓝底细描边（访客与自动化保持原样）；保留紧凑消息气泡与单行起步输入框。
   - 命令原地展开，去掉可安全识别的外层 shell 包装；单条 SSH 命令标明主机，混合管道/重定向或多主机时保留边界；输出中的统一差异按区块标红绿。
   - 命令组与独立命令用代码图标，组内命令用折角箭头；持续终端一次配置环境，后续命令不重复加环境前缀。

@@ -1,3 +1,4 @@
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useRegionComment } from "./RegionComment";
 import { useAtomValue } from "@effect/atom-react";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
@@ -278,7 +279,7 @@ export default function PdfViewer(props: {
   onOpenLink?: (url: string, event: MouseEvent) => void;
   actions?: ReactNode;
 }) {
-  const comment = useRegionComment("page");
+  const comment = useRegionComment("pdf");
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
   const gt = useGT();
@@ -318,6 +319,11 @@ export default function PdfViewer(props: {
   const [findError, setFindError] = useState<string | null>(null);
   const [match, setMatch] = useState(0);
   const scroll = useRef<HTMLDivElement>(null);
+  const [selectionContainer, setSelectionContainer] = useState<HTMLDivElement | null>(null);
+  const setScroll = useStableCallback((node: HTMLDivElement | null) => {
+    scroll.current = node;
+    setSelectionContainer(node);
+  });
   const find = useRef<HTMLInputElement>(null);
   const findText = useRef<{ pdf: PDFDocumentProxy; pages: string[] } | null>(null);
   const zoomAnchor = useRef<{
@@ -782,6 +788,7 @@ export default function PdfViewer(props: {
         </div>
       ) : null}
       {comment.editor}
+      {comment.textToolbar(selectionContainer)}
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {ready && findOpen ? (
           <div className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]">
@@ -851,15 +858,11 @@ export default function PdfViewer(props: {
         ) : null}
         <div
           data-region-boundary=""
-          ref={scroll}
-          onPointerUp={(event) => comment.readPassage(event.currentTarget)}
-          onKeyUp={(event) => {
-            if (event.key.startsWith("Arrow")) comment.readPassage(event.currentTarget);
-          }}
+          ref={setScroll}
           role="region"
           aria-label={props.title}
           tabIndex={0}
-          aria-keyshortcuts="Space Shift+Space"
+          aria-keyshortcuts="Space Shift+Space C"
           data-workspace-focus-default
           className={cn(
             "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40",

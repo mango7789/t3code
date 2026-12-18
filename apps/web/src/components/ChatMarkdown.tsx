@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { expandHomePath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { clientHostEnvironmentAtom } from "../state/clientHostEnvironment";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import {
@@ -150,6 +150,7 @@ import {
   parseSshFileHref,
   rewriteMarkdownFileUriHref,
   type MarkdownFileLinkMeta,
+  type ReplyFileSource,
 } from "../markdown-links";
 import {
   markdownFileCopyPaths,
@@ -268,7 +269,7 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
-  agentFileSource?: ((path: string) => string | null) | undefined;
+  agentFileSource?: ((path: string, homeDirectory?: string) => ReplyFileSource | null) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
   environmentId?: EnvironmentId | undefined;
@@ -1046,6 +1047,30 @@ function useChatMarkdownState(
       missing: false,
     };
   };
+  const resolveFileMatch = async (meta: MarkdownFileLinkMeta, inline: boolean) => {
+    const match = await findWorkspaceFileMatch(meta);
+    if (
+      !inline ||
+      !match.missing ||
+      !meta.workspaceLookupPath ||
+      !agentFileSource ||
+      !cwd ||
+      environmentId === null
+    ) {
+      return { path: match.path, url: null };
+    }
+    const source = agentFileSource(
+      meta.workspaceLookupPath,
+      homeDirectory ?? expandHomePath("~/", cwd)?.slice(0, -1),
+    );
+    if (source?.kind !== "file") return { path: null, url: source?.url ?? null };
+    const metadata = await getFilesystemMetadata({
+      environmentId,
+      input: { paths: [source.path] },
+    });
+    const exists = metadata._tag === "Success" && metadata.value.entries[0]?.kind === "file";
+    return { path: exists ? source.path : null, url: null };
+  };
   const threadPanelRoot = (ref: ScopedThreadRef) => {
     const shell = readThreadShell(ref);
     return (
@@ -1087,22 +1112,20 @@ function useChatMarkdownState(
     const panelKey = scopedThreadKey(panelRef);
     const userActionRevision = useRightPanelStore.getState().markUserAction(panelRef);
     void (async () => {
-      const match = await findWorkspaceFileMatch(fileLinkMeta);
+      const match = await resolveFileMatch(fileLinkMeta, inlineCode);
       if (
         scopedThreadKey(rightPanelHostRef(threadRef)) !== panelKey ||
         useRightPanelStore.getState().getUserActionRevision(panelRef) !== userActionRevision
       )
         return;
-      if (inlineCode && match.missing && fileLinkMeta.workspaceLookupPath) {
-        const source = agentFileSource?.(fileLinkMeta.workspaceLookupPath);
-        if (source) {
-          const { line, endLine } = fileLinkMeta;
-          const anchor = line ? `#L${line}${endLine ? `-L${endLine}` : ""}` : "";
-          await openDeferredMarkdownLink(source + anchor).catch((cause: unknown) =>
-            reportLinkFailure(source, cause),
-          );
-          return;
-        }
+      const source = match.url;
+      if (source) {
+        const { line, endLine } = fileLinkMeta;
+        const anchor = line ? `#L${line}${endLine ? `-L${endLine}` : ""}` : "";
+        await openDeferredMarkdownLink(source + anchor).catch((cause: unknown) =>
+          reportLinkFailure(source, cause),
+        );
+        return;
       }
       openAt(match.path ?? panelPath);
     })();
@@ -1190,7 +1213,8 @@ function useChatMarkdownState(
       resolveMarkdownFileHostPath({
         meta: fileLinkMeta,
         cwd,
-        findWorkspaceMatch: async () => (await findWorkspaceFileMatch(fileLinkMeta)).path,
+        findWorkspaceMatch: async () =>
+          (await resolveFileMatch(fileLinkMeta, kind === "inline")).path,
       });
     const isAppBundle = isMacOS && fileLinkMeta.filePath.endsWith(".app");
     const canOpenApp =

@@ -171,6 +171,18 @@ describe("resolveIdleCompaction", () => {
   });
 });
 
+it("keeps legacy code color preferences readable after pairing light and dark presets", () => {
+  for (const [saved, current] of [
+    ["quiet-light", "auto"],
+    ["github-light", "github-dark"],
+    ["github-dark", "github-dark"],
+  ]) {
+    const settings = decodeClientSettings({ codeColorScheme: saved });
+    expect(settings.codeColorScheme).toBe(current);
+    expect(decodeClientSettings(encodeClientSettings(settings)).codeColorScheme).toBe(current);
+  }
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],

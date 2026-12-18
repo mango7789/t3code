@@ -26,3 +26,20 @@ export function subscribeToRecentThreadSwitcherOpen(listener: () => void): () =>
   switcherOpenListeners.add(listener);
   return () => switcherOpenListeners.delete(listener);
 }
+
+// Only a collapsed main header handles the shortcut. Background tabs can keep their headers mounted.
+const pickers = new Map<string, () => void>();
+
+export function registerThreadPicker(key: string, open: () => void) {
+  pickers.set(key, open);
+  return () => {
+    if (pickers.get(key) === open) pickers.delete(key);
+  };
+}
+
+export function openThreadPicker(key: string) {
+  const open = pickers.get(key);
+  if (!open) return false;
+  open();
+  return true;
+}

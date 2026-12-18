@@ -347,6 +347,7 @@ export function buildKeybindingRows(
   }
   const rowsById = new Map<string, KeybindingRow>();
   for (const [index, binding] of keybindings.entries()) {
+    if (binding.command === "threadPanel.toggle") continue;
     const defaultBinding = defaultBindingForBinding(binding, keybindings);
     const key = shortcutToKeybindingInput(binding.shortcut);
     const when = whenAstToExpression(binding.whenAst);
@@ -501,7 +502,7 @@ export function buildKeybindingCommandOptions(
 ): ReadonlyArray<KeybindingCommandOption> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
   for (const binding of keybindings) {
-    commands.add(binding.command);
+    if (binding.command !== "threadPanel.toggle") commands.add(binding.command);
   }
   return [...commands].toSorted((left, right) =>
     compareCommands(left, right, (command) => commandLabel(command, resolve)),
@@ -533,7 +534,6 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "terminal.next": msg("Terminal: Next"),
   "rightPanel.toggle": msg("Right Panel: Toggle"),
   "rightPanel.new": msg("Right Panel: New"),
-  "threadPanel.toggle": msg("Thread Panel: Toggle"),
   "rightPanel.toggleMaximized": msg("Right Panel: Toggle Maximized"),
   "rightPanel.close": msg("Right Panel: Close"),
   "pullRequest.copyNumber": msg("Pull Request: Copy Number"),

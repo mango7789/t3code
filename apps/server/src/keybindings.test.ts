@@ -246,7 +246,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
           configState.keybindings
             .filter((entry) => entry.shortcut.key === "b" && entry.shortcut.shiftKey)
             .map((entry) => entry.command),
-          ["threadPanel.toggle", "script.custom-panel.run", "script.custom-composer.run"],
+          ["script.custom-panel.run", "script.custom-composer.run"],
         );
       }).pipe(Effect.provide(layerKeybindings())),
   );
@@ -376,7 +376,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       const keybindings = yield* Keybindings.Keybindings;
       const target = { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" } as const;
       const sibling = { ...target, key: "mod+n" };
-      const unrelated = { ...sibling, command: "threadPanel.toggle" } as const;
+      const unrelated = { ...sibling, command: "diff.toggle" } as const;
       yield* writeKeybindingsConfig(keybindingsConfigPath, [unrelated]);
 
       const replacement = { ...target, key: "f8" };

@@ -1,3 +1,4 @@
+import { ReadingCaret } from "./ReadingCaret";
 import { SourceTools } from "./SourceTools";
 import { useFileFolding } from "./fileFolding";
 import type { CodeViewItem, File as FileInstance, FileDiff, PostRenderPhase } from "@pierre/diffs";
@@ -231,6 +232,7 @@ export default function ReadOnlySourcePreview(props: {
             onPostRender: drawSelection,
           }}
         />
+        <ReadingCaret container={scrollContainer} />
         <SourceTools folding={folding} container={scrollContainer} />
       </div>
       {onQuoteSelection ? (

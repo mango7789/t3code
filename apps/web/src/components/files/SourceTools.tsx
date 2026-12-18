@@ -108,10 +108,9 @@ export function SourceTools({
         previousSource = folding.source;
         previousHidden = folding.hidden;
       }
-      const size = Math.min(
-        railHeight,
-        Math.max(18, Math.round((railHeight * clientHeight) / scrollHeight)),
-      );
+      // Leave room to drag even when the editor is very short.
+      const minimum = Math.min(railHeight / 3, Math.max(44, railHeight * 0.16));
+      const size = Math.round(Math.max(minimum, (railHeight * clientHeight) / scrollHeight));
       const progress = Math.max(0, Math.min(1, scrollTop / (scrollHeight - clientHeight)));
       slider.style.height = `${size}px`;
       slider.style.transform = `translateY(${progress * (railHeight - size)}px)`;
@@ -171,10 +170,10 @@ export function SourceTools({
   };
   const move = (clientY: number) => {
     if (!container || !canvas.current || !thumb.current || drag.current === null) return;
-    const bounds = canvas.current.getBoundingClientRect();
+    const map = canvas.current;
     const progress =
-      (clientY - bounds.top - drag.current) /
-      Math.max(1, bounds.height - thumb.current.offsetHeight);
+      (clientY - map.getBoundingClientRect().top - drag.current) /
+      Math.max(1, map.clientHeight - thumb.current.offsetHeight);
     container.scrollTo({
       top: Math.max(0, Math.min(1, progress)) * (container.scrollHeight - container.clientHeight),
     });
@@ -185,7 +184,7 @@ export function SourceTools({
       <div
         hidden
         data-source-map=""
-        className="peer group absolute top-1.5 right-2 z-20 h-[45%] max-h-[360px] w-[clamp(40px,12%,96px)] overflow-hidden rounded-md text-(--code-foreground) select-none hover:bg-code active:bg-code"
+        className="peer group absolute top-1.5 right-2 z-20 h-[45%] max-h-[360px] w-[clamp(56px,14%,104px)] overflow-hidden rounded-md text-(--code-foreground) select-none hover:bg-code active:bg-code"
       >
         <canvas
           ref={canvas}
@@ -196,10 +195,10 @@ export function SourceTools({
             if (!thumb.current || event.button !== 0) return;
             event.preventDefault();
             const { top, bottom, height } = thumb.current.getBoundingClientRect();
-            drag.current =
-              event.clientY >= top && event.clientY <= bottom ? event.clientY - top : height / 2;
+            const onThumb = event.clientY >= top && event.clientY <= bottom;
+            drag.current = onThumb ? event.clientY - top : height / 2;
             event.currentTarget.setPointerCapture(event.pointerId);
-            move(event.clientY);
+            if (!onThumb) move(event.clientY);
           }}
           onPointerMove={(event) => {
             if (event.currentTarget.hasPointerCapture(event.pointerId)) move(event.clientY);
@@ -213,7 +212,7 @@ export function SourceTools({
         />
         <div
           ref={thumb}
-          className="pointer-events-none absolute inset-x-0 top-0 rounded-sm bg-current/10 after:absolute after:inset-y-0.5 after:right-0.5 after:w-0.5 after:rounded-full after:bg-current/55 group-hover:bg-current/15 group-active:bg-current/20"
+          className="pointer-events-none absolute inset-x-0 top-0 rounded-md bg-current/15 after:absolute after:inset-y-1 after:right-0.5 after:w-[3px] after:rounded-full after:bg-current/65 group-hover:bg-current/20 group-active:bg-current/25"
         />
       </div>
       {scope && jump === null && (

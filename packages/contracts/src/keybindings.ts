@@ -73,7 +73,6 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "terminal.next",
   "rightPanel.toggle",
   "rightPanel.new",
-  "threadPanel.toggle",
   "rightPanel.toggleMaximized",
   "rightPanel.close",
   "view.reopenClosed",
@@ -136,6 +135,8 @@ export const SCRIPT_RUN_COMMAND_PATTERN = Schema.TemplateLiteral([
 
 export const KeybindingCommand = Schema.Union([
   Schema.Literals(STATIC_KEYBINDING_COMMANDS),
+  // Older servers and saved keymaps still send this retired binding.
+  Schema.Literal("threadPanel.toggle"),
   SCRIPT_RUN_COMMAND_PATTERN,
 ]);
 export type KeybindingCommand = typeof KeybindingCommand.Type;

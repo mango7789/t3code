@@ -136,7 +136,11 @@ export class SourceSelection {
   #pointAt(offset: number, mounted: Mounted): Point {
     const clamped = Math.max(mounted.start, Math.min(offset, mounted.end));
     const line = this.#lineAt(clamped);
-    const row = mounted.rows[line - mounted.firstLine];
+    const candidate = mounted.rows[line - mounted.firstLine];
+    const row =
+      Number(candidate?.dataset.line) === line + 1
+        ? candidate
+        : Array.from(mounted.rows).find((item) => Number(item.dataset.line) === line + 1);
     if (!row) return { node: mounted.rows[0]!, offset: 0 };
     let column = clamped - this.#starts[line]!;
     const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);

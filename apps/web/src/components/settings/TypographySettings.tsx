@@ -218,11 +218,9 @@ function CodeColorsRow() {
   const update = useUpdateScopedSettings();
   const labels = {
     auto: gt`Auto`,
-    "quiet-light": "Quiet Light",
-    "dark-modern": "Dark Modern",
-    "one-dark-pro": "One Dark Pro",
-    "github-light": "GitHub Light",
-    "github-dark": "GitHub Dark",
+    "dark-modern": "VSCode Modern",
+    "one-dark-pro": "One Pro",
+    "github-dark": "GitHub",
     dracula: "Dracula",
   };
   return (

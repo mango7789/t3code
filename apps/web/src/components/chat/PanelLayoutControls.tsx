@@ -1,7 +1,12 @@
+import { useState, type MouseEvent } from "react";
+import { Popover, PopoverPopup } from "../ui/popover";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { ThreadPickerControl } from "../recentThreads/ThreadPicker";
+import { useDesktopSidebarCollapsed } from "../ui/sidebar";
 import {
   PanelBottomIcon,
   PanelRightIcon,
-  SquareMenuIcon,
+  FileDiffIcon,
   Maximize2Icon,
   Minimize2Icon,
 } from "lucide-react";
@@ -12,94 +17,118 @@ import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
-import type { ThreadPanelPresentation } from "../../rightPanelLayout";
-import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 
-/** Matches the right inset of `ThreadPanelHeaderControl`. */
-const THREAD_PANEL_HEADER_INSET_PX = 12;
+/** Matches the right inset of `ChangesHeaderControl`. */
+const CHANGES_HEADER_INSET_PX = 12;
 
 export interface PanelLayoutControlsProps {
-  showThreadPanelControl?: boolean;
+  showChangesControl?: boolean;
+  gitActions?: ReactNode;
+  terminalActions?: ReactNode;
+  relatedThreads?: ReactNode;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
+  threadRef?: ScopedThreadRef;
+  changesOpen?: boolean;
+  changesAvailable?: boolean;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
-  threadPanelOpen: boolean;
-  threadPanelPresentation: ThreadPanelPresentation;
-  threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
-  threadPanelShortcutLabel: string | null;
   rightPanelAvailable: boolean;
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
   onToggleTerminal: () => void;
-  onToggleThreadPanel: () => void;
+  onToggleChanges?: () => void;
   onToggleRightPanel: () => void;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
-  showThreadPanelControl = true,
+  showChangesControl = true,
+  gitActions,
+  terminalActions,
+  relatedThreads,
   showTerminalControl = true,
   showRightPanelControl = true,
+  threadRef,
+  changesOpen = false,
+  changesAvailable,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
-  threadPanelOpen,
-  threadPanelPresentation,
-  threadPanelPopoverHandle,
-  threadPanelShortcutLabel,
   rightPanelAvailable,
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
   onToggleTerminal,
-  onToggleThreadPanel,
+  onToggleChanges,
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
   const ownerDocument = useOwnerWindow().document;
+  const collapsed = useDesktopSidebarCollapsed();
   const closeFromPanelByPointer = useRef(false);
-  const threadPanelToggle = (
-    <Toggle
-      className="relative shrink-0 [-webkit-app-region:no-drag]"
-      pressed={threadPanelOpen}
-      onPressedChange={threadPanelPresentation === "popover" ? undefined : onToggleThreadPanel}
-      aria-label={gt`Toggle thread details panel`}
-      variant="ghost"
-      size="sm"
-    >
-      <SquareMenuIcon className="size-4" />
-    </Toggle>
-  );
-  const threadPanelControl = (
-    <SharedTooltipTrigger
-      render={<span className="flex shrink-0" data-thread-panel-toggle />}
-      label={
-        threadPanelShortcutLabel
-          ? gt`Toggle thread details (${{ shortcut: threadPanelShortcutLabel }})`
-          : gt`Toggle thread details`
-      }
-      side="bottom"
-    >
-      {threadPanelPresentation === "popover" ? (
-        <PopoverTrigger handle={threadPanelPopoverHandle} render={threadPanelToggle} />
-      ) : (
-        threadPanelToggle
-      )}
-    </SharedTooltipTrigger>
-  );
-
+  const [menu, setMenu] = useState<{
+    anchor: HTMLElement;
+    kind: "git" | "terminal" | "threads";
+  } | null>(null);
+  const actions = { git: gitActions, terminal: terminalActions, threads: relatedThreads };
+  const contextMenu = (kind: keyof typeof actions) => (event: MouseEvent<HTMLElement>) => {
+    if (!actions[kind]) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ anchor: event.currentTarget, kind });
+  };
   return (
     <div
       className="flex h-full shrink-0 items-center gap-1 [-webkit-app-region:no-drag]"
       data-panel-layout-controls
     >
-      {showThreadPanelControl ? threadPanelControl : null}
+      {menu && actions[menu.kind] ? (
+        <Popover
+          open
+          onOpenChange={(open) => {
+            if (!open) setMenu(null);
+          }}
+        >
+          <PopoverPopup anchor={menu.anchor} width="md" padding="compact" align="end">
+            <div className="flex max-h-[70vh] flex-col gap-2 overflow-y-auto">
+              {actions[menu.kind]}
+              {menu.kind === "threads" ? (
+                <span className="hidden text-muted-foreground text-sm only:block">{gt`No threads found`}</span>
+              ) : null}
+            </div>
+          </PopoverPopup>
+        </Popover>
+      ) : null}
+      {showChangesControl && collapsed && threadRef ? (
+        <ThreadPickerControl
+          key={threadRef.environmentId + ":" + threadRef.threadId}
+          current={threadRef}
+        />
+      ) : null}
+      {showChangesControl && (changesAvailable || changesOpen) ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" data-changes-toggle />}
+          label={gt`Changes`}
+          side="bottom"
+        >
+          <Toggle
+            pressed={changesOpen}
+            onContextMenu={contextMenu("git")}
+            onPressedChange={onToggleChanges}
+            aria-label={gt`Changes`}
+            variant="ghost"
+            size="sm"
+          >
+            <FileDiffIcon className="size-4" />
+          </Toggle>
+        </SharedTooltipTrigger>
+      ) : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
@@ -115,6 +144,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           <Toggle
             className="shrink-0 [-webkit-app-region:no-drag]"
             pressed={terminalOpen}
+            onContextMenu={contextMenu("terminal")}
             onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
             onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
             onPressedChange={onToggleTerminal}
@@ -142,6 +172,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           <Toggle
             className="shrink-0 [-webkit-app-region:no-drag]"
             pressed={rightPanelOpen}
+            onContextMenu={contextMenu("threads")}
             onPointerDown={() => {
               // The press moves focus onto this button, so read where it was first.
               closeFromPanelByPointer.current =
@@ -207,8 +238,8 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
   );
 });
 
-/** The thread panel toggle on a header whose right side the inline right panel covers. */
-export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
+/** The Changes toggle on a header whose right side the inline right panel covers. */
+export function ChangesHeaderControl(props: PanelLayoutControlsProps) {
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   return (
     <div
@@ -241,12 +272,12 @@ export function WorkspaceTitlebarControls(props: {
     const { rightPanelOpen: wasOpen, maximized: wasMaximized } = previous.current;
     previous.current = { rightPanelOpen, maximized };
     if (!wasOpen || rightPanelOpen || wasMaximized) return;
-    const toggle = controlsRef.current?.querySelector("[data-thread-panel-toggle]");
+    const toggle = controlsRef.current?.querySelector("[data-changes-toggle]");
     const panel = toggle?.ownerDocument.querySelector("[data-preview-panel-mode='inline']");
     const timing = panel?.getAnimations()[0]?.effect?.getTiming();
     if (!toggle || !panel || !timing) return;
     // The header's toggle was just removed, so slide this one in from where it sat.
-    const headerRight = panel.getBoundingClientRect().left - THREAD_PANEL_HEADER_INSET_PX;
+    const headerRight = panel.getBoundingClientRect().left - CHANGES_HEADER_INSET_PX;
     const offset = headerRight - toggle.getBoundingClientRect().right;
     const animation = toggle.animate(
       [{ transform: `translateX(${offset}px)` }, { transform: "none" }],
@@ -268,7 +299,7 @@ export function WorkspaceTitlebarControls(props: {
       {props.showMaximizeControl ? (
         <span
           aria-hidden={!props.rightPanelOpen}
-          // Fading out on close would show it beside the thread details toggle that replaces it.
+          // Fading out on close would show it beside the Changes toggle that replaces it.
           className={cn(
             "flex shrink-0",
             props.rightPanelOpen &&

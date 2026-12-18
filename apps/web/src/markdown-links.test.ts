@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   isLocalEditorFileHref,
   replyAppBundleRoot,
-  replyGitHubSource,
+  replyFileSource,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   resolveReplyBundleLink,
@@ -62,8 +62,8 @@ describe("relative links inside a rendered host file", () => {
   });
 });
 
-describe("replyGitHubSource", () => {
-  it("only opens an unambiguous GitHub file from prior successful commands without forwarding secrets", () => {
+describe("replyFileSource", () => {
+  it("only resolves unique local or GitHub files from successful commands before the reply", () => {
     const path = "core/tray/mod.rs";
     const url = "https://raw.githubusercontent.com/org/repo/v1/src/" + path;
     const blob = "https://github.com/org/repo/blob/v1/src/" + path;
@@ -77,15 +77,44 @@ describe("replyGitHubSource", () => {
       sourceItemId: "command",
       item: { type: "command_execution", status: "completed", input },
     });
+    const home = "/Users/me";
+    const skill = "mac-wechat/SKILL.md";
+    const full = home + "/.agents/skills/" + skill;
+    const read = command("grep t3 ~/.agents/skills/" + skill);
+    expect(replyFileSource([read, command(`cat "${full}"`), reply], reply, skill, home)).toEqual({
+      kind: "file",
+      path: full,
+    });
+    expect(
+      replyFileSource([read, command("cat ~/other/" + skill), reply], reply, skill, home),
+    ).toBeNull();
+    expect(
+      replyFileSource(
+        [
+          command("ssh host cat " + full),
+          command("cat ~/../other/" + skill),
+          command("cat /Users/other/" + skill),
+          command("cat " + full + ".bak"),
+          { ...read, sourceThreadId: "another" },
+          { ...read, item: { ...read.item, exitCode: 1 } },
+          reply,
+          read,
+        ],
+        reply,
+        skill,
+        home,
+      ),
+    ).toBeNull();
     const fetch = command(`curl -sL "${url}" | head`);
     const other = command(`curl ${url.replace("/v1/", "/v2/")}`);
-    expect(replyGitHubSource([fetch, command("curl " + blob), reply, other], reply, path)).toBe(
-      blob,
-    );
-    expect(replyGitHubSource([fetch, other, reply], reply, path)).toBeNull();
-    expect(replyGitHubSource([fetch, reply], reply, "mod.rs")).toBeNull();
+    expect(replyFileSource([fetch, command("curl " + blob), reply, other], reply, path)).toEqual({
+      kind: "github",
+      url: blob,
+    });
+    expect(replyFileSource([fetch, other, reply], reply, path)).toBeNull();
+    expect(replyFileSource([fetch, reply], reply, "mod.rs")).toBeNull();
     expect(
-      replyGitHubSource(
+      replyFileSource(
         [
           command("curl " + url + "?token=private"),
           command("curl " + url.replace("https://", "https://user@")),

@@ -1,3 +1,5 @@
+import type { DraftId } from "../../composerDraftStore";
+import ThreadGitActionsControl from "../GitActionsControl";
 import {
   addableTaskFolderRepositories,
   pinnableThreadRepositories,
@@ -242,7 +244,7 @@ function OtherRepositoryItems(props: {
  * Git state and actions for the tracked repositories a thread changed or the user added, or for
  * the worktrees in its task folder. Folded sections are not rendered, so they hold no subscription.
  */
-export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
+function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
   const m = useMessages();
   const threadRef: ScopedThreadRef = {
     environmentId: props.environmentId,
@@ -384,6 +386,58 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
           </MenuPopup>
         </Menu>
       ) : null}
+    </>
+  );
+}
+
+export function RepositoryActions(
+  props: Pick<
+    ThreadRepositorySectionsProps,
+    "environmentId" | "threadId" | "projectId" | "isServerThread"
+  > & {
+    gitCwd: string;
+    worktreePath: string | null;
+    isGitRepo: boolean;
+    name: string;
+    tracksFolders: boolean;
+    workspaceMutationId: string | null;
+    draftId: DraftId | undefined;
+  },
+) {
+  const query = useEnvironmentQuery(
+    props.isServerThread && props.worktreePath !== null
+      ? filesystemEnvironment.taskFolder({
+          environmentId: props.environmentId,
+          input: { worktreePath: props.worktreePath },
+        })
+      : null,
+  );
+  const taskFolder = query.data?.taskFolder ?? null;
+  const folderIsRepo = props.isGitRepo && taskFolder?.projectIsWorktree !== false;
+  return (
+    <>
+      {folderIsRepo ? (
+        <ThreadGitActionsControl
+          gitCwd={props.gitCwd}
+          name={props.name}
+          workspaceMutationId={props.workspaceMutationId}
+          activeThreadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
+          {...(props.draftId ? { draftId: props.draftId } : {})}
+          showChanges={false}
+        />
+      ) : null}
+      <ThreadRepositorySections
+        environmentId={props.environmentId}
+        threadId={props.threadId}
+        projectId={props.projectId}
+        isServerThread={props.isServerThread}
+        threadCwd={props.gitCwd}
+        taskFolder={taskFolder}
+        reachesTracked={props.worktreePath === null ? props.tracksFolders : taskFolder !== null}
+        onTaskFolderChange={query.refresh}
+        explainsEmpty={!folderIsRepo}
+        showActions
+      />
     </>
   );
 }

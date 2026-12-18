@@ -1,4 +1,8 @@
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import {
   use,
@@ -6,6 +10,8 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type ComponentProps,
+  type ReactNode,
   type Ref,
   type RefObject,
 } from "react";
@@ -24,11 +30,16 @@ import { textDirection } from "~/textDirection";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { assistantCitationCommentChanged } from "./assistantCitationCommentDismissal";
+import { Popover, PopoverPopup } from "../ui/popover";
+import { composerFloatingLayerProps } from "./composerEventScope";
+import {
+  assistantCitationCommentChanged,
+  resolveAssistantCitationCommentDismissal,
+} from "./assistantCitationCommentDismissal";
 import { ComposerDictationLevel } from "./ComposerSpeechButton";
 
 /** Lets the popover settle the editor's draft when the popover itself is dismissed. */
-export type AssistantCitationCommentEditorHandle = {
+type AssistantCitationCommentEditorHandle = {
   /** False when nothing is being dictated; otherwise `settle` gets the comment once it is transcribed. */
   finish: (settle: (comment: string) => void) => boolean;
   /** Cancels any active dictation when the popover itself is dismissed via Escape. */
@@ -43,8 +54,10 @@ export type AssistantCitationSpeechTarget = {
   readonly persistentDraft?: VoiceInputPersistentDraft | undefined;
 };
 
-export function AssistantCitationCommentEditor({
-  citation,
+function AssistantCitationCommentEditor({
+  savedComment,
+  environmentId,
+  projectId,
   inputRef,
   speechTarget,
   onSubmit,
@@ -54,9 +67,11 @@ export function AssistantCitationCommentEditor({
   onVoiceSetupOpenChange,
   editorRef,
 }: {
-  citation: AssistantCitation;
+  savedComment: string | undefined;
+  environmentId: EnvironmentId;
+  projectId?: ProjectId | undefined;
   inputRef?: RefObject<HTMLTextAreaElement | null>;
-  speechTarget?: AssistantCitationSpeechTarget | undefined;
+  speechTarget: AssistantCitationSpeechTarget;
   onSubmit: (comment: string) => boolean;
   onSubmitAndSend?: (comment: string) => boolean;
   onCancel: () => void;
@@ -66,7 +81,7 @@ export function AssistantCitationCommentEditor({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
-  const [comment, setComment] = useState(citation.comment ?? "");
+  const [comment, setComment] = useState(savedComment ?? "");
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   const keepEditingRef = useRef<HTMLButtonElement>(null);
   const localInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -79,26 +94,17 @@ export function AssistantCitationCommentEditor({
       mountedRef.current = false;
     };
   }, []);
-  const { environmentId, projectId } = use(ComposerContextActionsContext);
+  const composer = use(ComposerContextActionsContext);
   const updateComment = (text: string) => {
     setComment(text);
     onDraftChange?.(text);
   };
   const speech = useTextFieldSpeech({
-    environmentId: environmentId ?? citation.environmentId,
-    projectId,
-    ownerKey:
-      speechTarget?.ownerKey ??
-      JSON.stringify([
-        "citation",
-        environmentId,
-        citation.threadId,
-        citation.messageId,
-        citation.start,
-        citation.end,
-      ]),
-    label: speechTarget?.label,
-    persistentDraft: speechTarget?.persistentDraft,
+    environmentId: composer.environmentId ?? environmentId,
+    projectId: composer.projectId ?? projectId,
+    ownerKey: speechTarget.ownerKey,
+    label: speechTarget.label,
+    persistentDraft: speechTarget.persistentDraft,
     text: comment,
     textareaRef,
     onTextChange: updateComment,
@@ -110,7 +116,7 @@ export function AssistantCitationCommentEditor({
     return () => onVoiceSetupOpenChange?.(false);
   }, [onVoiceSetupOpenChange, setupOpen]);
   const confirmDiscard = () => {
-    if (!assistantCitationCommentChanged(comment, citation.comment)) return false;
+    if (!assistantCitationCommentChanged(comment, savedComment)) return false;
     flushSync(() => setConfirmingDiscard(true));
     keepEditingRef.current?.focus();
     return true;
@@ -203,6 +209,7 @@ export function AssistantCitationCommentEditor({
               event.keyCode !== 229
             ) {
               event.preventDefault();
+              if (event.repeat) return;
               if (event.metaKey || event.ctrlKey) {
                 submitAndSend();
               } else {
@@ -308,5 +315,161 @@ export function AssistantCitationCommentEditor({
         )}
       </div>
     </div>
+  );
+}
+
+export type CitationCommentActions = {
+  open: boolean;
+  speechTarget?: AssistantCitationSpeechTarget | undefined;
+  onOpenChange: (open: boolean) => void;
+  onCancel?: () => void;
+  onSave: (comment: string) => boolean;
+  onSaveAndSend?: (comment: string) => boolean;
+  onDraftChange?: (comment: string) => void;
+  onRestoreFocus?: () => void;
+};
+export function CitationCommentPopover({
+  children,
+  commentEditor,
+  editorKey,
+  speechOwnerKey,
+  savedComment,
+  environmentId,
+  projectId,
+  anchor,
+  align,
+  side,
+  collisionBoundary,
+}: Pick<ComponentProps<typeof PopoverPopup>, "anchor" | "side" | "align" | "collisionBoundary"> & {
+  children?: ReactNode;
+  commentEditor: CitationCommentActions;
+  editorKey: string;
+  speechOwnerKey?: string;
+  savedComment?: string | undefined;
+  environmentId: EnvironmentId;
+  projectId?: ProjectId | undefined;
+}) {
+  const gt = useGT();
+  const commentInputRef = useRef<HTMLTextAreaElement>(null);
+  const commentPopupRef = useRef<HTMLDivElement>(null);
+  const draftCommentRef = useRef<string | null>(null);
+  const editorRef = useRef<AssistantCitationCommentEditorHandle>(null);
+  const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
+  const commentOpen = commentEditor.open;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the uncommitted comment draft held in a ref once the parent closes the comment editor
+  useEffect(() => {
+    if (!commentOpen) draftCommentRef.current = null;
+  }, [commentOpen]);
+  const settleDraft = (reason: string): boolean => {
+    const dismissal = resolveAssistantCitationCommentDismissal({
+      reason,
+      draft: draftCommentRef.current,
+      savedComment: savedComment,
+    });
+    if (dismissal.kind === "commit") return commentEditor.onSave(dismissal.comment);
+    return dismissal.kind !== "keep-open";
+  };
+  // Closing unmounts the editor, which would discard its dictation, so it stays open until that lands.
+  const settleDraftOnClose = (reason: string): boolean => {
+    if (reason === "escape-key") {
+      if (editorRef.current?.confirmDiscard()) return false;
+      editorRef.current?.cancelDictation();
+      return settleDraft(reason);
+    }
+    const finishing = editorRef.current?.finish((comment) => {
+      draftCommentRef.current = comment;
+      if (settleDraft(reason)) commentEditor.onOpenChange(false);
+    });
+    return !finishing && settleDraft(reason);
+  };
+  return (
+    <Popover
+      open={commentEditor.open && !voiceSetupOpen}
+      onOpenChange={(open, eventDetails) => {
+        if (!open && !settleDraftOnClose(eventDetails.reason)) {
+          eventDetails.cancel();
+          return;
+        }
+        commentEditor.onOpenChange(open);
+      }}
+    >
+      {children}
+      {commentEditor.open ? (
+        <PopoverPopup
+          // The editor stays mounted while its voice setup dialog replaces the popover.
+          keepMounted
+          {...composerFloatingLayerProps}
+          side={side}
+          align={align}
+          collisionBoundary={collisionBoundary}
+          anchor={anchor}
+          initialFocus={() => {
+            const input = commentInputRef.current;
+            if (input) {
+              input.focus({ preventScroll: true });
+              input.setSelectionRange(input.value.length, input.value.length);
+              // Moving the caret doesn't scroll a long comment to it.
+              input.scrollTop = input.scrollHeight;
+            }
+            return false;
+          }}
+          finalFocus={
+            commentEditor.onRestoreFocus
+              ? () => {
+                  const activeElement = document.activeElement;
+                  if (
+                    activeElement === document.body ||
+                    (activeElement !== null && commentPopupRef.current?.contains(activeElement))
+                  ) {
+                    commentEditor.onRestoreFocus?.();
+                  }
+                  return false;
+                }
+              : undefined
+          }
+          ref={commentPopupRef}
+          aria-label={gt`Edit citation comment`}
+          width="md"
+          padding="compact"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <AssistantCitationCommentEditor
+            key={editorKey}
+            savedComment={savedComment}
+            environmentId={environmentId}
+            projectId={projectId}
+            inputRef={commentInputRef}
+            editorRef={editorRef}
+            speechTarget={commentEditor.speechTarget ?? { ownerKey: speechOwnerKey ?? editorKey }}
+            onVoiceSetupOpenChange={setVoiceSetupOpen}
+            onDraftChange={(comment) => {
+              draftCommentRef.current = comment;
+              commentEditor.onDraftChange?.(comment);
+            }}
+            onSubmit={(comment) => {
+              if (!commentEditor.onSave(comment)) return false;
+              commentEditor.onOpenChange(false);
+              return true;
+            }}
+            {...(commentEditor.onSaveAndSend
+              ? {
+                  onSubmitAndSend: (comment: string) => {
+                    if (!commentEditor.onSaveAndSend?.(comment)) return false;
+                    commentEditor.onOpenChange(false);
+                    return true;
+                  },
+                }
+              : {})}
+            onCancel={() => {
+              if (commentEditor.onCancel) {
+                commentEditor.onCancel();
+              } else {
+                commentEditor.onOpenChange(false);
+              }
+            }}
+          />
+        </PopoverPopup>
+      ) : null}
+    </Popover>
   );
 }

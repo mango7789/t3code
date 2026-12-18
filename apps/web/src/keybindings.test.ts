@@ -339,33 +339,19 @@ describe("model picker navigation helpers", () => {
   });
 });
 
-describe("chat/editor shortcuts", () => {
-  it("preserves a user-configured thread panel shortcut instead of its default", () => {
-    const bindings = mergeWithDefaultKeybindings(
-      compile([
-        {
-          shortcut: modShortcut("b", { altKey: true, shiftKey: true }),
-          command: "threadPanel.toggle",
-        },
-      ]),
-    );
-
-    assert.strictEqual(
-      resolveShortcutCommand(
-        event({ key: "b", metaKey: true, altKey: true, shiftKey: true }),
-        bindings,
-        { platform: "MacIntel" },
+it("ignores a retired thread panel binding from an older server", () => {
+  assert.isNull(
+    resolveShortcutCommand(
+      event({ key: "b", metaKey: true, shiftKey: true }),
+      mergeWithDefaultKeybindings(
+        compile([
+          { shortcut: modShortcut("b", { shiftKey: true }), command: "threadPanel.toggle" },
+        ]),
       ),
-      "threadPanel.toggle",
-    );
-    assert.isNull(
-      resolveShortcutCommand(event({ key: "b", metaKey: true, shiftKey: true }), bindings, {
-        platform: "MacIntel",
-      }),
-    );
-  });
+      { platform: "MacIntel" },
+    ),
+  );
 });
-
 describe("cross-command precedence", () => {
   it("uses when + order so a later focused rule overrides a global rule", () => {
     const keybindings = compile([

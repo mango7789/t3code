@@ -42,56 +42,50 @@ function syntaxThemeName(theme: "light" | "dark", syntax: ThemeSyntax): string {
   return name;
 }
 
-const quietLight = {
-  foreground: "#333333",
-  comment: "#aaaaaa",
-  keyword: "#4b69c6",
-  tag: "#4b69c6",
-  type: "#7a3e9d",
-  variable: "#7a3e9d",
-  property: "#7a3e9d",
-  function: "#aa3731",
-  constructor: "#aa3731",
-  string: "#448c27",
-  number: "#9c5d27",
-  constant: "#9c5d27",
-  boolean: "#9c5d27",
-  operator: "#777777",
-  punctuation: "#777777",
+const presets = {
+  "dark-modern": { light: "light-plus", dark: "dark-plus" },
+  "one-dark-pro": { light: "one-light", dark: "one-dark-pro" },
+  "github-dark": { light: "github-light", dark: "github-dark" },
+  dracula: { light: "dracula", dark: "dracula" },
+} as const;
+
+// Dracula and Alucard share token scopes. https://draculatheme.com/spec
+const alucard: Readonly<Record<string, string>> = {
+  "#f8f8f2": "#1f1f1f",
+  "#6272a4": "#6c664b",
+  "#ff5555": "#cb3a2a",
+  "#ffb86c": "#a34d14",
+  "#f1fa8c": "#846e15",
+  "#50fa7b": "#14710a",
+  "#8be9fd": "#036a96",
+  "#bd93f9": "#644ac9",
+  "#ff79c6": "#a3144d",
+};
+
+// Keep One Light's scope assignments, including parameter and built-in type distinctions.
+const oneLightPro: Readonly<Record<string, string>> = {
+  "#383a42": "#30323c",
+  "#a0a1a7": "#606777",
+  "#e45649": "#aa302d",
+  "#986801": "#865401",
+  "#4078f2": "#2056b8",
+  "#a626a4": "#902190",
+  "#50a14f": "#22692e",
+  "#0184bc": "#00628e",
+  "#c18401": "#885209",
 };
 
 async function presetSyntax(
   scheme: Exclude<ReturnType<typeof getCodeColorScheme>, "auto">,
   theme: "light" | "dark",
 ): Promise<ThemeSyntax> {
+  const source = presets[scheme][theme];
+  const palette = source === "one-light" ? oneLightPro : source === "dracula" ? alucard : null;
   const color = (value: string) => {
-    if (theme === "light") return { color: readableOnLightCode(value) };
-    if (scheme !== "quiet-light" && scheme !== "github-light") return { color: value };
-    const channels = value
-      .slice(1, 7)
-      .match(/../gu)
-      ?.map((hex) => Number.parseInt(hex, 16));
-    return {
-      color:
-        channels?.length === 3
-          ? "#" +
-            channels
-              .map((c) =>
-                Math.round(128 + (c * 127) / 255)
-                  .toString(16)
-                  .padStart(2, "0"),
-              )
-              .join("")
-          : value,
-    };
+    if (theme === "dark") return { color: value };
+    const mapped = palette?.[value.slice(0, 7).toLowerCase()];
+    return { color: mapped ?? readableOnLightCode(value) };
   };
-  if (scheme === "quiet-light") {
-    return Object.fromEntries(
-      Object.entries(quietLight).map(([key, value]) => [key, color(value)]),
-    );
-  }
-  // VS Code's Dark Modern inherits the Dark+ syntax palette.
-  const source = scheme === "dark-modern" ? "dark-plus" : scheme;
   const { zed } = await getResolvedOrResolveTheme(source, "highlights");
   if (!zed) throw new Error(`Missing code colors for ${source}`);
   const syntax: Record<string, ThemeSyntax[string]> = {};
@@ -99,9 +93,9 @@ async function presetSyntax(
     const value = typeof style === "string" ? style : style.color;
     if (value) syntax[key] = color(value);
   }
-  const foreground = zed.style["editor.foreground"];
-  if (foreground && (theme === "dark" || scheme === "github-light"))
-    syntax.foreground = color(foreground);
+  const foreground =
+    scheme === "dark-modern" && theme === "light" ? "#3b3b3b" : zed.style["editor.foreground"];
+  if (foreground) syntax.foreground = color(foreground);
   return syntax;
 }
 

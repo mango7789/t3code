@@ -1,3 +1,4 @@
+import { useT3ProjectFileState } from "../hooks/useT3ProjectFileScripts";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import {
@@ -61,16 +62,14 @@ import {
 
 export type { NewProjectScriptInput, ProjectScriptActionResult };
 
-const NO_FILE_SCRIPTS: ReadonlyArray<T3ProjectFileScript> = [];
-
 interface ProjectScriptsControlProps {
   displayMode?: "toolbar" | "panel";
   presentation?: "toolbar" | "menu";
   onRequestMenuClose?: () => void;
   environmentId: EnvironmentId;
   scripts: ReadonlyArray<ProjectScript>;
-  fileScripts?: ReadonlyArray<T3ProjectFileScript>;
-  onActionsMenuOpen?: () => void;
+  cwd: string | null;
+
   preferredScriptId?: string | null;
   onRunScript?: ((script: ProjectScript) => void) | undefined;
   onAddScript: (
@@ -91,14 +90,17 @@ export default function ProjectScriptsControl({
   onRequestMenuClose,
   environmentId,
   scripts,
-  fileScripts = NO_FILE_SCRIPTS,
-  onActionsMenuOpen,
+  cwd,
   preferredScriptId = null,
   onRunScript,
   onAddScript,
   onUpdateScript,
   onDeleteScript,
 }: ProjectScriptsControlProps) {
+  const { scripts: fileScripts, refresh: onActionsMenuOpen } = useT3ProjectFileState(
+    environmentId,
+    cwd,
+  );
   const gt = useGT();
   const messages = useMessages();
   const isPanel = displayMode === "panel";

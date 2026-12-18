@@ -7,7 +7,7 @@ import {
   parseMarkdownFileLink,
   resolveMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
+import { expandHomePath, parseFileUrlHref, splitFilePathPosition } from "@t3tools/shared/fileLinks";
 
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation } from "./terminal-links";
@@ -98,13 +98,20 @@ export function resolveInlineCodeFileLinkMeta(
 const GITHUB_FILE_URL =
   /(?:^|[\s"'])(?:https:\/\/raw\.githubusercontent\.com\/([\w.-]+\/[\w.-]+)\/|https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/blob\/)([\w.-]+)\/([\w./-]+)(?:#L\d+(?:-L\d+)?)?(?=$|[\s"';|])/gu;
 
+// Only literal file operands inside this environment's home. No shell expansion,
+// remote commands, network shares or paths embedded in URLs.
+const HOME_FILE_OPERAND =
+  /(?:^|\s)(?:(~?\/[\p{L}\p{N}_.+@/-]+)|(["'])(\/[\p{L}\p{N}_.+@ /-]+)\2)(?=$|[\s;|&])/gu;
+
+export type ReplyFileSource = { kind: "file"; path: string } | { kind: "github"; url: string };
+
 interface ReplySource {
   readonly sourceThreadId: string;
   readonly sourceItemId: string;
 }
 
 /** Resolve a shortened code citation using only commands above that reply, including earlier turns. */
-export function replyGitHubSource(
+export function replyFileSource(
   items: ReadonlyArray<
     ReplySource & {
       readonly item: {
@@ -117,13 +124,14 @@ export function replyGitHubSource(
   >,
   reply: ReplySource,
   path: string,
-): string | null {
+  homeDirectory?: string,
+): ReplyFileSource | null {
   if (!path.includes("/") || path.split("/").some((part) => !part || part === "." || part === ".."))
     return null;
   const end = items.findIndex(
     (row) => row.sourceThreadId === reply.sourceThreadId && row.sourceItemId === reply.sourceItemId,
   );
-  let source: string | null = null;
+  let source: ReplyFileSource | null = null;
   for (let i = end - 1; i >= 0; i--) {
     const row = items[i]!;
     const { item } = row;
@@ -136,13 +144,31 @@ export function replyGitHubSource(
       !item.input.includes(path)
     )
       continue;
+    if (homeDirectory?.startsWith("/") && !/\b(?:ssh|scp|sftp|rsync)\b/u.test(item.input)) {
+      for (const [, bare, , quoted] of item.input.matchAll(HOME_FILE_OPERAND)) {
+        const file = bare?.startsWith("~/")
+          ? expandHomePath(bare, homeDirectory, homeDirectory)
+          : (quoted ?? bare);
+        if (
+          !file?.startsWith(homeDirectory + "/") ||
+          !file.endsWith("/" + path) ||
+          file
+            .slice(1)
+            .split("/")
+            .some((part) => !part || part === "." || part === "..")
+        )
+          continue;
+        if (source && (source.kind !== "file" || source.path !== file)) return null;
+        source = { kind: "file", path: file };
+      }
+    }
     for (const [, rawRepo, blobRepo, ref, file] of item.input.matchAll(GITHUB_FILE_URL)) {
       if (!file || (file !== path && !file.endsWith("/" + path))) continue;
       const target = (rawRepo ?? blobRepo) + "/blob/" + ref + "/" + file;
       if (target.split("/").some((part) => !part || part === "." || part === "..")) continue;
       const url = "https://github.com/" + target;
-      if (source && source !== url) return null;
-      source = url;
+      if (source && (source.kind !== "github" || source.url !== url)) return null;
+      source = { kind: "github", url };
     }
   }
   return source;

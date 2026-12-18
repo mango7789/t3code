@@ -198,6 +198,7 @@ interface FilePreviewPanelProps {
   relativePath: string | null;
   attachment?: ChatFileAttachment;
   onAttachFile?: AttachPreviewFile | undefined;
+  onSendComment?: ((id: string) => void) | undefined;
   threadRef: ScopedThreadRef;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
@@ -1591,7 +1592,14 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       <FileCommentTarget
         value={
           relativePath
-            ? { path: relativePath, draft: props.composerDraftTarget, attach: props.onAttachFile }
+            ? {
+                path: relativePath,
+                draft: props.composerDraftTarget,
+                attach: props.onAttachFile,
+                environmentId: props.environmentId,
+                projectId: props.projectId,
+                send: props.onSendComment,
+              }
             : null
         }
       >

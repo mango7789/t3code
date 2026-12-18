@@ -50,3 +50,25 @@
 [data-pdf-text-layer] .pdf-find-match {
   background: #ffc80066;
 }
+
+/* PDF.js positions real text runs over the page. Leave gaps to the box tool. */
+[data-comment-page]:has(> [data-auto-region]) {
+  isolation: isolate;
+  & > [data-auto-region] {
+    z-index: auto;
+    touch-action: auto;
+  }
+  & > [data-pdf-text-layer] {
+    z-index: 1;
+    pointer-events: none;
+  }
+  & [data-pdf-text-layer] span[role="presentation"]:not(:empty) {
+    pointer-events: auto;
+  }
+  & > div:has(> a) {
+    z-index: 2;
+  }
+  & [data-region-layer] button {
+    z-index: 3;
+  }
+}

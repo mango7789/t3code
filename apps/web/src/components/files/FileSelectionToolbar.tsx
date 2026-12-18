@@ -1,3 +1,6 @@
+import { useAtomValue } from "@effect/atom-react";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+import { resolveShortcutCommand } from "~/keybindings";
 import type { EditorSelection } from "@pierre/diffs/edit";
 import { useGT } from "gt-react";
 import { MessageCircleIcon, QuoteIcon } from "lucide-react";
@@ -32,9 +35,10 @@ export type FileSelectionPlacement = Pick<
   "bounds" | "selection" | "anchorLeft"
 >;
 
-export interface ResolvedFileSelection {
-  readonly range: FileLineSelectionRange;
+export interface ResolvedFileSelection<Range = FileLineSelectionRange> {
+  readonly range: Range;
   readonly placement: FileSelectionPlacement;
+  readonly tooLong?: boolean;
 }
 
 /** Whether any Pierre editor selection covers a non-empty character span. */
@@ -112,13 +116,13 @@ export function resolveMountedLineSelectionPlacement(
   return resolveVisibleSelectionPlacement(bounds, lineRects);
 }
 
-interface ActiveFileSelection {
+interface ActiveFileSelection<Range> {
   readonly container: HTMLElement;
   readonly resetKey: string | number | undefined;
-  readonly value: ResolvedFileSelection;
+  readonly value: ResolvedFileSelection<Range>;
 }
 
-export function FileSelectionToolbar({
+export function FileSelectionToolbar<Range = FileLineSelectionRange>({
   container,
   disabled = false,
   resetKey,
@@ -133,14 +137,46 @@ export function FileSelectionToolbar({
   readonly resetKey?: string | number;
   readonly watchKeyboard?: boolean;
   readonly toolbarElementRef?: RefObject<HTMLDivElement | null>;
-  readonly resolveSelection: () => ResolvedFileSelection | null;
-  readonly onQuote: (range: FileLineSelectionRange) => void;
-  readonly onComment?: (range: FileLineSelectionRange) => void;
+  readonly resolveSelection: () => ResolvedFileSelection<Range> | null;
+  readonly onQuote: (range: Range) => void;
+  readonly onComment?: (range: Range) => void;
 }) {
-  const [activeSelection, setActiveSelection] = useState<ActiveFileSelection | null>(null);
+  const [activeSelection, setActiveSelection] = useState<ActiveFileSelection<Range> | null>(null);
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
   const gt = useGT();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const quoteButton = useRef<HTMLButtonElement>(null);
+  const onShortcut = useEffectEvent((event: KeyboardEvent) => {
+    const button = quoteButton.current;
+    if (!button || button.disabled || event.isComposing || event.defaultPrevented || !container)
+      return;
+    if (
+      !event.composedPath().includes(container) &&
+      !toolbarRef.current?.contains(event.target as Node)
+    )
+      return;
+    if (
+      resolveShortcutCommand(event, keybindings, {
+        context: { previewFocus: true, rightPanelOpen: true, previewOpen: true },
+      }) === "chat.citeSelection"
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      button.click();
+    } else if (
+      event.key === "Tab" &&
+      !event.shiftKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !toolbarRef.current?.contains(event.target as Node)
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      button.focus({ preventScroll: true });
+    }
+  });
   const view = useOwnerWindow();
   const portalContainer = usePortalContainer();
 
@@ -206,8 +242,10 @@ export function FileSelectionToolbar({
       container.addEventListener("keydown", onKeySelection);
       container.addEventListener("keyup", onKeySelection);
     }
+    view.document.addEventListener("keydown", onShortcut, true);
     view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
+      view.document.removeEventListener("keydown", onShortcut, true);
       view.document.removeEventListener("selectionchange", actions.selectionChanged);
       if (watchKeyboard) {
         container.removeEventListener("keydown", onKeySelection);
@@ -232,13 +270,15 @@ export function FileSelectionToolbar({
 
   const handleQuote = () => {
     // A keystroke can change the selection before the pending refresh replaces this snapshot.
-    const range = resolveSelection()?.range;
+    const resolved = resolveSelection();
+    const range = resolved?.tooLong ? undefined : resolved?.range;
     dismiss();
     if (range) onQuote(range);
   };
 
   const handleComment = () => {
-    const range = resolveSelection()?.range;
+    const resolved = resolveSelection();
+    const range = resolved?.tooLong ? undefined : resolved?.range;
     dismiss();
     if (range) onComment?.(range);
   };
@@ -266,17 +306,25 @@ export function FileSelectionToolbar({
         type="button"
         size="sm"
         variant="ghost"
-        aria-label={gt`Quote selection in composer`}
+        ref={quoteButton}
+        disabled={selection.tooLong}
+        data-assistant-cite-action={selection.tooLong ? "disabled" : "enabled"}
+        aria-label={
+          selection.tooLong ? gt`Selection is too long to cite` : gt`Quote selection in composer`
+        }
         onClick={handleQuote}
       >
         <QuoteIcon aria-hidden="true" />
-        {gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
+        {selection.tooLong
+          ? gt`Shorten selection`
+          : gt({ context: "verb, button that quotes the selected text" })`Cite`}
       </Button>
       {onComment ? (
         <Button
           type="button"
           size="sm"
           variant="ghost"
+          disabled={selection.tooLong}
           aria-label={gt`Comment on selection`}
           onClick={handleComment}
         >
