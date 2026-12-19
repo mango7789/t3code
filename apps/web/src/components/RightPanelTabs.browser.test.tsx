@@ -34,6 +34,13 @@ const BROWSER_SURFACE: RightPanelSurface = {
   resourceId: "tab-1",
 };
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
+const FILE_SURFACE: RightPanelSurface = {
+  id: "file:src/main.ts",
+  kind: "file",
+  relativePath: "src/main.ts",
+  revealLine: null,
+  revealRequestId: 1,
+};
 
 function panel(
   activeSurface: RightPanelSurface,
@@ -144,6 +151,24 @@ async function pressModT() {
 }
 
 describe("add surface launcher", () => {
+  it("opens a browser tab directly from the browser group and keeps the launcher available", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const onAddBrowser = vi.fn();
+    await using screen = await render(
+      panel(BROWSER_SURFACE, undefined, {
+        keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
+        onAddBrowser,
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Open browser", exact: true }));
+    expect(await pressModT()).toBe(true);
+    expect(onAddBrowser).toHaveBeenCalledTimes(2);
+    await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add panel surface" }));
+    await expect.element(page.getByRole("menu")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+  });
+
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = vi.fn();
@@ -263,28 +288,36 @@ it("switches groups without including hidden tabs in bulk close", async () => {
   const onActivate = vi.fn();
   const onCloseSelectedSurfaces = vi.fn();
   await using screen = await render(
-    panel(DIFF_SURFACE, undefined, { onActivate, onCloseSelectedSurfaces }),
+    panel(FILE_SURFACE, [BROWSER_SURFACE, FILE_SURFACE, DIFF_SURFACE], {
+      onActivate,
+      onCloseSelectedSurfaces,
+    }),
   );
-  expect(screen.container.querySelectorAll("[data-active-tab]")).toHaveLength(1);
+  const tabs = screen.container.querySelectorAll("[data-active-tab]");
+  expect(tabs).toHaveLength(2);
+  expect(tabs[0]).toHaveTextContent("Diff");
+  expect(screen.container.querySelector('[aria-label="Close Diff"]')).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Diff", exact: true }));
+  expect(onActivate).toHaveBeenCalledWith(DIFF_SURFACE);
   await userEvent.click(screen.getByRole("button", { name: "Browser", exact: true }));
   expect(onActivate).toHaveBeenCalledWith(BROWSER_SURFACE);
   showContextMenu.mockResolvedValueOnce("close-all");
   await act(async () => {
     screen
-      .getByRole("button", { name: "Diff", exact: true })
+      .getByRole("button", { name: "main.ts", exact: true })
       .element()
       .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   });
-  await vi.waitFor(() => expect(onCloseSelectedSurfaces).toHaveBeenCalledWith([DIFF_SURFACE]));
+  await vi.waitFor(() => expect(onCloseSelectedSurfaces).toHaveBeenCalledWith([FILE_SURFACE]));
 });
 
 it("closes the tab even when the pointer moves past the drag threshold", async () => {
   const onCloseSurface = vi.fn();
   const onMoveSurfaces = vi.fn();
   await using screen = await render(
-    panel(DIFF_SURFACE, undefined, { onCloseSurface, onMoveSurfaces }),
+    panel(FILE_SURFACE, [FILE_SURFACE], { onCloseSurface, onMoveSurfaces }),
   );
-  const close = screen.getByRole("button", { name: "Close Diff" }).element();
+  const close = screen.getByRole("button", { name: "Close main.ts" }).element();
   const pointer = (type: string, clientX: number) =>
     close.dispatchEvent(
       new PointerEvent(type, {
@@ -303,5 +336,5 @@ it("closes the tab even when the pointer moves past the drag threshold", async (
     close.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
   });
   expect(onMoveSurfaces).not.toHaveBeenCalled();
-  expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(DIFF_SURFACE);
+  expect(onCloseSurface).toHaveBeenCalledExactlyOnceWith(FILE_SURFACE);
 });

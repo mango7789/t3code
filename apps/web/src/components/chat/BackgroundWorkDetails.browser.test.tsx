@@ -13,6 +13,11 @@ import * as DateTime from "effect/DateTime";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
+vi.mock(import("../../state/environments"), async (original) => ({
+  ...(await original()),
+  useEnvironment: (id) =>
+    id === "boat" ? ({ label: "Boat", connection: { phase: "connected" } } as never) : null,
+}));
 vi.mock(import("./CommandOutputPanel"), () => ({
   useCommandOutputStreaming: () => true,
   CommandOutputPanel: () => <div>Command output stream</div>,
@@ -37,10 +42,11 @@ vi.mock(import("../../state/orchestration"), async (importOriginal) => {
 });
 
 import { render } from "../../../test/render";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
-it("offers to open a subagent running in a linked environment", async () => {
+it("opens a directly connected remote subagent beside its parent", async () => {
   const remoteItemId = TurnItemId.make("subagent-item-1");
   await using screen = await render(
     <ThreadNow
@@ -102,6 +108,15 @@ it("offers to open a subagent running in a linked environment", async () => {
   await expect.element(dialog.getByRole("heading", { name: "Subagents" })).toBeVisible();
   const agent = dialog.getByRole("button", { name: "Open subagent: Implement Anzen" });
   await expect.element(agent.getByText("Running")).toBeVisible();
+  await agent.click();
+  const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, {
+    environmentId: EnvironmentId.make("mac"),
+    threadId: ThreadId.make("parent"),
+  });
+  expect(panel.surfaces).toMatchObject([
+    { kind: "linked-thread", environmentId: "boat", threadId: "remote-child" },
+  ]);
+  expect(screen.router?.state.location.pathname).toBe("/");
 });
 
 it("offers Details for a task the line already shows only when the line is cut off", async () => {

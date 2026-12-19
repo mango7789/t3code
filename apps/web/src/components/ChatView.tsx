@@ -3256,7 +3256,9 @@ export default function ChatView(props: ChatViewProps) {
   const rightPanelTabsRef = useRef<RightPanelTabsHandle>(null);
   const closeActiveRightPanelSurfaceStable = useStableCallback(() => {
     if (rightPanelTabsRef.current?.closeSelectedTabs()) return;
-    if (activeRightPanelSurface) closeRightPanelSurface(activeRightPanelSurface);
+    if (activeRightPanelSurface && activeRightPanelSurface.kind !== "diff") {
+      closeRightPanelSurface(activeRightPanelSurface);
+    }
   });
 
   useChatShortcuts({

@@ -719,7 +719,7 @@ export const make = Effect.gen(function* () {
         relativePath: input.relativePath,
       });
       const result = yield* lookup(input, target.absolutePath);
-      if (result !== "unavailable") return result;
+      if (result !== "unavailable" || input.prepareOnly) return result;
       return yield* findDeclaration(
         { ...input, relativePath: target.relativePath },
         workspaceEntries.searchContents,

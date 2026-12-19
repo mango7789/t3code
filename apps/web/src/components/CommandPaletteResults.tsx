@@ -249,7 +249,7 @@ function CommandPaletteResultContent({
         <>
           {item.titleLeadingContent}
           <span
-            className="truncate"
+            className={cn("truncate", item.current && "text-info-foreground")}
             dir={typeof title === "string" ? textDirection(title) : undefined}
           >
             {title}
@@ -267,14 +267,31 @@ function CommandPaletteResultContent({
   );
 }
 
+function CommandPaletteTimestamp({ timestamp }: { timestamp: string | undefined }) {
+  return timestamp ? (
+    <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">
+      {timestamp}
+    </span>
+  ) : null;
+}
+
 function DisabledCommandPaletteResultRow(props: {
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
 }) {
   return (
-    <div className="flex min-h-8 select-none items-center gap-2 rounded-sm px-2 py-1.5 text-base opacity-64 sm:min-h-7 sm:text-sm">
+    <div
+      aria-current={props.item.current || undefined}
+      className={cn(
+        "flex min-h-8 select-none items-center gap-2 px-2 py-1.5 text-base sm:min-h-7 sm:text-sm",
+        props.item.current
+          ? "rounded-lg bg-info/12 text-info-foreground dark:bg-info/20"
+          : "rounded-sm opacity-64",
+      )}
+    >
       {/* A disabled row's description says why; keep all of it. */}
       <CommandPaletteResultContent item={props.item} descriptionBelow />
       {props.item.titleTrailingContent}
+      <CommandPaletteTimestamp timestamp={props.item.timestamp} />
     </div>
   );
 }
@@ -295,6 +312,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
       {...(props.index === undefined ? {} : { index: props.index })}
       value={props.item.value}
       active={props.isActive}
+      aria-current={props.item.current || undefined}
       {...(props.item.kind === "action" && props.item.checked !== undefined
         ? { "aria-checked": props.item.checked }
         : {})}
@@ -317,6 +335,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
     >
       <CommandPaletteResultContent item={props.item} />
       {props.item.titleTrailingContent}
+      <CommandPaletteTimestamp timestamp={props.item.timestamp} />
       {props.item.kind === "action" && props.item.pin ? (
         <ProjectPinButton
           name={props.item.pin.name}
@@ -325,11 +344,6 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
           shortcutLabel={shortcutLabelForCommand(props.keybindings, "thread.pin")}
           active={props.isActive}
         />
-      ) : null}
-      {props.item.timestamp ? (
-        <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">
-          {props.item.timestamp}
-        </span>
       ) : null}
       {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}
       {props.item.kind === "submenu" ? (

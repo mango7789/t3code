@@ -136,6 +136,14 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "entry.ts", "export {};");
         yield* writeTextFile(cwd, "library.ts", "\nexport const answer = 42;");
+        yield* files.definition({
+          cwd,
+          relativePath: "entry.ts",
+          contents: "",
+          line: 0,
+          character: 0,
+          prepareOnly: true,
+        });
         const result = yield* files.definition({
           cwd,
           relativePath: "entry.ts",

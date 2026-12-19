@@ -1,5 +1,6 @@
 import { isLinkedThreadWorking, linkedThreadFailure } from "@t3tools/client-runtime/linked-thread";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import { Option } from "effect";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { EyeIcon, PlugIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
@@ -7,6 +8,10 @@ import { SubagentPaneHeader } from "./SideThreadPane";
 
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { type LinkedThreadSurface, linkedThreadTitle } from "../../linkedThreadSurface";
+import { orchestrationEnvironment } from "../../state/orchestration";
+import { threadEnvironment, useEnvironmentThread } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import type { TurnItemSource } from "./timelineRowContext";
 import { useEnvironment } from "../../state/environments";
 import {
   linkedThreadItemSource,
@@ -267,6 +272,71 @@ export function LinkedThread(props: {
   );
 }
 
+function ConnectedThreadPreview(props: {
+  readonly surface: LinkedThreadSurface;
+  readonly renderHeader: ((title: string) => ReactNode) | undefined;
+}) {
+  const { environmentId, threadId, label } = props.surface;
+  const gt = useGT();
+  const { data, status, error, history } = useEnvironmentThread(environmentId, threadId);
+  const loadEarlier = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    reportFailure: false,
+  });
+  const [source] = useState<TurnItemSource>(() => ({
+    detail: (input) => orchestrationEnvironment.turnItem({ environmentId, input }),
+    commandOutput: (input) => orchestrationEnvironment.v2.commandOutput({ environmentId, input }),
+  }));
+  const projection = Option.getOrNull(data);
+  const renderVisual = useStableCallback(() => (
+    <p className="chat-content-lane text-xs text-muted-foreground">
+      {gt`Open this thread on ${{ label }} to see this visual.`}
+    </p>
+  ));
+  return (
+    <div
+      data-chat-canvas
+      className="flex h-full min-h-0 flex-col [--chat-lane-inset-end:0px] [--chat-lane-inset-start:0px] [--chat-timeline-gutter:0px]"
+    >
+      {props.renderHeader?.(
+        projection?.thread.title || linkedThreadTitle(props.surface, gt`Thread on ${{ label }}`),
+      )}
+      {status === "deleted" || Option.isSome(error) ? (
+        <div role="alert" className="p-3 text-sm text-muted-foreground">
+          {Option.getOrNull(error) ?? gt`Thread no longer available`}
+        </div>
+      ) : projection === null ? (
+        <div className="m-auto">
+          <Spinner size="sm" />
+        </div>
+      ) : (
+        <ReadOnlyThreadTimeline
+          threadKey={`linked-${encodeURIComponent(props.surface.id)}`}
+          projection={projection}
+          historyControls={
+            history.hasMoreHistory
+              ? {
+                  hasMoreHistory: true,
+                  loading: history.loading,
+                  error: history.error,
+                  onLoadEarlier: () => {
+                    void loadEarlier({ environmentId, input: { threadId } });
+                  },
+                }
+              : undefined
+          }
+          turnItemSource={source}
+          attachmentUrls={noAttachmentUrls}
+          onImageExpand={ignore}
+          onFileOpen={ignore}
+          renderHtmlRender={renderVisual}
+        >
+          {() => null}
+        </ReadOnlyThreadTimeline>
+      )}
+    </div>
+  );
+}
+
 /** A linked environment's thread as a right panel tab. Key it by its surface id. */
 export function LinkedThreadPane(props: {
   /** The thread whose panel shows the tab. */
@@ -296,6 +366,12 @@ export function LinkedThreadPane(props: {
           />
         )
       : undefined;
+  const connected = useEnvironment(props.surface.environmentId)?.connection.phase === "connected";
+  if (connected) {
+    return props.visible ? (
+      <ConnectedThreadPreview surface={props.surface} renderHeader={renderHeader} />
+    ) : null;
+  }
   return (
     <LinkedThread
       panelRef={props.panelRef}

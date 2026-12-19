@@ -90,20 +90,19 @@ function usePickerThreads(
       return [];
     }
     const active = thread.environmentId === current.environmentId && thread.id === current.threadId;
-    if (active && !pendingCompletion && !project) return [];
     const ref = scopeThreadRef(thread.environmentId, thread.id);
     const key = scopedThreadKey(ref);
     const lastVisitedAt =
       active && pendingCompletion
         ? thread.createdAt
         : resolveThreadLastVisitedAt(thread.lastVisitedAt, visits[key]);
-    const unread =
-      (active && pendingCompletion) ||
-      hasUnseenCompletion({
-        latestRun: thread.latestRun,
-        source: thread.source,
-        lastVisitedAt,
-      });
+    const unread = active
+      ? pendingCompletion
+      : hasUnseenCompletion({
+          latestRun: thread.latestRun,
+          source: thread.source,
+          lastVisitedAt,
+        });
     return [{ ref, thread, key, unread, lastVisitedAt }];
   });
 }
@@ -240,24 +239,37 @@ export function ThreadPicker({
       ];
     })
     .sort((a, b) => b.timestamp - a.timestamp || a.key.localeCompare(b.key));
+  const currentKey = scopedThreadKey(current);
+  const limit = Math.max(60, rows.findLastIndex((row) => row.unread) + 1);
   const visibleRows = project
     ? rows
-    : rows.slice(0, Math.max(60, rows.findLastIndex((row) => row.unread) + 1));
-  const currentKey = scopedThreadKey(current);
+    : rows.filter((row, index) => index < limit || row.key === currentKey);
   const items: CommandPaletteActionItem[] = visibleRows.map((row) => ({
     kind: "action",
     value: row.key,
+    current: row.key === currentKey,
+    disabled: row.key === currentKey && !project && !pendingCompletion && visibleRows.length > 1,
     title: row.title,
-    titleTrailingContent: row.badge ? (
-      <span
-        className={cn(
-          "shrink-0 rounded-full bg-current/10 px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap",
-          row.badge.className,
-        )}
-      >
-        {row.badge.label}
-      </span>
-    ) : null,
+    titleTrailingContent: (
+      <>
+        {!project && row.key === currentKey ? (
+          <CheckIcon
+            className="size-4 shrink-0 text-info-foreground"
+            aria-label={gt`Current thread`}
+          />
+        ) : null}
+        {row.badge ? (
+          <span
+            className={cn(
+              "shrink-0 rounded-full bg-current/10 px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap",
+              row.badge.className,
+            )}
+          >
+            {row.badge.label}
+          </span>
+        ) : null}
+      </>
+    ),
     ...(project ? {} : { description: row.details, descriptionBelow: true }),
     searchTerms: [row.title, row.details],
     icon: project ? (
@@ -278,6 +290,7 @@ export function ThreadPicker({
       });
     },
   }));
+  const itemValues = items.filter((item) => !item.disabled).map((item) => item.value);
   const label = project?.label ?? gt`Recent threads`;
   const groups = items.length ? [{ value: "threads", label, items }] : [];
   return (
@@ -308,7 +321,7 @@ export function ThreadPicker({
           autoHighlight="always"
           inputProps={{ placeholder: gt`Search threads` }}
           mode="none"
-          items={items.map((item) => item.value)}
+          items={itemValues}
           value={query}
           onValueChange={(value) => {
             setQuery(value);
@@ -322,7 +335,9 @@ export function ThreadPicker({
             keybindings={keybindings}
             isActionsOnly={false}
             highlightedItemValue={
-              items.some((item) => item.value === highlight) ? highlight : (items[0]?.value ?? null)
+              highlight !== null && itemValues.includes(highlight)
+                ? highlight
+                : (itemValues[0] ?? null)
             }
             onExecuteItem={(item) => {
               if (item.kind === "action") {

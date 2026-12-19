@@ -14,6 +14,7 @@ import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import type { useNavigate } from "@tanstack/react-router";
 
 import { getClientSettings } from "../hooks/useSettings";
+import { buildThreadRouteParams } from "../threadRoutes";
 import { linkedThreadRouteParams } from "../linkedThreadSurface";
 import { isElementOfAnyWindow } from "./ownerWindow";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
@@ -106,6 +107,7 @@ export function openSideThread(input: {
 export function openLinkedThreadRead(input: {
   readonly panelRef: ScopedThreadRef | null;
   readonly target: LinkedThreadTarget;
+  readonly direct?: boolean;
   readonly intent: SideThreadOpenIntent;
   readonly navigate: ReturnType<typeof useNavigate>;
 }) {
@@ -117,6 +119,13 @@ export function openLinkedThreadRead(input: {
   });
   if (place === "panel" && panelRef !== null) {
     useRightPanelStore.getState().openLinkedThread(panelRef, target);
+    return;
+  }
+  if (input.direct) {
+    void input.navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(target.environmentId, target.threadId)),
+    });
     return;
   }
   void input.navigate({

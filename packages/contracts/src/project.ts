@@ -483,6 +483,7 @@ export const ProjectDefinitionInput = Schema.Struct({
   contents: Schema.String.check(Schema.isMaxLength(1024 * 1024)),
   line: NonNegativeInt,
   character: NonNegativeInt,
+  prepareOnly: Schema.optional(Schema.Literal(true)),
 });
 export type ProjectDefinitionInput = typeof ProjectDefinitionInput.Type;
 

@@ -530,8 +530,6 @@ function SubagentTimelineLink(props: {
     : threadId !== null
       ? (intent: SideThreadOpenIntent) => props.onOpenThread(threadId, undefined, intent)
       : (remoteOpener?.open ?? null);
-  // A task on a connected linked environment opens there, on the main screen only.
-  const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
   const requests = use(TimelineRowCtx)?.subagentRequests;
@@ -575,13 +573,10 @@ function SubagentTimelineLink(props: {
               aria-label={open && !action ? `${gt`Open subagent`}: ${props.title}` : undefined}
               aria-description={statusLabel}
               {...(open
-                ? trigger(
-                    (intent) => {
-                      onOpen();
-                      open(intent);
-                    },
-                    { panel },
-                  )
+                ? trigger((intent) => {
+                    onOpen();
+                    open(intent);
+                  })
                 : { render: <div /> })}
             />
           }
@@ -697,7 +692,7 @@ function SubagentTimelineLink(props: {
             <WorkLogButton
               {...row}
               aria-label={gt`Open ${{ title: props.title }}`}
-              {...trigger(open, { panel })}
+              {...trigger(open)}
             />
           )
         }

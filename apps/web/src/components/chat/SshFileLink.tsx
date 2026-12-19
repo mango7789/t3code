@@ -32,13 +32,7 @@ export function SshFileLink({
         const path = meta.filePath.split("/").map(encodeURIComponent).join("/");
         useRightPanelStore
           .getState()
-          .openFile(
-            link.threadRef,
-            `ssh://${result.host}${path}`,
-            meta.line,
-            "preview",
-            result.text,
-          );
+          .openFile(link.threadRef, `ssh://${result.host}${path}`, meta.line, "kept", result.text);
         setPreview(null);
         return;
       }

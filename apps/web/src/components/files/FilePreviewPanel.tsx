@@ -1883,6 +1883,36 @@ function FilePreviewPanelContent({
     if (!definitionKey || !definitionHost.current) return;
     return bindDefinitionLinks(definitionHost.current, navigateToDefinition);
   }, [definitionKey, navigateToDefinition]);
+  const local = useAtomValue(clientHostEnvironmentAtom(environmentId));
+  const prepareDefinition = useEffectEvent(findDefinition);
+  const preparePath =
+    local &&
+    definitionKey &&
+    file.data &&
+    relativePath &&
+    definitionLanguage(relativePath) === "typescript"
+      ? relativePath
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- start the bundled TS service only after a visible file stays open
+  useEffect(() => {
+    if (!preparePath) return;
+    const timer = setTimeout(() => {
+      const host = definitionHost.current;
+      if (!host || host.ownerDocument.hidden || !host.getClientRects().length) return;
+      void prepareDefinition({
+        environmentId,
+        input: {
+          cwd,
+          relativePath: preparePath,
+          contents: "",
+          line: 0,
+          character: 0,
+          prepareOnly: true,
+        },
+      });
+    }, 900);
+    return () => clearTimeout(timer);
+  }, [preparePath, environmentId, cwd]);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;

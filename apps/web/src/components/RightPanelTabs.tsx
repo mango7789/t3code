@@ -72,6 +72,7 @@ import {
   useState,
 } from "react";
 
+import { dispatchCommandPalette, isCommandPaletteMounted } from "~/commandPaletteStore";
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
@@ -986,6 +987,10 @@ function SortableTabList(props: {
   );
 }
 
+const ACTIVE_TAB_CLASS =
+  "bg-primary/15 text-foreground after:pointer-events-none after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-primary dark:bg-primary/25";
+const INACTIVE_TAB_CLASS = "text-muted-foreground hover:bg-accent/60 hover:text-foreground";
+
 interface RightPanelTabHandlers {
   onKeepFile: (relativePath: string) => void;
   onActivate: (surface: RightPanelSurface, extendSelection: boolean) => void;
@@ -1186,11 +1191,9 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-40 @max-md/panel-tabs:max-w-22 shrink-0 items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-40 @max-md/panel-tabs:max-w-28 shrink-0 items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
-        props.active
-          ? "bg-accent text-foreground"
-          : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+        props.active ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
         props.selected &&
           "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",
         props.selected &&
@@ -1224,8 +1227,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       { id: "terminal", label: gt`Terminal`, Icon: TerminalSquare, available: false },
     ] as const
   ).filter(({ id, available }) => available || openGroups.has(id));
+  const diffTab = props.surfaces.find((surface) => surface.kind === "diff");
+  const showDiffTab = activeGroup === "files" && (props.diffAvailable || diffTab !== undefined);
   const visibleTabs = props.surfaces.filter(
-    (surface) => surface.kind !== "files" && rightPanelGroup(surface.kind) === activeGroup,
+    (surface) =>
+      surface.kind !== "files" &&
+      surface.kind !== "diff" &&
+      rightPanelGroup(surface.kind) === activeGroup,
   );
   const switchGroup = (id: ReturnType<typeof rightPanelGroup>) => {
     if (id === activeGroup) {
@@ -1392,6 +1400,41 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
   // The panel's own window: a thread pop-out's panel must not take the main window's keys.
   const view = useOwnerWindow();
+  const primaryAction = (() => {
+    if (activeGroup === "browser" && props.browserAvailable) {
+      return { label: gt`Open browser`, onClick: props.onAddBrowser };
+    }
+    if (activeGroup === "files" && props.filesAvailable) {
+      return {
+        label: gt`Open file`,
+        onClick: () => {
+          if (view === window && isCommandPaletteMounted()) {
+            dispatchCommandPalette({ _tag: "ToggleMode", mode: "files" });
+          } else {
+            props.onAddFiles();
+          }
+        },
+      };
+    }
+    if (
+      activeGroup === "threads" &&
+      props.sideChatAvailable &&
+      !props.sideChatDisabledReason &&
+      props.onAddSideChat
+    ) {
+      return { label: gt`New side chat`, onClick: props.onAddSideChat };
+    }
+    return null;
+  })();
+  const openNewSurface = (focusTrigger: boolean) => {
+    if (addSurfaceMenuOpen) return;
+    if (primaryAction) {
+      primaryAction.onClick();
+      return;
+    }
+    if (focusTrigger) addSurfaceTriggerRef.current?.focus();
+    setAddSurfaceMenuOpen(true);
+  };
   const addSurfaceMenuBlocked = () =>
     !addSurfaceMenuOpen && view.document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS) !== null;
   const onNewSurfaceKeyDown = useEffectEvent((event: KeyboardEvent) => {
@@ -1406,15 +1449,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (addSurfaceMenuBlocked()) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat && !addSurfaceMenuOpen) {
-      addSurfaceTriggerRef.current?.focus();
-      setAddSurfaceMenuOpen(true);
-    }
+    if (!event.repeat) openNewSurface(true);
   });
   // Forwarded from a focused browser page. Focusing the trigger here would let ChatView's
   // window-focus handler see a plain button and refocus the composer, closing the menu.
   const onMenuAction = useEffectEvent((action: string) => {
-    if (action === "rightPanel.new" && !addSurfaceMenuBlocked()) setAddSurfaceMenuOpen(true);
+    if (action === "rightPanel.new" && !addSurfaceMenuBlocked()) openNewSurface(false);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes document keydown and the desktop menu action (forwarded from a focused browser page) for the new surface shortcut while the panel is open and can add a surface
   useEffect(() => {
@@ -1563,7 +1603,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   };
   const onActivateTab = useStableCallback(
     (surface: RightPanelSurface, extendSelection: boolean) => {
-      if (extendSelection && focusedSurface && focusedSurface.kind !== "files") {
+      if (
+        extendSelection &&
+        focusedSurface &&
+        focusedSurface.kind !== "files" &&
+        focusedSurface.kind !== "diff"
+      ) {
         setSelection(
           surface.id === focusedSurface.id
             ? null
@@ -1712,6 +1757,21 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             <span aria-hidden className="ml-1.5 h-4 w-px bg-border" />
           </div>
         ) : null}
+        {showDiffTab ? (
+          <button
+            type="button"
+            aria-pressed={focusedSurface?.kind === "diff"}
+            data-active-tab={focusedSurface?.kind === "diff"}
+            className={cn(
+              "relative flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs [-webkit-app-region:no-drag]",
+              focusedSurface?.kind === "diff" ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
+            )}
+            onClick={() => (diffTab ? props.onActivate(diffTab) : props.onAddDiff())}
+          >
+            <FileDiff className="size-3.5" />
+            {gt`Diff`}
+          </button>
+        ) : null}
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-initial items-center gap-1">
           <ScrollArea
             radius="none"
@@ -1836,6 +1896,22 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         <div className="mr-auto flex shrink-0 [-webkit-app-region:no-drag]">
           {props.open !== false && canAddSurface ? (
             <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
+              {primaryAction ? (
+                <SharedTooltipTrigger
+                  render={
+                    <Button
+                      aria-label={primaryAction.label}
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      onClick={primaryAction.onClick}
+                    />
+                  }
+                  label={primaryAction.label}
+                  side="bottom"
+                >
+                  <Plus className="size-3.5" />
+                </SharedTooltipTrigger>
+              ) : null}
               <SharedTooltipTrigger
                 render={
                   <MenuTrigger
@@ -1851,14 +1927,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                   />
                 }
                 label={
-                  addSurfaceShortcutLabel
+                  !primaryAction && addSurfaceShortcutLabel
                     ? gt`Add panel surface (${{ shortcut: addSurfaceShortcutLabel }})`
                     : gt`Add panel surface`
                 }
                 side="bottom"
                 disabled={addSurfaceMenuOpen}
               >
-                <Plus className="size-3.5" />
+                {primaryAction ? <ChevronDown className="size-3" /> : <Plus className="size-3.5" />}
               </SharedTooltipTrigger>
               <MenuPopup
                 align="start"

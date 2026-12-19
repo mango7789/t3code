@@ -284,6 +284,7 @@ function CommandItem({
         active !== undefined &&
           "cursor-pointer hover:bg-transparent hover:text-inherit data-highlighted:bg-transparent data-highlighted:text-inherit data-selected:bg-transparent data-selected:text-inherit [&[data-highlighted][data-selected]]:bg-transparent [&[data-highlighted][data-selected]]:text-inherit",
         active && "bg-accent! text-accent-foreground!",
+        props["aria-current"] && "bg-info/12! text-info-foreground! dark:bg-info/20!",
         className,
       )}
       data-active={active || undefined}

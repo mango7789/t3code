@@ -211,3 +211,29 @@ it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm
     expect(panel().surfaces).toHaveLength(1);
   },
 );
+
+it("reads a directly connected remote child beside its parent and opens it in main on modifier click", async () => {
+  const { registry } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  const link = scopeThreadRef(EnvironmentId.make("remote"), ThreadId.make("older-thread"));
+  state.remote = { title: "Remote child", delegatedFrom: HERE };
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <MarkdownThreadLink
+        environmentId={HERE.environmentId}
+        threadRef={HERE}
+        link={link}
+        label={null}
+      />
+    </RegistryContext>,
+  );
+  const chip = screen.getByRole("button", { name: "Thread, Remote child" });
+  await chip.click();
+  await chip.click();
+  expect(panel().surfaces).toMatchObject([{ kind: "linked-thread", ...link }]);
+  expect(screen.router?.state.location.pathname).toBe("/");
+  await chip.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
+  await vi.waitFor(() =>
+    expect(screen.router?.state.location.pathname).toBe("/remote/older-thread"),
+  );
+});

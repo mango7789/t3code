@@ -102,6 +102,10 @@ describe("FileBrowserPanel", () => {
     // The selection stays put, so reopening the selected file must not depend on a selection change.
     row.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
+    expect(onOpenFile.mock.calls).toEqual([
+      ["README.md", "kept"],
+      ["README.md", "kept"],
+    ]);
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {

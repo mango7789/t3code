@@ -74,7 +74,11 @@ function startTypeScript(cwd: string) {
       return closed;
     },
     async definition(input: ProjectDefinitionInput, file: string): Promise<Location[]> {
-      send("open", { file, fileContent: input.contents, projectRootPath: cwd });
+      send("open", {
+        file,
+        ...(input.prepareOnly ? {} : { fileContent: input.contents }),
+        projectRootPath: cwd,
+      });
       try {
         const request = seq + 1;
         const { promise, resolve, reject } = Promise.withResolvers<Location[]>();
@@ -82,6 +86,7 @@ function startTypeScript(cwd: string) {
         const receive = (message: ts.server.protocol.DefinitionResponse) => {
           if (message.type !== "response" || message.request_seq !== request) return;
           if (!message.success) return failed();
+          if (input.prepareOnly) return resolve([]);
           resolve(
             (message.body ?? []).map((span) => ({
               uri: NodeURL.pathToFileURL(span.file).href,
@@ -93,7 +98,8 @@ function startTypeScript(cwd: string) {
         child.once("exit", failed);
         child.once("error", failed);
         try {
-          send("definition", { file, line: input.line + 1, offset: input.character + 1 });
+          if (input.prepareOnly) send("projectInfo", { file, needFileNameList: false });
+          else send("definition", { file, line: input.line + 1, offset: input.character + 1 });
           return await promise;
         } finally {
           child.off("message", receive);
@@ -210,6 +216,9 @@ export const makeDefinitionLookup = Effect.gen(function* () {
     return (input: ProjectDefinitionInput, absolutePath: string) =>
       Effect.tryPromise({
         try: async (signal): Promise<ProjectDefinitionResult> => {
+          // A preview must never evict another workspace or start a system language server.
+          if (input.prepareOnly && (language !== "typescript" || (server && !server.closed)))
+            return "notFound";
           clearTimeout(idle);
           if (!server || server.closed || server.cwd !== input.cwd) {
             dispose();

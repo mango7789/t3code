@@ -25,11 +25,7 @@ import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
-/**
- * How a click opens a thread `panelRef` says is on a linked environment: in place when this client
- * is connected there, else read-only through `panelRef`'s environment, in its right panel or on
- * the main screen as the click asks. A saved environment whose link is gone opens in place.
- */
+/** A remote child can be read beside its parent, even when this client connects directly. */
 export function useLinkedThreadOpener(
   panelRef: ScopedThreadRef,
   thread:
@@ -62,27 +58,20 @@ export function useLinkedThreadOpener(
   const mode = resolved === "direct" ? "direct" : "linked";
   return {
     mode,
-    open: (intent) => {
-      if (mode === "linked") {
-        openLinkedThreadRead({
-          panelRef,
-          target: {
-            viaEnvironmentId,
-            environmentId: thread.environmentId,
-            threadId: thread.threadId,
-            label: own?.label ?? thread.label,
-            title,
-          },
-          intent,
-          navigate,
-        });
-        return;
-      }
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.threadId)),
-      });
-    },
+    open: (intent) =>
+      openLinkedThreadRead({
+        panelRef,
+        target: {
+          viaEnvironmentId,
+          environmentId: thread.environmentId,
+          threadId: thread.threadId,
+          label: own?.label ?? thread.label,
+          title,
+        },
+        direct: mode === "direct",
+        intent,
+        navigate,
+      }),
   };
 }
 

@@ -645,7 +645,6 @@ const withoutSurfaces = (
   }
   return {
     ...current,
-    isOpen: surfaces.length > 0 && current.isOpen,
     surfaces,
     activeSurfaceId,
   };
@@ -1382,7 +1381,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           closeAction(state, scopedThreadKey(ref), (current) =>
             current.surfaces.length === 0
               ? current
-              : { ...current, isOpen: false, surfaces: [], activeSurfaceId: null },
+              : { ...current, surfaces: [], activeSurfaceId: null },
           ),
         ),
       moveSurface: (ref, surfaceId, toIndex) =>
@@ -1455,14 +1454,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             surfaces.find(
               (surface) => surface.kind === "preview" && surface.resourceId === openerTabId,
             ) ?? surfaces.find((surface) => surface.kind === "preview");
-          // A closed session tab was the last surface: hide the panel rather than leave it on
-          // the empty picker, as a user close would. A dropped `browser:new` placeholder does not count.
-          const closedLastSessionTab =
-            surfaces.length === 0 &&
-            current.surfaces.some((surface) => surface.kind === "preview" && surface.resourceId);
           return {
             ...current,
-            isOpen: closedLastSessionTab ? false : current.isOpen,
             surfaces,
             activeSurfaceId: activeStillExists
               ? current.activeSurfaceId
@@ -1489,7 +1482,6 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           );
           return {
             ...current,
-            isOpen: surfaces.length > 0 ? current.isOpen : false,
             surfaces,
             activeSurfaceId: activeStillExists
               ? current.activeSurfaceId

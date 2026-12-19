@@ -112,7 +112,7 @@ export default function SshFilePanel({
         ? surface.relativePath
         : `ssh://${host}${path.split("/").map(encodeURIComponent).join("/")}`,
       same ? (surface.revealLine ?? undefined) : undefined,
-      same ? surface.tabMode : "preview",
+      "kept",
       result.text,
     );
   };
