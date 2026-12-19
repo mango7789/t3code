@@ -20,7 +20,7 @@ function symbolAt(event: MouseEvent) {
   range.setStart(row, 0);
   range.setEnd(caret.offsetNode, 0);
   const offset = range.toString().length;
-  for (const match of text.matchAll(/[\p{ID_Start}_][\p{ID_Continue}]*/gu)) {
+  for (const match of text.matchAll(/[\p{ID_Start}_$][\p{ID_Continue}$]*/gu)) {
     if (match.index > caret.offset) break;
     const end = match.index + match[0].length;
     if (end < caret.offset) continue;

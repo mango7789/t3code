@@ -24,8 +24,6 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "mark-unread"
-  | "organize"
-  | "hand-off"
   | "share-guest"
   | "move-workspace"
   | "continue-elsewhere"
@@ -34,54 +32,30 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | "reveal-in-folder"
   | "archive"
   | "delete";
 
 /** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
 export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
 
-export type DraftActionMenuId =
-  | "copy"
-  | "copy-path"
-  | "copy-branch"
-  | "project-settings"
-  | "discard";
+export type DraftActionMenuId = "reveal-in-folder" | "project-settings" | "discard";
+
+function finderMenuItems(canReveal: boolean, resolve: MessageResolver) {
+  return canReveal
+    ? [{ id: "reveal-in-folder" as const, label: resolve(msg("Reveal in Finder")) }]
+    : [];
+}
 
 export function buildDraftActionMenuItems(
   options: {
-    readonly hasPath: boolean;
-    readonly hasBranch: boolean;
+    readonly canReveal: boolean;
     readonly hasProject: boolean;
   },
   resolve: MessageResolver = mSource,
 ): ReadonlyArray<ContextMenuItem<DraftActionMenuId>> {
   return [
-    {
-      id: "copy",
-      label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
-      icon: "copy",
-      disabled: !options.hasPath && !options.hasBranch,
-      children: [
-        ...(options.hasPath
-          ? [
-              {
-                id: "copy-path" as const,
-                label: resolve(msg({ context: "copy the file path" })`Path`),
-                icon: "folder",
-              },
-            ]
-          : []),
-        ...(options.hasBranch
-          ? [
-              {
-                id: "copy-branch" as const,
-                label: resolve(msg({ context: "copy the git branch name" })`Branch`),
-                icon: "git-branch",
-              },
-            ]
-          : []),
-      ],
-    },
+    ...finderMenuItems(options.canReveal, resolve),
     ...(options.hasProject
       ? [
           {
@@ -150,22 +124,27 @@ export interface ThreadActionMenuState {
  */
 export type SidebarThreadMenuState = Omit<
   ThreadActionMenuState,
-  "canFind" | "autoSettleEnabled" | "groups" | "supports"
+  | "branch"
+  | "canFind"
+  | "autoSettleEnabled"
+  | "groups"
+  | "supports"
+  | "canContinueElsewhere"
+  | "canSnoozeNow"
+  | "snoozePresets"
 > & {
   readonly supports: Omit<ThreadActionMenuState["supports"], "autoSettleOptOut">;
   /** Delete asks first only while the confirm setting is on, so only then does it read Delete…. */
   readonly confirmsDelete: boolean;
+  readonly canReveal: boolean;
 };
 
 /**
- * Local navigation, read markers, and copying remain available to read-only clients. Organize and
- * Hand off are only submenus; their children decide.
+ * Local navigation, read markers, and copying remain available to read-only clients.
  */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
-    "organize",
-    "hand-off",
     "popout",
     "new-thread-on-branch",
     "project-settings",
@@ -324,15 +303,6 @@ export function joinMenuGroups<T extends string>(
     );
 }
 
-/** A submenu, or its only entry shown directly so a single choice needs no extra step. */
-function submenuOrSingle(
-  item: ContextMenuItem<ThreadActionMenuId>,
-  children: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
-): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
-  if (children.length <= 1) return children;
-  return [{ ...item, children }];
-}
-
 /** Without the operate scope, disable what needs it. A submenu is disabled when all its entries are. */
 function lockForReadOnly(
   items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -359,7 +329,7 @@ function lockForReadOnly(
 }
 
 /**
- * The sidebar row menu: text only, in four groups (status, edit and organize, transfer and copy,
+ * The sidebar row menu has four groups (status, edit and organize, share and copy,
  * remove). Header-only actions such as New thread on branch and Auto-settle stay in the thread
  * header and command palette, and project settings and filters stay in the project controls.
  */
@@ -378,32 +348,20 @@ export function buildSidebarThreadMenuItems(
             : { id: "pin" as const, label: resolve(msg({ context: "verb, pin the thread" })`Pin`) },
         ]
       : []),
-    ...(state.supports.snooze
+    ...(state.supports.snooze && state.isSnoozed
       ? [
-          state.isSnoozed
-            ? {
-                id: "unsnooze" as const,
-                label: resolve(msg({ context: "verb, wake a snoozed thread" })`Wake`),
-              }
-            : {
-                id: "snooze" as const,
-                label: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
-                disabled: !state.canSnoozeNow,
-                children: snoozeChildren(state.snoozePresets, resolve),
-              },
+          {
+            id: "unsnooze" as const,
+            label: resolve(msg({ context: "verb, wake a snoozed thread" })`Wake`),
+          },
         ]
       : []),
-    ...(state.supports.settlement
+    ...(state.supports.settlement && state.isSettled
       ? [
-          state.isSettled
-            ? {
-                id: "unsettle" as const,
-                label: resolve(msg({ context: "verb, un-settle the thread" })`Un-settle`),
-              }
-            : {
-                id: "settle" as const,
-                label: resolve(msg({ context: "verb, settle the thread" })`Settle`),
-              },
+          {
+            id: "unsettle" as const,
+            label: resolve(msg({ context: "verb, un-settle the thread" })`Un-settle`),
+          },
         ]
       : []),
     ...(state.hasCompletedRun && !state.isRunning
@@ -441,21 +399,6 @@ export function buildSidebarThreadMenuItems(
         ]
       : []),
   ];
-  const handOff: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
-    ...(state.canContinueElsewhere
-      ? [
-          {
-            id: "continue-elsewhere" as const,
-            label: resolve(msg("Continue on another machine…")),
-            // A move waits for nothing: the server refuses one while a turn runs.
-            disabled: state.isRunning,
-          },
-        ]
-      : []),
-    ...(state.canShareWithGuest
-      ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest…")) }]
-      : []),
-  ];
   const groupedItems = joinMenuGroups([
     status,
     [
@@ -475,13 +418,7 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
-      ...submenuOrSingle(
-        {
-          id: "organize",
-          label: resolve(msg({ context: "submenu, organize the thread" })`Organize`),
-        },
-        organize,
-      ),
+      ...organize,
     ],
     [
       ...(state.canPopout
@@ -494,28 +431,17 @@ export function buildSidebarThreadMenuItems(
             },
           ]
         : []),
-      ...submenuOrSingle(
-        {
-          id: "hand-off",
-          label: resolve(msg({ context: "submenu, move or share the thread" })`Hand off`),
-        },
-        handOff,
-      ),
+      ...(state.canShareWithGuest
+        ? [{ id: "share-guest" as const, label: resolve(msg("Share with guest…")) }]
+        : []),
       { id: "copy-thread", label: resolve(msg("Copy link")) },
-      {
-        id: "copy",
-        label: resolve(msg({ context: "submenu of other things to copy" })`Copy other`),
-        children: copyChildren(state.branch, resolve).map(({ icon: _icon, ...child }) => child),
-      },
+      { id: "copy-thread-id", label: resolve(msg("Copy ID")) },
+      ...finderMenuItems(state.canReveal, resolve),
     ],
     [
       {
-        id: "archive",
-        label: resolve(msg({ context: "verb, archive the thread" })`Archive`),
-        disabled: state.isRunning,
-      },
-      {
         id: "delete",
+        icon: "trash",
         label: state.confirmsDelete
           ? resolve(msg({ context: "verb, delete the thread" })`Delete…`)
           : resolve(msg({ context: "verb, delete the thread" })`Delete`),

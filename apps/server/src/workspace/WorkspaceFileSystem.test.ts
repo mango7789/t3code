@@ -129,6 +129,44 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
     );
   });
 
+  describe("definition", () => {
+    it.effect("resolves a TypeScript import from the current draft", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "entry.ts", "export {};");
+        yield* writeTextFile(cwd, "library.ts", "\nexport const answer = 42;");
+        const result = yield* files.definition({
+          cwd,
+          relativePath: "entry.ts",
+          contents: 'import { answer } from "./library";',
+          line: 0,
+          character: 9,
+        });
+        expect(result).toEqual({ relativePath: "library.ts", line: 2 });
+      }),
+    );
+    it.effect("refuses ambiguous declarations without a language server", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        yield* writeTextFile(cwd, "Main.kt", "fun main() = render()");
+        yield* writeTextFile(cwd, "Page.kt", "\nfun render() = 1");
+        const input = {
+          cwd,
+          relativePath: "Main.kt",
+          contents: "fun main() = render()",
+          line: 0,
+          character: 13,
+        };
+        expect(yield* files.definition(input)).toEqual({ relativePath: "Page.kt", line: 2 });
+        expect(
+          yield* files.definition({ ...input, contents: input.contents + "\nfun render() = 2" }),
+        ).toBe("notFound");
+      }),
+    );
+  });
+
   describe("readFile", () => {
     it.effect("reads UTF-8 files relative to the workspace root", () =>
       Effect.gen(function* () {

@@ -1,8 +1,10 @@
-import { FileIcon, FolderIcon } from "lucide-react";
+import { FileIcon } from "lucide-react";
 import { memo } from "react";
 
 import { ensurePierreIconSprite, resolvePierreIconForEntry } from "../../pierre-icons";
 import { cn } from "~/lib/utils";
+import { MaterialIcon } from "../files/MaterialEntryIcon";
+import { materialEntryIcon } from "../files/materialIcons";
 
 const ICON_COLORS: Record<string, readonly [light: string, dark: string]> = {
   astro: ["#a631be", "#d568ea"],
@@ -69,14 +71,14 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   theme: "light" | "dark";
   className?: string;
 }) {
-  const icon = resolvePierreIconForEntry(props.pathValue, props.kind, props.mimeType);
+  const material = materialEntryIcon(props.pathValue, props.kind);
+  if (material !== "file") {
+    return <MaterialIcon icon={material} theme={props.theme} className={props.className} />;
+  }
 
+  const icon = resolvePierreIconForEntry(props.pathValue, props.kind, props.mimeType);
   if (!icon) {
-    return props.kind === "directory" ? (
-      <FolderIcon className={cn("size-4 text-icon-muted", props.className)} />
-    ) : (
-      <FileIcon className={cn("size-4 text-icon-muted", props.className)} />
-    );
+    return <FileIcon className={cn("size-4 text-icon-muted", props.className)} />;
   }
 
   const colors = ICON_COLORS[icon.token ?? "default"] ?? ICON_COLORS.default;

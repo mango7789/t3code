@@ -4,6 +4,9 @@ import { Children, memo, useState, type ReactNode } from "react";
 
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
+import feishuIcon from "../../assets/feishu.ico?url";
+import { AppleIcon, ClaudeAI, GeminiIcon, GoogleIcon, OpenAI, VisualStudioCode } from "../Icons";
+import { isFeishuHost } from "./externalLinkContextMenu";
 import { cn } from "../../lib/utils";
 import { sourceControlIcon } from "../../sourceControlPresentation";
 
@@ -12,7 +15,33 @@ const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-ali
 
 const failedFaviconHosts = new Set<string>();
 
-function sourceControlHostIcon(host: string): ReactNode {
+const siteIcons = new Map([
+  ["apple.com", AppleIcon],
+  ["developer.apple.com", AppleIcon],
+  ["support.apple.com", AppleIcon],
+  ["chatgpt.com", OpenAI],
+  ["openai.com", OpenAI],
+  ["platform.openai.com", OpenAI],
+  ["developers.openai.com", OpenAI],
+  ["claude.ai", ClaudeAI],
+  ["claude.com", ClaudeAI],
+  ["anthropic.com", ClaudeAI],
+  ["docs.anthropic.com", ClaudeAI],
+  ["code.claude.com", ClaudeAI],
+  ["gemini.google.com", GeminiIcon],
+  ["aistudio.google.com", GeminiIcon],
+  ["google.com", GoogleIcon],
+  ["code.visualstudio.com", VisualStudioCode],
+]);
+
+function siteIcon(host: string): ReactNode {
+  if (isFeishuHost(host)) {
+    return (
+      <img src={feishuIcon} alt="" draggable={false} className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
+    );
+  }
+  const Brand = siteIcons.get(host.replace(/^www\./, ""));
+  if (Brand) return <Brand className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />;
   const definition = sourceControlClients.findByPublicDomain(host);
   if (definition === undefined) return null;
   const Icon = sourceControlIcon(definition);
@@ -21,7 +50,7 @@ function sourceControlHostIcon(host: string): ReactNode {
 
 const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: string }) {
   const [failedHost, setFailedHost] = useState<string | null>(null);
-  const brandIcon = sourceControlHostIcon(host);
+  const brandIcon = siteIcon(host);
   const faviconUrl = brandIcon ? null : faviconUrlForOrigin(`https://${host}`);
   return (
     <span className="ms-[0.25em] me-[0.2em]" aria-hidden>

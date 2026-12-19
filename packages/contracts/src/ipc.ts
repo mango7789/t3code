@@ -22,7 +22,11 @@ import type {
   DesktopAppActivationResponse,
 } from "./desktopAppActivation.ts";
 
+const ContextMenuEditRole = Schema.Literals(["cut", "copy", "paste", "selectAll"]);
+
 export interface ContextMenuItem<T extends string = string> {
+  /** Desktop native editing command, handled by the focused responder. */
+  editRole?: typeof ContextMenuEditRole.Type;
   id: T;
   label: string;
   detail?: string;
@@ -42,6 +46,7 @@ export type QuitShortcutHintEvent =
   | { readonly state: "up" };
 
 export interface ContextMenuItemSchemaType {
+  readonly editRole?: typeof ContextMenuEditRole.Type;
   readonly id: string;
   readonly label: string;
   readonly detail?: string;
@@ -56,6 +61,7 @@ export interface ContextMenuItemSchemaType {
 }
 
 export const ContextMenuItemSchema: Schema.Codec<ContextMenuItemSchemaType> = Schema.Struct({
+  editRole: Schema.optionalKey(ContextMenuEditRole),
   id: Schema.String,
   label: Schema.String,
   detail: Schema.optionalKey(Schema.String),
@@ -1100,6 +1106,14 @@ export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
   data: Schema.Uint8Array,
 });
 
+export const DesktopLegacyOfficeInputSchema = Schema.Struct({
+  kind: Schema.Literals(["doc", "xls", "ppt"]),
+  data: Schema.Uint8Array.check(Schema.isMaxLength(50 * 1024 * 1024)),
+});
+
+export const DesktopLegacyOfficePreviewSchema = Schema.Record(Schema.String, Schema.String);
+export type DesktopLegacyOfficePreview = typeof DesktopLegacyOfficePreviewSchema.Type;
+
 export const DesktopMediaReadSchema = Schema.Struct({
   status: Schema.Number,
   mimeType: Schema.String,
@@ -1268,6 +1282,9 @@ export interface DesktopBridge {
   startFileDrag: (input: { environmentId: EnvironmentId; path: string }) => Promise<boolean>;
   openExternal: (url: string) => Promise<boolean>;
   /** Reads http(s) media in the main process, outside renderer CORS and CSP; null on network failure. */
+  previewLegacyOffice?: (
+    input: typeof DesktopLegacyOfficeInputSchema.Type,
+  ) => Promise<DesktopLegacyOfficePreview | null>;
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;

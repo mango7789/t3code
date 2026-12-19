@@ -187,13 +187,28 @@ serveWorker<SheetMethods>({
 
     if (!cells) return undefined;
 
+    const hiddenMask = (start: number, end: number, spans: SheetLayout["hidden"]["rows"]) => {
+      const mask = new Uint8Array(end - start + 1);
+      for (const span of spans) {
+        if (span.end >= start && span.start <= end)
+          mask.fill(1, Math.max(0, span.start - start), span.end - start + 1);
+      }
+      return mask;
+    };
+    const { top, bottom, left, right } = input.range;
+    const hiddenRows = input.skip && hiddenMask(top, bottom, input.skip.rows);
+    const hiddenColumns = input.skip && hiddenMask(left, right, input.skip.columns);
     return toTsv(
-      cells.map((row) =>
-        row.map((cell) => ({
-          input: cell.displayText,
-          isFormula: cell.value.kind === "number" && isSignedNumberDisplay(cell.displayText),
-        })),
-      ),
+      cells
+        .filter((_, index) => !hiddenRows?.[index])
+        .map((row) =>
+          row
+            .filter((_, index) => !hiddenColumns?.[index])
+            .map((cell) => ({
+              input: cell.displayText,
+              isFormula: cell.value.kind === "number" && isSignedNumberDisplay(cell.displayText),
+            })),
+        ),
     );
   },
 });

@@ -10,6 +10,7 @@ import { useTurnChanges } from "../../state/recordedEdits";
 import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
 import { parseSshFileHref, replyFileSource } from "../../markdown-links";
 import { SshFileLink } from "./SshFileLink";
+import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
 import {
   clearReadAloudHover,
@@ -28,14 +29,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { useRightPanelStore } from "../../rightPanelStore";
-import {
-  FilesIcon,
-  FileIcon,
-  ChevronDownIcon,
-  ArrowUpRightIcon,
-  GitForkIcon,
-  ReplyIcon,
-} from "lucide-react";
+import { FilesIcon, ChevronDownIcon, ArrowUpRightIcon, GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
@@ -312,7 +306,8 @@ function TurnChangesContent({
   runId: RunId;
   summary: TurnDiffSummary | undefined;
 }) {
-  const { threadRef, turnEdits, diffRoot, workspaceRoot, markdownCwd } = use(TimelineRowCtx);
+  const { threadRef, turnEdits, diffRoot, workspaceRoot, markdownCwd, resolvedTheme } =
+    use(TimelineRowCtx);
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const cwd = workspaceRoot ?? markdownCwd;
@@ -362,7 +357,7 @@ function TurnChangesContent({
       className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
       onClick={() => open(path)}
     >
-      <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      <PierreEntryIcon pathValue={path} kind="file" theme={resolvedTheme} className="size-3.5" />
       <SharedTooltipTrigger
         render={<span dir="ltr" className="min-w-0 flex-1 wrap-anywhere font-mono" />}
         label={

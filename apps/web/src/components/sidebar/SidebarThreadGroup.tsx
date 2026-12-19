@@ -379,13 +379,7 @@ export function SidebarThreadGroup(props: {
       <button
         type="button"
         data-sidebar-row={id}
-        data-sidebar-parent={
-          section === "active"
-            ? "shelf:completed"
-            : section === "pinned"
-              ? undefined
-              : `shelf:${section}`
-        }
+        data-sidebar-parent={section === "active" ? "shelf:completed" : `shelf:${section}`}
         aria-expanded={!collapsed}
         aria-current={active && collapsed ? "location" : undefined}
         onClick={props.onToggle}

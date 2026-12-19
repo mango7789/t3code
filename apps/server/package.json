@@ -71,6 +71,7 @@
     "stream-json": "3.7.0",
     "tldts": "catalog:",
     "transcribe-cpp": "0.6.0",
+    "typescript": "6.0.3",
     "undici": "catalog:",
     "vscode-jsonrpc": "8.2.0",
     "yaml": "catalog:",

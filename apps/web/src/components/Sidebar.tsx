@@ -10,7 +10,6 @@ import {
   moveThreadContextDrag as moveThreadContextDragGhost,
 } from "./chat/threadContextDrag";
 import { discardComposerDraft } from "../lib/discardComposerDraft";
-import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -27,11 +26,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
-import {
-  canSnooze,
-  effectiveSnoozed,
-  threadWokeAt,
-} from "@t3tools/client-runtime/state/thread-settled";
+import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import {
   asLaunchingThread,
   createInboxReturnTracker,
@@ -156,6 +151,9 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { useRemoteOpenResolution } from "../remoteOpen";
+import { shellEnvironment } from "../state/shell";
+import { useAtomCommand } from "../state/use-atom-command";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import {
   readThreadShell,
@@ -181,9 +179,7 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspace, openThreadWorkspaceDialog } from "../state/threadWorkspace";
-import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -245,7 +241,8 @@ import {
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
-import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "./Sidebar.snooze";
+import { showContextMenuFallback } from "../contextMenuFallback";
+import type { SnoozePreset } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
@@ -259,12 +256,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
-import {
-  joinableGroups,
-  openThreadGroupDialog,
-  ungrouped,
-  useSetThreadGroups,
-} from "./ThreadGroupDialog";
+import { openThreadGroupDialog, ungrouped, useSetThreadGroups } from "./ThreadGroupDialog";
 import {
   outlineGroupId,
   outlineSection,
@@ -414,6 +406,7 @@ const REVEAL_ROW_CLASS_NAME =
   "flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 text-left text-sm text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-disabled:cursor-default";
 const SETTLED_SHELF_EXPANDED_KEY = "t3code:sidebar:settled-expanded";
 const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
+const PINNED_SHELF_EXPANDED_KEY = "t3code:sidebar:pinned-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 const COMPLETED_SHELF_EXPANDED_KEY = "t3code:sidebar:completed-expanded";
 const COMPLETED_SHELF_INITIAL_COUNT = 10;
@@ -732,6 +725,11 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
+  const [pinnedShelfExpanded, setPinnedShelfExpanded] = useLocalStorage(
+    PINNED_SHELF_EXPANDED_KEY,
+    true,
+    Schema.Boolean,
+  );
   const [workingShelfExpanded, setWorkingShelfExpanded] = useLocalStorage(
     WORKING_SHELF_EXPANDED_KEY,
     true,
@@ -853,6 +851,7 @@ function useSidebarThreads(input: {
       : workingThreads.length === 0
         ? activeThreads
         : sortWorkingThreadsBySend([...activeThreads, ...workingThreads]);
+  const visiblePinnedThreads = pinnedShelfExpanded ? pinnedThreads : EMPTY_THREADS;
   const visibleTopWorkingThreads = workingShelfExpanded ? topWorkingThreads : EMPTY_THREADS;
   const renderedCompletedThreads =
     folderGroups !== null || !completedShelfExpanded
@@ -918,7 +917,7 @@ function useSidebarThreads(input: {
   const projectFolders = projectSections?.flatMap((section) => section.folders) ?? null;
   const orderedThreads = [
     ...visibleTopWorkingThreads,
-    ...pinnedThreads,
+    ...visiblePinnedThreads,
     ...(projectFolders === null
       ? renderedCompletedThreads
       : projectFolders.flatMap((folder) => folder.threads)),
@@ -963,6 +962,9 @@ function useSidebarThreads(input: {
     snoozedShelfExpanded,
     toggleSnoozedShelf: () => setSnoozedShelfExpanded((value) => !value),
     workingShelfExpanded,
+    pinnedShelfExpanded,
+    visiblePinnedThreads,
+    togglePinnedShelf: () => setPinnedShelfExpanded((value) => !value),
     toggleWorkingShelf: () => setWorkingShelfExpanded((value) => !value),
     topWorkingThreads,
     visibleTopWorkingThreads,
@@ -1250,6 +1252,7 @@ function useSidebarLookups() {
     projectGroups,
     environmentLabelById,
     projectEnvironmentOrder,
+    localEnvironmentId,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -1311,6 +1314,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroups,
     environmentLabelById,
     projectEnvironmentOrder,
+    localEnvironmentId,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -1321,7 +1325,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
-  const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -1338,7 +1341,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
-    archiveThread,
     deleteThread,
   } = useThreadActions();
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
@@ -1356,22 +1358,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         stackedThreadToast({
           type: "error",
           title: gt`Failed to copy path`,
-          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-        }),
-      );
-    },
-  });
-  const { copyToClipboard: copyBranchToClipboard } = useCopyToClipboard<{ branch: string }>({
-    target: {
-      target: "branch name",
-      unavailableMessage: msg("Clipboard API is unavailable while copying branch name."),
-      failureMessage: msg("Failed to copy branch name to the clipboard."),
-    },
-    onError: (error) => {
-      toastManager.add(
-        stackedThreadToast({
-          type: "error",
-          title: gt`Failed to copy branch`,
           description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
         }),
       );
@@ -1731,6 +1717,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     toggleSnoozedShelf,
     workingShelfExpanded,
     toggleWorkingShelf,
+    pinnedShelfExpanded,
+    visiblePinnedThreads,
+    togglePinnedShelf,
     topWorkingThreads,
     visibleTopWorkingThreads,
     workingShelfEnabled,
@@ -1787,7 +1776,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const { outlines, groupOutlines, groupOutlinesByGroup, toggleGroup, orderedThreadKeys } =
     useSidebarOutlines({
       sections: [
-        ["pinned", pinnedThreads],
+        ["pinned", visiblePinnedThreads],
         ["active", renderedCompletedThreads],
         ["working", visibleTopWorkingThreads],
         ["snoozed", snoozedShelfExpanded ? visibleSnoozedThreads : []],
@@ -2605,7 +2594,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? {
             viewport,
             top: viewport.scrollTop,
-            labelHeight: labelHeight * (activeSection === "pinned" ? 1 : 2),
+            labelHeight:
+              labelHeight * (Number(!pinnedThreads.length) + Number(activeSection !== "pinned")),
             outside: false,
           }
         : null;
@@ -2621,7 +2611,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       dragLabelOffsetRef.current =
         header.getBoundingClientRect().top -
         listRect.top +
-        (draggedGroup ? 0 : labelHeight * scale);
+        (draggedGroup
+          ? 0
+          : pinnedThreads.length
+            ? header.getBoundingClientRect().height
+            : labelHeight * scale);
     } else {
       dragLabelOffsetRef.current = 0;
     }
@@ -2759,7 +2753,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       items.push(...rowsOf(visibleTopWorkingThreads, "working"));
     }
     items.push({ kind: "marker", marker: "pinned-header" });
-    const pinnedRows = rowsOf(pinnedThreads, "pinned");
+    const pinnedRows = rowsOf(visiblePinnedThreads, "pinned");
     items.push(...pinnedRows);
     items.push({ kind: "marker", marker: "pinned-divider" });
     items.push({ kind: "marker", marker: "active-placeholder" });
@@ -2827,6 +2821,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     completedVisibleCount,
     completedShelfExpanded,
     workingShelfExpanded,
+    pinnedShelfExpanded,
     snoozedShelfExpanded,
     settledShelfExpanded,
     showEmptyState,
@@ -3232,6 +3227,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
 
+  // Electron's native menu can tint the trash icon, but not the Delete label.
   const handleMultiSelectContextMenu = useStableCallback(
     async (position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
@@ -3242,19 +3238,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       );
       if (threadKeys.length === 0) return;
       const count = threadKeys.length;
-      const selectionNow = new Date();
       const selectedThreads = threadKeys.flatMap((threadKey) => {
         const thread = threadByKeyRef.current.get(threadKey);
         return thread ? [thread] : [];
       });
-      const settlingThreads = selectedThreads.filter(
-        (thread) => thread.settledOverride !== "settled",
-      );
-      const canSnoozeSelection = selectedThreads.every(
-        (thread) =>
-          serverConfigs.has(thread.environmentId) &&
-          canSnooze(thread, { now: selectionNow.toISOString() }),
-      );
       const titleRegenerationThreads = selectedThreads.filter((thread) =>
         serverConfigs.has(thread.environmentId),
       );
@@ -3282,51 +3269,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         (thread) =>
           canMarkLatestRunUnread(thread.latestRun) && threadRuntimeCanArchive(thread.runtime),
       );
-      // Presets sync across environments, so the first selected thread's stand for all.
-      const menuOpenedAt = new Date();
-      const snoozePresets = resolveSnoozePresets(
-        menuOpenedAt,
-        timestampFormat,
-        selectedThreads[0]!.environmentId,
-        messages,
+      const canGroup = selectedThreads.every((thread) =>
+        readEnvironmentThreadGroupsEnabled(thread.environmentId),
       );
-      const groups = joinableGroups(selectedThreads);
       const clicked = await settlePromise(() =>
-        api.contextMenu.show(
+        showContextMenuFallback(
           // Same groups as the single-thread menu: status, edit and organize, remove.
           joinMenuGroups([
             [
               ...(unpinMenuItem
                 ? [{ ...unpinMenuItem, disabled: !canOperateThreads(pinnedSelectedThreads) }]
                 : []),
-              ...(canSnoozeSelection
-                ? [
-                    {
-                      id: "snooze",
-                      label: gt`Snooze (${{ count }})`,
-                      disabled: !canOperateThreads(selectedThreads, true),
-                      children: [
-                        ...snoozePresets.map((preset) => ({
-                          id: `snooze:${preset.id}`,
-                          label: preset.label,
-                          detail: preset.whenLabel,
-                          disabled: !canOperateThreads(selectedThreads, true),
-                        })),
-                        {
-                          id: "snooze:custom",
-                          label: gt`Custom…`,
-                          separatorBefore: snoozePresets.length > 0,
-                          disabled: !canOperateThreads(selectedThreads, true),
-                        },
-                      ],
-                    },
-                  ]
-                : []),
-              {
-                id: "settle",
-                label: gt`Settle (${{ count: settlingThreads.length }})`,
-                disabled: settlingThreads.length === 0 || !canOperateThreads(settlingThreads, true),
-              },
               ...(markUnreadThreads.length > 0
                 ? [
                     {
@@ -3347,11 +3300,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     },
                   ]
                 : []),
-              ...(groups
+              ...(canGroup
                 ? buildGroupMenuItems(
                     {
                       grouped: selectedThreads.some((thread) => thread.group),
-                      groups,
+                      groups: [],
                       disabled: !canOperateThreads(selectedThreads),
                     },
                     messages,
@@ -3369,6 +3322,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ]),
           position,
           source,
+          messages,
         ),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -3377,47 +3331,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           ? pinnedSelectedThreads
           : clicked.value === "regenerate-title"
             ? regeneratableTitleThreads
-            : clicked.value === "settle"
-              ? settlingThreads.flatMap((thread) => {
-                  const current = threadByKeyRef.current.get(
-                    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-                  );
-                  return current && current.settledOverride !== "settled" ? [current] : [];
-                })
-              : selectedThreads;
-      if (clicked.value === "settle" && actionTargets.length === 0) return;
+            : selectedThreads;
       if (
         clicked.value !== "mark-unread" &&
         !checkThreadOperations(actionTargets, isThreadTriageAction(clicked.value), messages)
       )
         return;
-      // Read again: a group can be renamed or removed while the menu is open.
-      const joined = joinableGroups(selectedThreads)?.find(
-        (g) => clicked.value === `group:${g.id}`,
-      );
-      if (joined || clicked.value === "group" || clicked.value === "ungroup") {
+      if (clicked.value === "group" || clicked.value === "ungroup") {
         clearSelection();
-        if (joined)
-          void setThreadGroups(selectedThreads.map((thread) => ({ thread, group: joined })));
-        else if (clicked.value === "group")
+        if (clicked.value === "group")
           openThreadGroupDialog({ kind: "add", threads: selectedThreads });
         else void setThreadGroups(ungrouped(selectedThreads));
-        return;
-      }
-      if (clicked.value?.startsWith("snooze:")) {
-        const preset =
-          clicked.value === "snooze:custom"
-            ? await requestCustomSnooze()
-            : pickSnoozePreset(
-                snoozePresets,
-                clicked.value.slice("snooze:".length),
-                timestampFormat,
-                selectedThreads[0]!.environmentId,
-                messages,
-              );
-        if (preset) {
-          await snoozeThreads(selectedThreads, preset);
-        }
         return;
       }
       if (clicked.value === "unpin") {
@@ -3441,15 +3365,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           messages,
         );
         if (toast) toastManager.add(toast);
-        return;
-      }
-      if (clicked.value === "settle") {
-        settleThreads(
-          actionTargets.map((thread) =>
-            scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-          ),
-        );
-        clearSelection();
         return;
       }
       if (clicked.value === "mark-unread") {
@@ -3518,33 +3433,68 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const remoteOpen = useRemoteOpenResolution(localEnvironmentId);
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const workspaceReveal = ({
+    environmentId,
+    projectId,
+    worktreePath,
+  }: Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "worktreePath">) => {
+    if (
+      environmentId !== localEnvironmentId ||
+      !remoteOpen.isResolved ||
+      remoteOpen.state.mode !== "local-exec"
+    )
+      return null;
+    const config = serverConfigs.get(environmentId);
+    const cwd =
+      worktreePath?.trim() || projectByKey.get(`${environmentId}:${projectId}`)?.workspaceRoot;
+    if (
+      !cwd ||
+      !config?.shellRevealInFileManager ||
+      config.environment.platform.os !== "darwin" ||
+      !config.availableEditors.includes("file-manager") ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    )
+      return null;
+    return async () => {
+      const result = await openInEditor({
+        environmentId,
+        input: { cwd, editor: "file-manager", position: {}, reveal: true },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        toastManager.add({
+          type: "error",
+          title: messages(msg("Unable to reveal file")),
+          description: cwd,
+        });
+      }
+    };
+  };
   const handleDraftContextMenu = useStableCallback(
     (draftId: DraftId, position: { x: number; y: number }, source: ContextMenuSource) => {
       void (async () => {
-        const api = readLocalApi();
         const session = useComposerDraftStore.getState().getDraftSession(draftId);
-        if (!api || !session || session.promotedTo) return;
+        if (!session || session.promotedTo) return;
         const projectGroup = projectGroupsRef.current.find((group) =>
           group.memberProjectRefs.some(
             (ref) =>
               ref.environmentId === session.environmentId && ref.projectId === session.projectId,
           ),
         );
-        const workspacePath =
-          session.worktreePath ??
-          projectByKey.get(`${session.environmentId}:${session.projectId}`)?.workspaceRoot;
+        const reveal = workspaceReveal(session);
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
+          showContextMenuFallback(
             buildDraftActionMenuItems(
               {
-                hasPath: Boolean(workspacePath),
-                hasBranch: Boolean(session.branch),
+                canReveal: reveal !== null,
                 hasProject: projectGroup != null,
               },
               messages,
             ),
             position,
             source,
+            messages,
           ),
         );
         if (clicked._tag === "Failure") return;
@@ -3556,11 +3506,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 projectId: session.projectId,
               });
             return;
-          case "copy-path":
-            if (workspacePath) copyPathToClipboard(workspacePath, { path: workspacePath });
-            return;
-          case "copy-branch":
-            if (session.branch) copyBranchToClipboard(session.branch, { branch: session.branch });
+          case "reveal-in-folder":
+            await reveal?.();
             return;
           case "discard": {
             // The menu may outlive draft promotion; discarding then would strand the send.
@@ -3599,25 +3546,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           threadByKeyRef.current.get(threadKey) ??
           searchableThreads.find((candidate) => threadShellKey(candidate) === threadKey);
         if (!thread) return;
-        const threadWorkspacePath =
-          thread.worktreePath ??
-          projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
-          null;
+        const reveal = workspaceReveal(thread);
         const configLoaded = serverConfigs.has(thread.environmentId);
         const isRegeneratingTitle = thread.titleRegeneration != null;
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
         const isPinned = thread.pinnedAt != null;
-        const snoozePresets = resolveSnoozePresets(
-          new Date(),
-          timestampFormat,
-          thread.environmentId,
-          messages,
-        );
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
+          showContextMenuFallback(
             buildSidebarThreadMenuItems(
               {
                 canOperate: readEnvironmentScope(
@@ -3628,11 +3566,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 ...(readEnvironmentThreadGroupsEnabled(thread.environmentId)
                   ? { grouped: !!thread.group }
                   : {}),
-                branch: thread.branch ?? null,
+                canReveal: reveal !== null,
                 isPinned,
                 isSettled,
                 isSnoozed,
-                canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
                 isRegeneratingTitle,
                 isRunning: !threadRuntimeCanArchive(thread.runtime),
                 hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
@@ -3640,9 +3577,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   canShareWithGuestAtom(threadRef.environmentId),
                 ),
                 canMoveWorkspace: canMoveThreadWorkspace(thread),
-                canContinueElsewhere:
-                  threadCanStartHandoff(thread.handoff) &&
-                  readCanMoveThreads(threadRef.environmentId),
                 canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                 canRename: !fromSearch,
                 // With Labs off, an open window still offers its way back.
@@ -3657,13 +3591,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   pinning: configLoaded,
                   titleRegeneration: configLoaded,
                 },
-                snoozePresets,
                 confirmsDelete: confirmThreadDelete,
               },
               messages,
             ),
             position,
             source,
+            messages,
           ),
         );
         if (clicked._tag === "Failure" || clicked.value === null) return;
@@ -3672,20 +3606,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
         )
           return;
-        if (clicked.value?.startsWith("snooze:")) {
-          const preset =
-            clicked.value === "snooze:custom"
-              ? await requestCustomSnooze()
-              : pickSnoozePreset(
-                  snoozePresets,
-                  clicked.value.slice("snooze:".length),
-                  timestampFormat,
-                  thread.environmentId,
-                  messages,
-                );
-          if (preset) attemptSnooze(threadRef, preset);
-          return;
-        }
         switch (clicked.value) {
           case "group":
             openThreadGroupDialog({ kind: "add", threads: [thread] });
@@ -3696,9 +3616,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "popout":
             if (wasPoppedOut) closeThreadPopout(threadRef);
             else popOutThread(threadRef, messages);
-            return;
-          case "settle":
-            attemptSettle(threadRef);
             return;
           case "unsettle":
             attemptUnsettle(threadRef);
@@ -3741,9 +3658,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "move-workspace":
             openThreadWorkspaceDialog(threadRef, "project");
             return;
-          case "continue-elsewhere":
-            openThreadHandoffDialog(threadRef);
-            return;
           case "regenerate-title": {
             if (isRegeneratingTitle) return;
             const toast = titleRegenerationToast(
@@ -3761,23 +3675,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "mark-unread":
             markThreadUnread(threadRef);
             return;
-          case "copy-path":
-            if (!threadWorkspacePath) {
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Path unavailable`,
-                  description: gt`This thread does not have a workspace path to copy.`,
-                }),
-              );
-              return;
-            }
-            copyPathToClipboard(threadWorkspacePath, { path: threadWorkspacePath });
-            return;
-          case "copy-branch":
-            if (thread.branch) {
-              copyBranchToClipboard(thread.branch, { branch: thread.branch });
-            }
+          case "reveal-in-folder":
+            await reveal?.();
             return;
           case "copy-thread":
             void copyThreadReference(
@@ -3787,34 +3686,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
-          case "archive": {
-            if (confirmThreadArchive) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt`Archive thread "${{ title: thread.title }}"?`),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            let didArchive = false;
-            const result = await archiveThread(threadRef, {
-              onArchived: () => {
-                didArchive = true;
-              },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: didArchive
-                    ? gt`Thread archived, but navigation failed`
-                    : gt`Failed to archive thread`,
-                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-                }),
-              );
-              return;
-            }
-            return;
-          }
           case "delete": {
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
@@ -4225,7 +4096,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const outline = folderRow ? undefined : outlines.get(threadKey);
                       const rowVariant = outline
                         ? "outline"
-                        : folderRow
+                        : folderRow || (section === "pinned" && projectFolders !== null)
                           ? "folder"
                           : isCard
                             ? "card"
@@ -4273,13 +4144,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           navigationParent={
                             outline?.id ??
                             folderRow ??
-                            (section === "active"
-                              ? "shelf:completed"
-                              : section === "working" ||
-                                  section === "snoozed" ||
-                                  section === "settled"
-                                ? `shelf:${section}`
-                                : undefined)
+                            (section === "active" ? "shelf:completed" : `shelf:${section}`)
                           }
                           variantAction={
                             section === "snoozed"
@@ -4681,13 +4546,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       switch (item.marker) {
                         case "pinned-header":
                           items.push(
-                            <SidebarDragBoundary
-                              key="pinned-header"
-                              marker="pinned-header"
-                              label={gt({ context: "sidebar section" })`Pinned`}
-                              visible={from !== null}
-                              isDropTarget={dragTargetSection === "pinned"}
-                            />,
+                            pinnedThreads.length > 0 ? (
+                              <SidebarSectionHeader
+                                key="pinned-header"
+                                marker="pinned-header"
+                                className={topWorkingThreads.length ? "mt-2.5 -mb-px" : "-mb-px"}
+                                label={gt({ context: "sidebar section" })`Pinned`}
+                                count={pinnedThreads.length}
+                                dragging={from !== null}
+                                isDropTarget={dragTargetSection === "pinned"}
+                                toggle={{
+                                  expanded: pinnedShelfExpanded,
+                                  containsCurrent:
+                                    !pinnedShelfExpanded &&
+                                    routeRowThreadKey !== null &&
+                                    pinnedThreads.some(
+                                      (thread) => threadShellKey(thread) === routeRowThreadKey,
+                                    ),
+                                  onToggle: togglePinnedShelf,
+                                }}
+                              />
+                            ) : (
+                              <SidebarDragBoundary
+                                key="pinned-header"
+                                marker="pinned-header"
+                                label={gt({ context: "sidebar section" })`Pinned`}
+                                visible={from !== null}
+                                isDropTarget={dragTargetSection === "pinned"}
+                              />
+                            ),
                           );
                           break;
                         case "pinned-divider":

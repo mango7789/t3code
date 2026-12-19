@@ -5905,6 +5905,10 @@
   "f3ccff9ed3620d1d": ["Could not open in ", ["editor"]],
   "2ecc2a03a970aa21": "Could not open file",
   "b493dfbf4be54572": "Unable to reveal file",
+  "6b66a40eb1b6de36": "Cut",
+  "f1c4123bdda8f587": "Copy",
+  "0b59c01867047580": "Paste",
+  "063d52948fe3de2b": "Select All",
   "1526b2291263031f": "Unable to open link.",
   "0e9bcadb0926d4dd": "Unable to open System Settings.",
   "1fa5fc7da32a345d": "Open VSX returned malformed theme details.",
@@ -7727,8 +7731,6 @@
   "b06495be9eda6e6c": "Failed to reorder active threads",
   "dff11c9fb579760b": "Failed to reorder pinned threads",
   "28aac5ae57d05f80": "Failed to snooze thread",
-  "4155b76a259950e4": ["Settle (", ["count"], ")"],
-  "09c559484f1464e3": ["Snooze (", ["count"], ")"],
   "bc5ec5a92e253965": "Custom…",
   "0dd9c50df357f591": ["Mark unread (", ["count"], ")"],
   "fc5b2a4b55f5fcc0": ["Delete (", ["count"], ")"],
@@ -8465,7 +8467,6 @@
     " use your own login and its lower rate limit."
   ],
   "00170ec99e166656": "Install",
-  "6a8b89b94e69fc3b": "Copy",
   "c5fc2d75a8e09dbd": "Path",
   "e33e526a47f7ef55": "Branch",
   "ab5f392a477e78d2": "Discard draft",
@@ -11953,6 +11954,8 @@
   "167b72483c48fc40": "The file is unavailable.",
   "38e2729183aeb9bf": "Another copy is in progress.",
   "c412a233e745bdd0": "File ready to copy. Press Copy again.",
+  "e79a064e8c4e9eb9": "Pin first column",
+  "b35f3e01cce70c76": "Reset",
   "12790608da25e101": [
     [
       "count",
@@ -11963,6 +11966,7 @@
       }
     ]
   ],
+  "c4ada8b454345c84": "No matches found.",
   "b75105bef8f564a4": "Showing the first 1,024 columns. Source and Save retain every column.",
   "2a6e1b1f209c3888": "This file is empty.",
   "192fc79eb3b5b2cb": "This diagram contains resource URLs, markup, node metadata, or custom configuration. Show Mermaid source to inspect it safely.",
@@ -12045,20 +12049,11 @@
   "afb2d6c9004a4265": "Could not search this PDF.",
   "e99021f5aa4465bb": "Page number",
   "59656897cf3c414e": "Go to page",
-  "b8fcd89e68478e13": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["current"], " / ", ["count"], " page"],
-        "other": [["current"], " / ", ["count"], " pages"]
-      }
-    ]
-  ],
   "8b66f7a0e87bdd36": "Fit width",
   "7a7a8dede71dc0db": "Find in PDF",
   "00599d4c3d46849e": "Find in file",
   "b38103085f631c4c": "Go to line",
+  "0de1725e6e5341ad": "Table",
   "c1c52ebba3cc943a": "Next matching page",
   "b2c0f3e7631946a4": "Loading image…",
   "d97b3b273277772c": "Fit image",
@@ -21534,6 +21529,7 @@
   "7f9ba1635ae9dda1": "Workflow runs",
   "7782481f5c90d8ae": "Questions waiting on you",
   "929542200fbf35bf": "Filter",
+  "3ec5fb24a1d31358": "Clear",
   "6ab17ee6d574224b": "Filter runs",
   "d3f471b112c784d1": "Filter questions",
   "7a14fd27fb7d2023": "Workflow",
@@ -21962,6 +21958,7 @@
   "7287d28a4bf28db4": "Select fewer than 200,000 cells to copy.",
   "ba2789c7eafe61e9": "The selected cells could not be copied.",
   "8a87fc86137536a5": "Sheets",
+  "a73dcf49debb9b90": "This sheet is empty.",
   "397d7cee615a9376": [["count"], "+ pages"],
   "36e79f10e316305e": "Preview limited to 1,000 pages.",
   "54be3592ceac7c09": [
@@ -22528,14 +22525,10 @@
   "f80e32a081fb3147": "Un-settle",
   "afa99739f00a3690": "Share with guest…",
   "7e902de2e09b5afc": "Wake",
-  "232e5d23fb153493": "Archive",
   "f9849d33b5718e2e": "Unpin",
   "3929694003d683ca": "Delete…",
-  "fcdec2506ba52c87": "Organize",
   "73d28359cd450c43": "Rename…",
   "1d0c0c1419decff5": "Pin",
-  "aefb74928bd5de6a": "Settle",
-  "4412f47232ce48f8": "Hand off",
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],
   "41c31c6ea26aba37": "Organize",
   "cdba86ce40c29852": "Hand off",

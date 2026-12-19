@@ -2085,6 +2085,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   if (variant !== "card") {
     const outline = variant === "outline";
     const compact = variant === "folder";
+    const pinnedRow = compact && props.section === "pinned";
     const inFolder = compact || outline;
     // content-visibility clips a box's contents to that box, and an outline row's connector crosses
     // the 1px gap above the row. So an outline row skips its surface, not the whole item. The hint
@@ -2185,6 +2186,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   : compact
                     ? "flex h-8 items-center gap-1.5 ps-4 pe-2.5"
                     : "flex h-9 items-center gap-2.5 px-2.5",
+                pinnedRow && "ps-2.5",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2215,7 +2217,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline ? projectFavicon : null}
+            {outline || pinnedRow ? projectFavicon : null}
             {compact ? null : draftIndicator}
             {agentMarker}
             {title}

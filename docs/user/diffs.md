@@ -4,7 +4,9 @@ Inspect changes, browse or edit workspace files, and send line-specific feedback
 
 ## Diff pane
 
-Open the Diff pane in the right panel (web and desktop) and choose a source from the source picker:
+Press `mod+d` to open **Uncommitted** in the right panel. Press it again to close the pane. Open **Changes** under a reply to review just that turn.
+
+The Diff pane supports these sources:
 
 - **Turn changes**: Files edited, committed, or conflict-resolved by a specific turn (excludes unrelated files brought in by `git pull`/`merge`/`rebase`).
 - **Uncommitted**: Current working-tree changes.
@@ -19,6 +21,8 @@ In [multi-repo projects](./multi-repo-projects.md), use the repository picker be
 
 Open files from agent file links, the file picker, or the Diff pane to read or edit them beside the conversation (editing over a remote connection requires `filesystem:write`).
 
+- Hold `Cmd` on Mac or `Ctrl` elsewhere and click a symbol to open its definition in the workspace. This uses the language tools on the machine running the project. When only declaration search is available, a name with multiple matches stays put.
+- Closing a file returns to the Diff, folder, or file tab that opened it if that tab is still open. Single-clicking another file can reuse a preview tab. Double-click to keep the file open.
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
 

@@ -591,6 +591,29 @@ describe("Working shelf (beta)", () => {
       row("s1", "settled"),
     ];
 
+    it("keeps Working above Pinned out of the drop order", () => {
+      const list = [
+        marker("working-header"),
+        row("w1", "working"),
+        marker("pinned-header"),
+        row("p1", "pinned"),
+        row("p2", "pinned"),
+        marker("pinned-divider"),
+        row("a1", "active"),
+      ];
+      expect(resolveSidebarDropTarget(list, "p2", "p1")).toMatchObject({
+        section: "pinned",
+        pinnedOrder: ["p2", "p1"],
+        activeOrder: ["a1"],
+      });
+      expect(resolveSidebarDropTarget(list, "a1", sidebarMarkerId("pinned-header"))).toMatchObject({
+        section: "pinned",
+        pinnedOrder: ["a1", "p1", "p2"],
+        activeOrder: [],
+      });
+      expect(resolveSidebarDropTarget(list, "a1", "w1")).toBeNull();
+    });
+
     it("never drops into the Working shelf, and keeps it out of the inbox order", () => {
       expect(resolveSidebarDropTarget(items, "a1", "w1")).toBeNull();
       expect(resolveSidebarDropTarget(items, "p1", "a2")).toMatchObject({

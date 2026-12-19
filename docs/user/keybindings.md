@@ -88,7 +88,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `chat.citeSelection`: Cites the text selected in an assistant message, like clicking **Cite** (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
-- On desktop, with the sidebar closed, press `Ctrl+Tab` once to open recent threads by last activity. Type to filter, use the arrow keys, and press Enter to switch or Escape to cancel. With the sidebar open, tap `Ctrl+Tab` to go back or hold Ctrl to browse previously visited threads. `Ctrl+Shift+Tab` cycles in reverse. Browsers reserve these shortcuts, so use the thread title or bind another shortcut.
+- On desktop, press `Ctrl+Tab` in a chat to open recent threads by last activity, whether the sidebar is open or closed. Type to filter, use the arrow keys, and press Enter to switch or Escape to cancel. In a browser, close the sidebar and click the thread title.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
 
 ## Reserved and platform shortcuts

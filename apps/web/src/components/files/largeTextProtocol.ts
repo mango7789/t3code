@@ -9,6 +9,11 @@ export const RENDERED_MAX_LINES = 1_200_000;
 // Rendered Markdown and highlighted source hold the whole file on the main thread; larger files
 // use the worker-backed plain viewer.
 export const FULL_TEXT_MAX_BYTES = 64 * 1024 * 1024;
+export type TableQuery = {
+  sort: { column: number; direction: "ascending" | "descending" } | null;
+  filters: Record<number, string>;
+};
+export const emptyTableQuery: TableQuery = { sort: null, filters: {} };
 export type TextPreviewRequest =
   | {
       type: "open";
@@ -20,7 +25,8 @@ export type TextPreviewRequest =
       delimiter: "," | "\t" | null;
     }
   | { type: "page"; index: number }
-  | { type: "copy" };
+  | { type: "query"; revision: number; query: TableQuery }
+  | { type: "copy"; view?: boolean };
 export type TextPreviewResult =
   | {
       type: "meta";
@@ -30,6 +36,6 @@ export type TextPreviewResult =
       complete: boolean;
       sizeBytes?: number;
     }
-  | { type: "page"; index: number; rows: string[][] }
+  | { type: "page"; index: number; rows: string[][]; revision: number; viewCount?: number }
   | { type: "copy"; text: string }
   | ({ type: "error"; operation: TextPreviewRequest["type"] } & PreviewFailure);

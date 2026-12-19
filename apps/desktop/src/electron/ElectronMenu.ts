@@ -78,6 +78,7 @@ function normalizeContextMenuItems(source: readonly ContextMenuItem[]): ContextM
 
     const normalizedItem: ContextMenuItem = {
       id: sourceItem.id,
+      ...(sourceItem.editRole ? { editRole: sourceItem.editRole } : {}),
       label:
         typeof sourceItem.detail === "string" && sourceItem.detail.length > 0
           ? `${sourceItem.label} (${sourceItem.detail})`
@@ -187,7 +188,9 @@ export const make = Effect.gen(function* () {
         enabled: !item.disabled,
         ...(typeof item.checked === "boolean" ? { type: "checkbox", checked: item.checked } : {}),
       };
-      if (item.children && item.children.length > 0) {
+      if (item.editRole) {
+        itemOption.role = item.editRole;
+      } else if (item.children && item.children.length > 0) {
         itemOption.submenu = buildTemplate(item.children, complete);
       } else {
         itemOption.click = () => complete(Option.some(item.id));

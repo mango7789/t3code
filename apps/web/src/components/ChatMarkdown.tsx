@@ -120,6 +120,8 @@ import {
   revealInFileExplorerLabelForOs,
 } from "./preview/fileExplorerLabel";
 import {
+  isFeishuDocument,
+  resolveExternalWebLink,
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
 } from "./chat/externalLinkContextMenu";
@@ -1635,7 +1637,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
         resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
       : null;
     if (!fileLinkMeta) {
-      const faviconHost = resolveExternalWebLinkHost(href);
+      const webLink = resolveExternalWebLink(href);
+      const faviconHost = webLink?.hostname || null;
+      const feishuDocument = isFeishuDocument(webLink);
       const hasText = hastHasText(node);
       const pullRequestAutolink = String(
         (props as Record<string, unknown>)["data-pull-request-autolink"] ?? "",
@@ -1761,7 +1765,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               resolveLinkTarget({
                 url: href,
                 event,
-                preference: linkTargetPreference,
+                preference: feishuDocument ? "app" : linkTargetPreference,
                 canOpenInApp: canOpenInPreview,
               }) !== "app"
             ) {
@@ -1769,7 +1773,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
               // Editor links also go over IPC: the desktop popup handler only passes web links.
               // Localhost links too, on every client: the environment's loopback may be another machine's.
               if (
-                (isElectron && (event.altKey || isLocalEditorFileHref(href))) ||
+                (isElectron &&
+                  (event.altKey ||
+                    (feishuDocument && event.metaKey) ||
+                    isLocalEditorFileHref(href))) ||
                 loopbackWebPort(href) !== null
               ) {
                 event.preventDefault();

@@ -8,6 +8,10 @@ import {
   type ContextMenuSource,
 } from "@t3tools/contracts";
 
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { isHostPath } from "@t3tools/shared/path";
+import type { MouseEvent as ReactMouseEvent } from "react";
+import { isElementOfAnyWindow } from "./lib/ownerWindow";
 import { contextMenuSourceOf } from "./contextMenuSource";
 import { joinDiffFilePath, resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
@@ -110,7 +114,7 @@ function buildFileContextMenuItems(input: {
   return items;
 }
 
-export function useFileContextMenu(environmentId: EnvironmentId | null) {
+function useFileActions(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const resolve = useMessages();
@@ -144,17 +148,16 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     canOpenDefault: isLocalExec && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
   };
-  const editorIcons = useEditorMenuIcons(availableEditors);
 
   const editorFailureTitle = (editor: EditorId) =>
     resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
 
-  const activate = async (
+  const activatePath = async (
     action: FileContextMenuAction,
-    target: FileContextMenuTarget,
+    absolutePath: string,
+    isDirectory = false,
   ): Promise<void> => {
-    const absolutePath = resolveFileContextMenuAbsolutePath(target);
-    if (absolutePath === null || environmentId === null) return;
+    if (environmentId === null) return;
 
     const reveal = action === "reveal-in-folder";
     const editor =
@@ -170,7 +173,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
         editor,
         ...remoteHost,
         absolutePath,
-        isFile: target.isDirectory !== true,
+        isFile: !isDirectory,
       });
       if (url !== undefined && (await openRemoteEditorUrl(url))) return;
       toastManager.add({
@@ -198,6 +201,82 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     });
   };
 
+  return { capabilities, activatePath };
+}
+
+export function useFilePreviewReveal(environmentId: EnvironmentId | null, path: string | null) {
+  const { capabilities, activatePath } = useFileActions(environmentId);
+  const resolve = useMessages();
+  const label = path && isHostPath(path) ? capabilities.revealLabel : undefined;
+  const reveal = () => {
+    if (path && label) void activatePath("reveal-in-folder", path);
+  };
+  const onContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    if (!label || !window.desktopBridge || event.defaultPrevented) return;
+    const nodes = event.nativeEvent.composedPath();
+    if (
+      !nodes.includes(event.currentTarget) ||
+      nodes.some(
+        (node) =>
+          isElementOfAnyWindow(node) &&
+          (node.matches("input,textarea,select,button,a[href],audio,video,[role=textbox]") ||
+            (node as HTMLElement).isContentEditable),
+      )
+    )
+      return;
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const selection = event.currentTarget.ownerDocument.getSelection();
+    const canCopy = selection !== null && !selection.isCollapsed;
+    const position = { x: event.clientX, y: event.clientY };
+    const source = contextMenuSourceOf(event);
+    void settlePromise(async () => {
+      const action = await api.contextMenu.show(
+        [
+          {
+            id: "cut",
+            editRole: "cut",
+            label: resolve(msg({ context: "Edit menu item" })`Cut`),
+            disabled: true,
+          },
+          {
+            id: "copy",
+            editRole: "copy",
+            label: resolve(msg({ context: "Edit menu item" })`Copy`),
+            disabled: !canCopy,
+          },
+          {
+            id: "paste",
+            editRole: "paste",
+            label: resolve(msg({ context: "Edit menu item" })`Paste`),
+            disabled: true,
+          },
+          {
+            id: "selectAll",
+            editRole: "selectAll",
+            label: resolve(msg({ context: "Edit menu item" })`Select All`),
+          },
+          { id: "reveal-in-folder", label },
+        ],
+        position,
+        source,
+      );
+      if (action === "reveal-in-folder") reveal();
+    });
+  };
+  return { label, reveal, onContextMenu };
+}
+
+export function useFileContextMenu(environmentId: EnvironmentId | null) {
+  const { capabilities, activatePath } = useFileActions(environmentId);
+  const resolve = useMessages();
+  const editorIcons = useEditorMenuIcons(capabilities.editorIds);
+  const activate = async (action: FileContextMenuAction, target: FileContextMenuTarget) => {
+    const absolutePath = resolveFileContextMenuAbsolutePath(target);
+    if (absolutePath !== null) await activatePath(action, absolutePath, target.isDirectory);
+  };
   const show = async (
     target: FileContextMenuTarget,
     position?: { x: number; y: number },

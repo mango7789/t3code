@@ -2,22 +2,116 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
+import { definitionLanguage } from "@t3tools/shared/definitionLanguage";
 import type { ProjectDefinitionInput, ProjectDefinitionResult } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
+import type ts from "typescript";
 import { createMessageConnection } from "vscode-jsonrpc/node.js";
 
 import { isWithinRoot } from "./KnownWorkspaces.ts";
+import type { WorkspaceEntries, WorkspaceEntriesError } from "./WorkspaceEntries.ts";
 
-type Language = "python" | "cpp";
+const servers = {
+  cpp: [
+    "clangd",
+    "--background-index=false",
+    "--clang-tidy=false",
+    "--enable-config=false",
+    "-j=2",
+  ],
+  swift: ["sourcekit-lsp"],
+  go: ["gopls"],
+  rust: ["rust-analyzer"],
+  ruby: ["ruby-lsp"],
+  lua: ["lua-language-server"],
+  php: ["intelephense", "--stdio"],
+  shell: ["bash-language-server", "start"],
+  dart: ["dart", "language-server", "--protocol=lsp"],
+  zig: ["zls"],
+} as const;
+type Language = "python" | "typescript" | keyof typeof servers;
+const clangLanguages: Record<string, string> = {
+  c: "c",
+  m: "objective-c",
+  mm: "objective-cpp",
+  cu: "cuda-cpp",
+  cuh: "cuda-cpp",
+};
 type Location = { uri: string; range: { start: { line: number } } };
 
+function startTypeScript(cwd: string) {
+  const entry = NodeModule.createRequire(import.meta.url)
+    .resolve("typescript/lib/tsserver.js")
+    .replace("/app.asar/node_modules/typescript/", "/app.asar.unpacked/node_modules/typescript/");
+  const child = NodeChildProcess.fork(
+    entry,
+    ["--useNodeIpc", "--disableAutomaticTypingAcquisition", "--noGetErrOnBackgroundUpdate"],
+    {
+      cwd,
+      execArgv: [],
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+    },
+  );
+  let seq = 0;
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (child.pid && child.exitCode === null && child.signalCode === null) child.kill();
+  };
+  child.once("error", close);
+  child.once("exit", close);
+  const send = (command: string, args: object) =>
+    child.send({ seq: ++seq, type: "request", command, arguments: args });
+  return {
+    cwd,
+    close,
+    get closed() {
+      return closed;
+    },
+    async definition(input: ProjectDefinitionInput, file: string): Promise<Location[]> {
+      send("open", { file, fileContent: input.contents, projectRootPath: cwd });
+      try {
+        const request = seq + 1;
+        const { promise, resolve, reject } = Promise.withResolvers<Location[]>();
+        const failed = () => reject(new Error("TypeScript server stopped"));
+        const receive = (message: ts.server.protocol.DefinitionResponse) => {
+          if (message.type !== "response" || message.request_seq !== request) return;
+          if (!message.success) return failed();
+          resolve(
+            (message.body ?? []).map((span) => ({
+              uri: NodeURL.pathToFileURL(span.file).href,
+              range: { start: { line: span.start.line - 1 } },
+            })),
+          );
+        };
+        child.on("message", receive);
+        child.once("exit", failed);
+        child.once("error", failed);
+        try {
+          send("definition", { file, line: input.line + 1, offset: input.character + 1 });
+          return await promise;
+        } finally {
+          child.off("message", receive);
+          child.off("exit", failed);
+          child.off("error", failed);
+        }
+      } finally {
+        if (child.connected) send("close", { file });
+      }
+    },
+  };
+}
+
 function startServer(cwd: string, language: Language) {
+  if (language === "typescript") return startTypeScript(cwd);
   const python = language === "python";
   const child = NodeChildProcess.spawn(
-    python ? process.execPath : "clangd",
+    python ? process.execPath : servers[language][0],
     python
       ? [
           // Pyright's worker needs a physical entry and adjacent typeshed files.
@@ -26,7 +120,7 @@ function startServer(cwd: string, language: Language) {
             .replace("/app.asar/node_modules/pyright/", "/app.asar.unpacked/node_modules/pyright/"),
           "--stdio",
         ]
-      : ["--background-index=false", "--clang-tidy=false", "--enable-config=false", "-j=2"],
+      : servers[language].slice(1),
     {
       cwd,
       stdio: ["pipe", "pipe", "ignore"],
@@ -55,6 +149,8 @@ function startServer(cwd: string, language: Language) {
       return closed;
     },
     async definition(input: ProjectDefinitionInput, absolutePath: string) {
+      // A missing executable emits ENOENT asynchronously. Do not write to its dead pipe.
+      if (!child.pid || closed) throw new Error("Language server unavailable");
       if (!initialized) {
         await rpc.sendRequest("initialize", {
           processId: process.pid,
@@ -68,7 +164,14 @@ function startServer(cwd: string, language: Language) {
       await rpc.sendNotification("textDocument/didOpen", {
         textDocument: {
           ...textDocument,
-          languageId: language,
+          languageId:
+            language === "cpp"
+              ? (clangLanguages[
+                  absolutePath.slice(absolutePath.lastIndexOf(".") + 1).toLowerCase()
+                ] ?? "cpp")
+              : language === "shell"
+                ? "shellscript"
+                : language,
           version: ++version,
           text: input.contents,
         },
@@ -138,16 +241,81 @@ export const makeDefinitionLookup = Effect.gen(function* () {
         lock.withPermits(1),
       );
   });
-  const python = yield* makeSlot("python");
-  const cpp = yield* makeSlot("cpp");
+  const slots = new Map<string, Effect.Success<ReturnType<typeof makeSlot>>>();
+  for (const language of ["python", "typescript", ...Object.keys(servers)] as Language[]) {
+    slots.set(language, yield* makeSlot(language));
+  }
   return Effect.fnUntraced(function* (input: ProjectDefinitionInput, absolutePath: string) {
     // clangd canonicalizes paths, including /var → /private/var on macOS.
     const cwd = yield* fs.realPath(input.cwd);
     const source = yield* fs.realPath(absolutePath);
     if (!isWithinRoot(path, source, cwd)) return "unavailable" as const;
-    if (/\.pyi?$/i.test(source)) return yield* python({ ...input, cwd }, source);
-    if (/\.(?:c|cc|cpp|cxx|h|hh|hpp|hxx|ipp|tpp|inl)$/i.test(source))
-      return yield* cpp({ ...input, cwd }, source);
-    return "unavailable" as const;
+    const language = definitionLanguage(source);
+    const lookup = language && slots.get(language);
+    if (!lookup) return "unavailable" as const;
+    return yield* lookup({ ...input, cwd }, source).pipe(
+      Effect.orElseSucceed(() => "unavailable" as const),
+    );
   });
+});
+
+// With no server, require one unambiguous declaration, never a plain text occurrence.
+const declarations: Partial<Record<NonNullable<ReturnType<typeof definitionLanguage>>, RegExp>> = {
+  go: /^\s*(?:func\s+(?:\([^)]*\)\s*)?|(?:type|var|const)\s+)(\w+)/,
+  rust: /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|trait|enum|type|mod|const|static)\s+(\w+)/,
+  swift:
+    /^\s*(?:(?:public|private|internal|static|final|open|override)\s+)*(?:func|class|struct|enum|protocol|actor|typealias|var|let)\s+(\w+)/,
+  kotlin:
+    /^\s*(?:(?:public|private|internal|open|override|data|suspend|inline)\s+)*(?:class|fun|interface|object|val|var)\s+(\w+)/,
+  scala:
+    /^\s*(?:(?:final|private|override|case|sealed)\s+)*(?:def|class|object|trait|val|var)\s+(\w+)/,
+  php: /^\s*(?:(?:public|private|protected|static|abstract|final)\s+)*(?:class|interface|function|trait|enum|const)\s+(\w+)/,
+  ruby: /^\s*(?:class|module|def)\s+(?:self\.)?(\w+)/,
+  shell: /^\s*(?:function\s+([\w-]+)|([\w-]+)\s*\(\s*\)\s*(?:\{|$))/,
+  lua: /^\s*(?:local\s+)?function\s+(?:\w+[.:])*(\w+)/,
+  zig: /^\s*(?:pub\s+)?(?:fn|const|var)\s+(\w+)/,
+  vue: /^\s*(?:export\s+)?(?:async\s+)?(?:function|const|let|class|interface|type)\s+([\w$]+)/,
+};
+const typedDeclaration =
+  /^\s*(?:(?:public|internal|private|protected|static|final|virtual|async|abstract|sealed|override|partial|synchronized)\s+)*(?:class|interface|enum|struct|record|[\w.]+(?:<[^>]+>)?(?:\[\])?\??(?=\s+\w+\s*\())\s+(\w+)/;
+export const findDeclaration = Effect.fnUntraced(function* (
+  input: ProjectDefinitionInput,
+  search: WorkspaceEntries["Service"]["searchContents"],
+): Effect.fn.Return<ProjectDefinitionResult, WorkspaceEntriesError> {
+  const language = definitionLanguage(input.relativePath);
+  const pattern =
+    language === "java" || language === "csharp" || language === "dart"
+      ? typedDeclaration
+      : language && declarations[language];
+  if (!pattern) return "unavailable";
+  const lines = input.contents.split("\n");
+  const name = lines[input.line]?.slice(input.character).match(/^[\w$]+/)?.[0];
+  if (!name || name.length > 128 || !/^[a-zA-Z_$]/.test(name)) return "notFound";
+  const declares = (line: string) => {
+    if (/^\s*(?:return|throw|new|await|yield|case)\b/.test(line)) return false;
+    const match = pattern.exec(line);
+    return match?.[1] === name || match?.[2] === name;
+  };
+  const matches = yield* search({
+    cwd: input.cwd,
+    query: name,
+    caseSensitive: true,
+    wholeWord: true,
+    useRegex: false,
+    limit: 200,
+  });
+  if (matches.truncated) return "notFound";
+  const targets = matches.matches
+    .filter(
+      (entry) =>
+        entry.path !== input.relativePath &&
+        definitionLanguage(entry.path) === language &&
+        declares(entry.lineContent),
+    )
+    .map((entry) => ({ relativePath: entry.path, line: entry.lineNumber }));
+  for (const [i, line] of lines.entries()) {
+    if (declares(line)) targets.push({ relativePath: input.relativePath, line: i + 1 });
+    if (targets.length > 1) return "notFound";
+  }
+  return targets.length === 1 ? targets[0]! : "notFound";
 });

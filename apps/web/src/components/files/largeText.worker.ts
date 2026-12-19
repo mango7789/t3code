@@ -9,6 +9,7 @@ import {
   LARGE_TEXT_MAX_ROWS,
   LARGE_TEXT_MAX_COLUMNS,
   PREVIEW_PAGE_ROWS,
+  type TableQuery,
   type TextPreviewRequest,
   type TextPreviewResult,
 } from "./largeTextProtocol";
@@ -68,27 +69,113 @@ async function read(start: number, end: number, as = encoding) {
     throw new PreviewError({ code: "text-not-utf8" });
   }
 }
-async function page(index: number) {
+let revision = 0;
+let requested = 0;
+let order: Uint32Array | undefined;
+
+function records(text: string, maxRows: number) {
+  return parseDelimitedPreview(text, delimiter!, {
+    maxRows,
+    maxColumns: LARGE_TEXT_MAX_COLUMNS,
+    maxCellLength: MAX_RECORD_BYTES,
+    detectCsv: false,
+    stripBom: false,
+  }).rows;
+}
+
+function sortKey(value: string): string | number {
+  const text = value.trim();
+  if (!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:e[+-]?\d+)?%?$/i.test(text)) return text;
+  const number = Number(text.replace(/[,%]/g, ""));
+  return text.endsWith("%") ? number / 100 : number;
+}
+
+async function queryTable(id: number, { sort, filters }: TableQuery) {
+  if (!complete || !delimiter) return;
+  requested = id;
+  const tests = Object.entries(filters).map(([col, text]) => ({
+    column: Number(col),
+    text: text.toLowerCase(),
+  }));
+  let result: Uint32Array | undefined;
+  if (sort || tests.length) {
+    const matches = new Uint32Array(entries - 1);
+    const keys: (string | number)[] = [];
+    let count = 1;
+    for (let start = 1; start < entries - 1;) {
+      let end = start + 1;
+      while (end < entries - 1 && end - start < 1024 && at(end + 1) - at(start) <= MAX_RECORD_BYTES)
+        end++;
+      const text = await read(at(start), at(end));
+      if (id !== requested) return;
+      const rows = records(text, end - start);
+      for (const [offset, row] of rows.entries()) {
+        if (!tests.every(({ column, text }) => (row[column] ?? "").toLowerCase().includes(text)))
+          continue;
+        matches[count++] = start + offset;
+        if (sort) keys[start + offset] = sortKey(row[sort.column] ?? "");
+      }
+      start = end;
+    }
+    result = matches.subarray(0, count);
+    if (sort) {
+      const sign = sort.direction === "ascending" ? 1 : -1;
+      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+      result.subarray(1).sort((a, b) => {
+        const x = keys[a]!,
+          y = keys[b]!;
+        if (x === "" || y === "") return Number(x === "") - Number(y === "");
+        if (typeof x === "number") return sign * (typeof y === "number" ? x - y : -1);
+        return sign * (typeof y === "number" ? 1 : collator.compare(x, y));
+      });
+    }
+  }
+  order = result;
+  revision = id;
+  await page(0, true);
+}
+
+async function page(index: number, changed = false) {
+  const id = revision;
   const start = index * PREVIEW_PAGE_ROWS;
-  const end = Math.min(entries - 1, start + PREVIEW_PAGE_ROWS);
+  const count = order?.length ?? entries - 1;
+  const end = Math.min(count, start + PREVIEW_PAGE_ROWS);
   if (start >= end) return;
-  wantedPages.add(index);
+  if (!complete) wantedPages.add(index);
   const as = encoding;
-  const text = await read(at(start), at(end), as);
-  if (as !== encoding) return page(index);
-  const rows = delimiter
-    ? parseDelimitedPreview(text, delimiter, {
-        maxRows: PREVIEW_PAGE_ROWS,
-        maxColumns: LARGE_TEXT_MAX_COLUMNS,
-        maxCellLength: MAX_RECORD_BYTES,
-        detectCsv: false,
-        stripBom: false,
-      }).rows
-    : text
-        .replace(/\r?\n$|\r$/, "")
-        .split(/\r\n|\n|\r/)
-        .map((line) => [line]);
-  reply({ type: "page", index, rows });
+  let rows: string[][];
+  if (order) {
+    rows = await Promise.all(
+      Array.from(
+        order.subarray(start, end),
+        async (row) => records(await read(at(row), at(row + 1)), 1)[0] ?? [""],
+      ),
+    );
+  } else {
+    const text = await read(at(start), at(end), as);
+    if (as !== encoding) return page(index);
+    rows = delimiter
+      ? records(text, PREVIEW_PAGE_ROWS)
+      : text
+          .replace(/\r?\n$|\r$/, "")
+          .split(/\r\n|\n|\r/)
+          .map((line) => [line]);
+  }
+  reply({ type: "page", index, rows, revision: id, ...(changed ? { viewCount: count } : {}) });
+}
+
+async function copyView(rows: Uint32Array) {
+  const source = new Uint8Array(await new Blob(chunks.map((chunk) => chunk.blob)).arrayBuffer());
+  const buffer = new Uint8Array(size + 1);
+  let length = 0;
+  for (const row of rows) {
+    const record = source.subarray(at(row), at(row + 1));
+    buffer.set(record, length);
+    length += record.length;
+    if (row === entries - 2 && record.at(-1) !== 10 && record.at(-1) !== 13 && row !== rows.at(-1))
+      buffer[length++] = 10;
+  }
+  return new TextDecoder(encoding).decode(buffer.subarray(0, length));
 }
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
@@ -276,9 +363,13 @@ self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
       ? open(input)
       : input.type === "page"
         ? page(input.index)
-        : complete
-          ? read(0, size).then((text) => reply({ type: "copy", text }))
-          : Promise.reject(new PreviewError({ code: "text-copy-before-loaded" }))
+        : input.type === "query"
+          ? queryTable(input.revision, input.query)
+          : complete
+            ? (input.view && order ? copyView(order) : read(0, size)).then((text) =>
+                reply({ type: "copy", text }),
+              )
+            : Promise.reject(new PreviewError({ code: "text-copy-before-loaded" }))
   ).catch((cause: unknown) =>
     reply({
       type: "error",

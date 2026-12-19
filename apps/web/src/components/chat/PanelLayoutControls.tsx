@@ -105,10 +105,11 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
           </PopoverPopup>
         </Popover>
       ) : null}
-      {showChangesControl && collapsed && threadRef ? (
+      {showChangesControl && threadRef ? (
         <ThreadPickerControl
           key={threadRef.environmentId + ":" + threadRef.threadId}
           current={threadRef}
+          showBadge={collapsed}
         />
       ) : null}
       {showChangesControl && (changesAvailable || changesOpen) ? (

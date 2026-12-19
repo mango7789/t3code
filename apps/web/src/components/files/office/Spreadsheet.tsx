@@ -3,6 +3,8 @@ import { observeResize } from "~/lib/observeResize";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
 
+import { TableToggle } from "../TableHeader";
+import LargeTextViewer from "../LargeTextViewer";
 import { textDirection } from "~/textDirection";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import {
@@ -61,6 +63,7 @@ export default function Spreadsheet(props: {
   const readMessages = useEffectEvent(() => m);
   const { onError, bytes: source, onDetails, view } = props;
   const gt = useGT();
+  const [table, setTable] = useState(false);
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
   const picking = useRef<AbortController | null>(null);
   const sheetView = useRef<HTMLDivElement>(null);
@@ -180,68 +183,123 @@ export default function Spreadsheet(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
-      <SpreadsheetGrid
-        key={opened.layout.info.activeSheet}
-        scroller={sheetView}
-        engine={opened.engine}
-        layout={opened.layout}
-        initialCell={opened.target}
-        initialSelection={opened.selection}
-        selectedRef={selectedRef}
-        onNavigate={(name, cell) => {
-          const tab = opened.tabs.find((tab) => tab.name.toLowerCase() === name.toLowerCase());
-          if (tab) show(tab.index, cell);
-        }}
-      />
-      <div
-        role="tablist"
-        aria-label={gt`Sheets`}
-        className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border px-2"
-        onKeyDown={(event) => {
-          if (
-            event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.shiftKey ||
-            event.nativeEvent.isComposing
-          )
-            return;
-          // Focus moves before the worker confirms the selected sheet.
-          const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-          const current = Array.from(buttons).findIndex((button) => button === event.target);
-          const next =
-            event.key === "ArrowRight"
-              ? (current + 1) % opened.tabs.length
-              : event.key === "ArrowLeft"
-                ? (current + opened.tabs.length - 1) % opened.tabs.length
-                : event.key === "Home"
-                  ? 0
-                  : event.key === "End"
-                    ? opened.tabs.length - 1
-                    : -1;
-          if (next < 0) return;
-          event.preventDefault();
-          const tab = opened.tabs[next];
-          if (tab) show(tab.index);
-          buttons[next]?.focus();
-        }}
-      >
-        {opened.tabs.map((tab) => (
-          <button
-            key={tab.index}
-            type="button"
-            role="tab"
-            aria-selected={tab.index === opened.layout.info.activeSheet}
-            tabIndex={tab.index === opened.layout.info.activeSheet ? 0 : -1}
-            onClick={() => show(tab.index)}
-            dir={textDirection(tab.name)}
-            className="h-7 shrink-0 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:focus-visible:outline-4 forced-colors:aria-selected:focus-visible:-outline-offset-4"
-          >
-            {tab.name}
-          </button>
-        ))}
+      {table ? (
+        <SheetTable key={opened.layout.info.activeSheet} opened={opened} />
+      ) : (
+        <SpreadsheetGrid
+          key={opened.layout.info.activeSheet}
+          scroller={sheetView}
+          engine={opened.engine}
+          layout={opened.layout}
+          initialCell={opened.target}
+          initialSelection={opened.selection}
+          selectedRef={selectedRef}
+          onNavigate={(name, cell) => {
+            const tab = opened.tabs.find((tab) => tab.name.toLowerCase() === name.toLowerCase());
+            if (tab) show(tab.index, cell);
+          }}
+        />
+      )}
+      <div className="flex shrink-0 items-center gap-1 border-t border-border pr-2">
+        <div
+          role="tablist"
+          aria-label={gt`Sheets`}
+          className="flex h-9 min-w-0 flex-1 items-center gap-1 overflow-x-auto px-2"
+          onKeyDown={(event) => {
+            if (
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              event.nativeEvent.isComposing
+            )
+              return;
+            // Focus moves before the worker confirms the selected sheet.
+            const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            const current = Array.from(buttons).findIndex((button) => button === event.target);
+            const next =
+              event.key === "ArrowRight"
+                ? (current + 1) % opened.tabs.length
+                : event.key === "ArrowLeft"
+                  ? (current + opened.tabs.length - 1) % opened.tabs.length
+                  : event.key === "Home"
+                    ? 0
+                    : event.key === "End"
+                      ? opened.tabs.length - 1
+                      : -1;
+            if (next < 0) return;
+            event.preventDefault();
+            const tab = opened.tabs[next];
+            if (tab) show(tab.index);
+            buttons[next]?.focus();
+          }}
+        >
+          {opened.tabs.map((tab) => (
+            <button
+              key={tab.index}
+              type="button"
+              role="tab"
+              aria-selected={tab.index === opened.layout.info.activeSheet}
+              tabIndex={tab.index === opened.layout.info.activeSheet ? 0 : -1}
+              onClick={() => show(tab.index)}
+              dir={textDirection(tab.name)}
+              className="h-7 shrink-0 rounded-md px-2.5 text-xs text-muted-foreground hover:bg-accent aria-selected:bg-accent aria-selected:text-foreground forced-colors:aria-selected:outline-2 forced-colors:aria-selected:outline-solid forced-colors:aria-selected:-outline-offset-2 forced-colors:aria-selected:focus-visible:outline-4 forced-colors:aria-selected:focus-visible:-outline-offset-4"
+            >
+              {tab.name}
+            </button>
+          ))}
+        </div>
+        <TableToggle active={table} onChange={setTable} />
       </div>
     </div>
+  );
+}
+
+function SheetTable({ opened }: { opened: Opened }) {
+  const {
+    engine,
+    layout: { info, used, hidden },
+    tabs,
+  } = opened;
+  const [text, setText] = useState<string | null>();
+  const gt = useGT();
+  const sheet = info.activeSheet;
+  const tooLarge =
+    used &&
+    ((used.bottom - used.top + 1) * (used.right - used.left + 1) > 200_000 ||
+      used.right - used.left >= 1024);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read display values from the workbook worker only while the table is open.
+  useEffect(() => {
+    if (!used || tooLarge) return;
+    const controller = new AbortController();
+    void engine
+      .call("copy", { sheet, range: used, skip: hidden }, { signal: controller.signal })
+      .then((value) => {
+        if (!controller.signal.aborted) setText(value ?? null);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setText(null);
+      });
+    return () => controller.abort();
+  }, [engine, sheet, used, tooLarge, hidden]);
+  if (!used || tooLarge || text === null || text === "")
+    return (
+      <div className="flex flex-1 items-center justify-center p-4 text-xs text-muted-foreground">
+        {tooLarge
+          ? gt`This file is too large to preview.`
+          : text === null
+            ? gt`This sheet could not be opened.`
+            : gt`This sheet is empty.`}
+      </div>
+    );
+  if (text === undefined) return <FileSurfaceLoading />;
+  return (
+    <LargeTextViewer
+      sheet
+      name={tabs.find((tab) => tab.index === sheet)?.name ?? gt`Table`}
+      delimiter={"\t"}
+      text={text}
+    />
   );
 }
 

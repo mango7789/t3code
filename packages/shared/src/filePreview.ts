@@ -46,6 +46,9 @@ export type FilePreviewKind =
   | "font"
   | "archive"
   | "sqlite"
+  | "doc"
+  | "xls"
+  | "ppt"
   | "docx"
   | "xlsx"
   | "pptx"
@@ -174,6 +177,9 @@ export function binaryPreviewKind(file: {
 export const FILE_TEXT_PREVIEW_MAX_BYTES = 1024 * 1024;
 
 const OFFICE_MIME_TYPES = {
+  doc: "application/msword",
+  xls: "application/vnd.ms-excel",
+  ppt: "application/vnd.ms-powerpoint",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -193,13 +199,19 @@ export function officePreviewKind(file: {
 }): OfficePreviewKind | null {
   const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase() ?? "";
   if (mime === "text/rtf") return "rtf";
+  if (mime === OFFICE_MIME_TYPES.xls && /\.csv$/i.test(file.name)) return null;
   for (const kind of Object.keys(OFFICE_MIME_TYPES) as OfficePreviewKind[]) {
     if (mime === OFFICE_MIME_TYPES[kind]) return kind;
     if (
       (!mime ||
         GENERIC_MIME_TYPES.has(mime) ||
         mime === "text/plain" ||
-        ((kind === "docx" || kind === "xlsx" || kind === "pptx") &&
+        ((kind === "docx" ||
+          kind === "xlsx" ||
+          kind === "pptx" ||
+          kind === "doc" ||
+          kind === "xls" ||
+          kind === "ppt") &&
           (mime === "application/x-ole-storage" || mime === "application/cdfv2")) ||
         (kind === "ipynb" && mime === "application/json")) &&
       file.name.toLowerCase().endsWith(`.${kind}`)

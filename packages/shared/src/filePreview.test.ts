@@ -71,6 +71,9 @@ describe("workspace file previews", () => {
     ).toBe("unsupported");
   });
   it.each([
+    ["report.xls", "xls", "application/vnd.ms-excel"],
+    ["brief.DOC", "doc", "application/msword"],
+    ["slides.ppt", "ppt", "application/vnd.ms-powerpoint"],
     [
       "quarterly-report.DOCX",
       "docx",
@@ -172,7 +175,6 @@ describe("attachment preview classification", () => {
     ["COPYING", "application/octet-stream", "text"],
     ["App.tsx", "application/x-tiled-tsx", "text"],
     ["report.CSV", "application/vnd.ms-excel", "text"],
-    ["report.xls", "application/vnd.ms-excel", "unsupported"],
     ["report.csv", "application/csv", "text"],
     ["image.bmp", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],

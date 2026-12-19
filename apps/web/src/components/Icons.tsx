@@ -1,4 +1,5 @@
 import React, { type ReactNode, type SVGProps, useId } from "react";
+import geminiLogo from "./mcp/logos/gemini.png";
 import { cn } from "~/lib/utils";
 export type Icon = React.FC<SVGProps<SVGSVGElement>>;
 
@@ -440,6 +441,19 @@ export const OpenAI: Icon = ({ className, ...props }) => (
     />
   </svg>
 );
+
+// The bundled Gemini logo has a white square background around the star.
+export const GeminiIcon: Icon = (props) => {
+  const clipId = useId();
+  return (
+    <svg {...props} viewBox="26 26 76 76">
+      <clipPath id={clipId}>
+        <path d="M62 28 Q64 24 66 28 Q73 55 100 62 Q104 64 100 66 Q73 73 66 100 Q64 104 62 100 Q55 73 28 66 Q24 64 28 62 Q55 55 62 28Z" />
+      </clipPath>
+      <image href={geminiLogo} width="128" height="128" clipPath={`url(#${clipId})`} />
+    </svg>
+  );
+};
 
 export const ClaudeAI: Icon = ({ className, ...props }) => (
   <svg

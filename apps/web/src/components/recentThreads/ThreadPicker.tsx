@@ -95,31 +95,56 @@ function usePickerThreads(current: ScopedThreadRef, includeCurrent: boolean) {
   });
 }
 
-export function ThreadPickerControl({ current }: { current: ScopedThreadRef }) {
+function CompletionBadge({
+  current,
+  includeCurrent,
+  onOpen,
+}: {
+  current: ScopedThreadRef;
+  includeCurrent: boolean;
+  onOpen: () => void;
+}) {
+  const count = usePickerThreads(current, includeCurrent).filter((row) => row.unread).length;
+  const gt = useGT();
+  if (!count) return null;
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      onClick={onOpen}
+      className="inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <span
+        role="status"
+        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-success/15 px-1 text-xs font-medium text-success tabular-nums"
+      >
+        <span className="sr-only">{gt`Done`}</span>
+        {count}
+      </span>
+    </button>
+  );
+}
+
+export function ThreadPickerControl({
+  current,
+  showBadge,
+}: {
+  current: ScopedThreadRef;
+  showBadge: boolean;
+}) {
   const [picking, setPicking] = useState(false);
   const key = scopedThreadKey(current);
   const preview = usePreviewCompletion(current);
-  const count = usePickerThreads(current, preview.pending).filter((row) => row.unread).length;
-  const gt = useGT();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- route title clicks and the window shortcut to the same dialog
   useEffect(() => registerThreadPicker(key, () => setPicking(true)), [key]);
   return (
     <>
-      {count > 0 ? (
-        <button
-          type="button"
-          aria-haspopup="dialog"
-          onClick={() => setPicking(true)}
-          className="inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        >
-          <span
-            role="status"
-            className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-success/15 px-1 text-xs font-medium text-success tabular-nums"
-          >
-            <span className="sr-only">{gt`Done`}</span>
-            {count}
-          </span>
-        </button>
+      {showBadge ? (
+        <CompletionBadge
+          current={current}
+          includeCurrent={preview.pending}
+          onOpen={() => setPicking(true)}
+        />
       ) : null}
       {picking ? (
         <ThreadPicker

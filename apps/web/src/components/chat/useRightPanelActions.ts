@@ -116,6 +116,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (diffOpen) return close(activeThreadRef);
+    if (diffAvailable) useDiffPanelStore.getState().selectGitScope(activeThreadRef, "unstaged");
     onDiffPanelOpen?.();
     open(activeThreadRef, "diff");
   };

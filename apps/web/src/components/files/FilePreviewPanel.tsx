@@ -16,6 +16,7 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { useFilePreviewReveal } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
@@ -116,6 +117,7 @@ import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { bindDefinitionLinks, type DefinitionPosition } from "./definitionLinks";
+import { definitionLanguage } from "@t3tools/shared/definitionLanguage";
 import { projectDefinition } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
@@ -1871,7 +1873,7 @@ function FilePreviewPanelContent({
     !isHostFile &&
     !file.data?.truncated &&
     relativePath &&
-    /\.(?:pyi?|c|cc|cpp|cxx|h|hh|hpp|hxx|ipp|tpp|inl)$/i.test(relativePath)
+    definitionLanguage(relativePath)
       ? JSON.stringify([environmentId, threadRef.threadId, cwd, relativePath, revealRequestId])
       : null;
   const definitionHost = useRef<HTMLDivElement | null>(null);
@@ -1954,6 +1956,7 @@ function FilePreviewPanelContent({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
+  const previewReveal = useFilePreviewReveal(environmentId, previewPath ? absolutePath : null);
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
@@ -2209,6 +2212,7 @@ function FilePreviewPanelContent({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           ref={definitionHost}
+          onContextMenu={previewReveal.onContextMenu}
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
         >
           {mayOpenEditor ? (

@@ -41,7 +41,7 @@ import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { useFileContextMenu } from "~/fileContextMenu";
+import { useFilePreviewReveal } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -149,7 +149,11 @@ export function AttachmentFilePreview(props: {
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
-  const officeKind = officePreviewKind(props);
+  const officeKind =
+    (kind === "doc" || kind === "xls" || kind === "ppt") &&
+    !window.desktopBridge?.previewLegacyOffice
+      ? null
+      : officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
   const renderedMode = props.sourceOnly
     ? null
@@ -169,24 +173,14 @@ export function AttachmentFilePreview(props: {
   const sizeFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
-  const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
-  // Files read from the host can be shown in its file manager when that host is this machine.
-  const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
-  const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
-  const reveal = () => {
-    if (!hostPath || !props.asset) return;
-    // The resolver needs a root to accept an absolute path, so split off the parent folder.
-    // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
-    const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
-    const separator = windows
-      ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
-      : hostPath.lastIndexOf("/");
-    void fileContextMenu.activate("reveal-in-folder", {
-      environmentId: props.asset.environmentId,
-      filePath: hostPath.slice(separator + 1),
-      workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
-    });
-  };
+  const {
+    label: revealLabel,
+    reveal,
+    onContextMenu,
+  } = useFilePreviewReveal(
+    props.asset?.environmentId ?? null,
+    props.asset && "resource" in props.asset ? props.asset.resource.path : null,
+  );
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
     onError: (error) =>
@@ -642,7 +636,10 @@ export function AttachmentFilePreview(props: {
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+      onContextMenu={embedded ? undefined : onContextMenu}
+    >
       {embedded ? (
         props.actionsTarget ? (
           createPortal(actions, props.actionsTarget)

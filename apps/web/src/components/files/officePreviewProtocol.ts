@@ -26,9 +26,11 @@ export type WorkbookView = {
   readonly themeFonts: { readonly major: string; readonly minor: string };
 };
 
+export type OfficeWorkerKind = Exclude<OfficePreviewKind, "doc" | "xls" | "ppt">;
+
 export type OfficeWorkerRequest =
   | PreviewUnlock
-  | { readonly type: "open"; readonly kind: OfficePreviewKind; readonly bytes: ArrayBuffer }
+  | { readonly type: "open"; readonly kind: OfficeWorkerKind; readonly bytes: ArrayBuffer }
   | { readonly type: "epub-page"; readonly index: number }
   | { readonly type: "sheet-page"; readonly sheet: number; readonly index: number }
   | { readonly type: "sheet-copy"; readonly sheet: number };

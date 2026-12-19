@@ -17,7 +17,21 @@ const fileRules = {
   set: "none",
   remap: { "file-tree-icon-file": "file" },
   byFileName: expand(rules.fileNames),
-  byFileExtension: expand(rules.fileExtensions),
+  byFileExtension: {
+    ...expand({
+      bibliography: ["bibtex"],
+      typst: ["typst"],
+      image: ["apng", "jpe", "jp2"],
+      svg: ["svgz"],
+      python: ["pyx"],
+      "python-misc": ["npy", "npz", "pyz"],
+      pkl: ["pickle"],
+      database: ["h5", "hdf5", "hdf", "sqlitedb"],
+      word: ["docm"],
+      table: ["xlsb"],
+    }),
+    ...expand(rules.fileExtensions),
+  },
 } satisfies FileTreeIconConfig;
 const resolver = createFileTreeIconResolver(fileRules);
 
@@ -31,6 +45,10 @@ export function materialFolderIcon(path: string, open: boolean) {
   const base = name.replace(/^__(.+)__$/u, "$1").replace(/^[._-]/u, "");
   const icon = folders.get(name) ?? folders.get(base) ?? "folder";
   return open ? `${icon}-open` : icon;
+}
+
+export function materialEntryIcon(path: string, kind: "file" | "directory") {
+  return kind === "directory" ? materialFolderIcon(path, false) : materialFileIcon(path);
 }
 
 export function materialIconUrl(icon: string, theme: "light" | "dark") {

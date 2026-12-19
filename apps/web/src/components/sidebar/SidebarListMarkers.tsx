@@ -111,7 +111,7 @@ export function SidebarDragBoundary(props: {
 }
 
 export function SidebarSectionHeader(props: {
-  marker: "working-header" | "snoozed-header" | "settled-header";
+  marker: "pinned-header" | "working-header" | "snoozed-header" | "settled-header";
   label: string;
   /** A muted trailing count. */
   count: number;
@@ -120,13 +120,15 @@ export function SidebarSectionHeader(props: {
   isDropTarget?: boolean;
   toggle: { containsCurrent?: boolean; expanded: boolean; onToggle: () => void };
 }) {
-  const shelf =
-    props.marker === "working-header"
-      ? "working"
-      : props.marker === "snoozed-header"
-        ? "snoozed"
-        : "settled";
-  const working = shelf === "working";
+  const shelf = (
+    {
+      "pinned-header": "pinned",
+      "working-header": "working",
+      "snoozed-header": "snoozed",
+      "settled-header": "settled",
+    } as const
+  )[props.marker];
+  const plain = shelf === "working" || shelf === "pinned";
   const dotClass = shelf === "snoozed" ? "bg-warning" : "bg-sidebar-muted-foreground/60";
   const badgeClass =
     shelf === "snoozed"
@@ -150,13 +152,13 @@ export function SidebarSectionHeader(props: {
         expanded={props.toggle.expanded}
         aria-current={props.toggle.containsCurrent ? "location" : undefined}
         connected={shelf !== "snoozed" && props.count > 0}
-        variant={working ? "plain" : "shelf"}
-        shelfTone={working ? "neutral" : shelf}
+        variant={plain ? "plain" : "shelf"}
+        shelfTone={plain ? "neutral" : shelf}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
         leading={<span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotClass)} />}
         accessory={
-          working ? (
+          plain ? (
             props.count
           ) : (
             <span

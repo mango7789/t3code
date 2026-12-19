@@ -483,7 +483,7 @@ describe("rightPanelStore", () => {
     });
   });
 
-  it("replaces the standalone explorer with peer file surfaces", () => {
+  it("keeps the explorer as the first file’s opener without duplicating tabs", () => {
     useRightPanelStore.getState().open(refA, "files");
     useRightPanelStore.getState().openFile(refA, "src/index.ts");
     useRightPanelStore.getState().openFile(refA, "src/index.ts");
@@ -493,10 +493,12 @@ describe("rightPanelStore", () => {
       isOpen: true,
       activeSurfaceId: "file:README.md",
       surfaces: [
+        { id: "files", kind: "files" },
         {
           id: "file:src/index.ts",
           kind: "file",
           relativePath: "src/index.ts",
+          openedFrom: "files",
           revealLine: null,
           revealRequestId: expect.any(Number),
         },
@@ -504,6 +506,7 @@ describe("rightPanelStore", () => {
           id: "file:README.md",
           kind: "file",
           relativePath: "README.md",
+          openedFrom: "file:src/index.ts",
           revealLine: null,
           revealRequestId: expect.any(Number),
         },
@@ -511,11 +514,31 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("returns to the opener across tab switches, chained jumps and preview replacements", () => {
+    const store = useRightPanelStore.getState();
+    const active = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id;
+    store.open(refA, "diff");
+    store.openFile(refA, "src/index.ts");
+    store.openFile(refA, "README.md");
+    store.openFile(refA, "README.md", 45);
+    store.open(refA, "files");
+    store.activateSurface(refA, "file:README.md");
+    store.closeSurface(refA, "file:README.md");
+    expect(active()).toBe("file:src/index.ts");
+    store.closeSurface(refA, "file:src/index.ts");
+    expect(active()).toBe("diff");
+    store.activateSurface(refA, "files");
+    store.openFile(refA, "a.ts", undefined, "preview");
+    store.openFile(refA, "b.ts", undefined, "preview");
+    store.closeSurface(refA, "file:b.ts");
+    expect(active()).toBe("files");
+  });
+
   it("reuses a file preview while preserving files opened permanently", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    store.open(refA, "files");
     store.openFile(refA, "src/index.ts", undefined, "preview");
     store.openFile(refA, "README.md", undefined, "preview");
     expect(state().surfaces.map((surface) => surface.id)).toEqual(["file:README.md"]);

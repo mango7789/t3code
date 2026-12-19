@@ -9,6 +9,8 @@ import { useEffectEvent, lazy, Suspense, useContext, useEffect, useRef, useState
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 
+import { TableToggle } from "./TableHeader";
+import LargeTextViewer from "./LargeTextViewer";
 import VirtualTablePreview from "./VirtualTablePreview";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -29,6 +31,7 @@ import {
 import {
   officePreviewDownloadLimit,
   type OfficeFileSource,
+  type OfficeWorkerKind,
   type OfficeWorkerResult,
 } from "./officePreviewProtocol";
 import { readBoundedDocument } from "./readBoundedDocument";
@@ -41,6 +44,7 @@ const NotebookPreview = lazy(() => import("./NotebookPreview"));
 
 type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
 
+const LegacyOfficeViewer = lazy(() => import("./LegacyOfficeViewer"));
 const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
 
 export default function OfficeViewer(
@@ -48,20 +52,23 @@ export default function OfficeViewer(
     readonly kind: OfficePreviewKind;
   },
 ) {
+  if (props.kind === "doc" || props.kind === "xls" || props.kind === "ppt")
+    return <LegacyOfficeViewer {...props} kind={props.kind} />;
   if (props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx")
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
         <OpenXmlOfficeViewer {...props} kind={props.kind} />
       </Suspense>
     );
-  return <ExtendedOfficeViewer {...props} />;
+  return <ExtendedOfficeViewer {...props} kind={props.kind} />;
 }
 
-function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficePreviewKind }) {
+function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeWorkerKind }) {
   const gt = useGT();
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
   const locale = useFormattingLocale();
+  const [table, setTable] = useState(false);
   const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
   const [epubPage, setEpubPage] = useState<Extract<
     OfficeWorkerResult,
@@ -334,9 +341,12 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
           >
             <ChevronRightIcon className="size-3.5" />
           </FileSurfaceAction>
+          {sheet && !sheet.truncated && sheet.rowCount > 0 && (
+            <TableToggle active={table} onChange={setTable} />
+          )}
         </div>
       ) : null}
-      {props.kind === "ods" && sheet ? (
+      {props.kind === "ods" && sheet && (!table || sheet.truncated) ? (
         <div
           className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
           role="status"
@@ -373,6 +383,18 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeP
             />
           </Suspense>
         </>
+      ) : sheet && table && !sheet.truncated && sheet.rowCount > 0 ? (
+        copyText === undefined ? (
+          <FileSurfaceLoading />
+        ) : (
+          <LargeTextViewer
+            sheet
+            key={page}
+            name={sheetName(page)}
+            delimiter={"\t"}
+            text={copyText}
+          />
+        )
       ) : sheet ? (
         <>
           <FileSurfaceNotice>

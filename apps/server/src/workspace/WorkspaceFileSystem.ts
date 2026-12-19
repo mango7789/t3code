@@ -30,7 +30,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
-import { makeDefinitionLookup } from "./definitionLookup.ts";
+import { findDeclaration, makeDefinitionLookup } from "./definitionLookup.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
@@ -718,7 +718,12 @@ export const make = Effect.gen(function* () {
         workspaceRoot: input.cwd,
         relativePath: input.relativePath,
       });
-      return yield* lookup(input, target.absolutePath);
+      const result = yield* lookup(input, target.absolutePath);
+      if (result !== "unavailable") return result;
+      return yield* findDeclaration(
+        { ...input, relativePath: target.relativePath },
+        workspaceEntries.searchContents,
+      );
     },
     Effect.orElseSucceed(() => "unavailable" as const),
   );

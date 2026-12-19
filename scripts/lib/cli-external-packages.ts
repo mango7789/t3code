@@ -49,6 +49,8 @@ const CURSOR_RUNTIME_DEPENDENCIES = [
 
 export function isRuntimeExternalCliDependency(id: string): boolean {
   return (
+    id === "typescript" ||
+    id.startsWith("typescript/") ||
     CLI_RUNTIME_EXTERNAL_PREFIXES.some((prefix) => id.startsWith(prefix)) ||
     CURSOR_RUNTIME_DEPENDENCIES.some((name) => id === name || id.startsWith(`${name}/`))
   );

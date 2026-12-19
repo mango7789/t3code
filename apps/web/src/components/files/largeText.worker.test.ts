@@ -3,6 +3,7 @@ import { expect, it, vi } from "vite-plus/test";
 
 import {
   PREVIEW_PAGE_ROWS,
+  type TableQuery,
   type TextPreviewRequest,
   type TextPreviewResult,
 } from "./largeTextProtocol";
@@ -34,12 +35,16 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   await import("./largeText.worker");
   worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", ...input } }));
   await loaded.promise;
-  return (index: number) =>
+  let revision = 0;
+  return (index: number, query?: TableQuery) =>
     new Promise<string[][]>((resolve, reject) => {
       pageIndex = index;
       resolvePage = resolve;
       rejectPage = reject;
-      worker.dispatchEvent(new MessageEvent("message", { data: { type: "page", index } }));
+      const data: TextPreviewRequest = query
+        ? { type: "query", revision: ++revision, query }
+        : { type: "page", index };
+      worker.dispatchEvent(new MessageEvent("message", { data }));
     });
 }
 
@@ -127,6 +132,37 @@ it("cancels the body of a rejected download", async () => {
       "document-unavailable",
     );
     expect(cancel).toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps the header and original row boundaries across sorted and filtered pages", async () => {
+  const text =
+    "Name,Value,City\r\n" +
+    Array.from(
+      { length: 70 },
+      (_, index) =>
+        `"A\n${index}",${index === 68 ? "-1.5" : index === 4 ? "" : index},${index % 2 ? "Paris" : "Rome"}`,
+    ).join("\r\n");
+  try {
+    const page = await openWorker({ text, delimiter: "," });
+    const header = ["Name", "Value", "City"];
+    const first = await page(0, {
+      sort: { column: 1, direction: "ascending" },
+      filters: { 0: "a", 2: "rom" },
+    });
+    expect(first.slice(0, 3)).toEqual([header, ["A\n68", "-1.5", "Rome"], ["A\n0", "0", "Rome"]]);
+    expect(await page(1)).toEqual([
+      ["A\n62", "62", "Rome"],
+      ["A\n64", "64", "Rome"],
+      ["A\n66", "66", "Rome"],
+      ["A\n4", "", "Rome"],
+    ]);
+    expect(await page(0, { sort: null, filters: { 1: "absent" } })).toEqual([header]);
+    expect(await page(0, { sort: null, filters: {} })).toEqual(
+      parseDelimitedPreview(text, ",").rows.slice(0, PREVIEW_PAGE_ROWS),
+    );
   } finally {
     vi.unstubAllGlobals();
   }

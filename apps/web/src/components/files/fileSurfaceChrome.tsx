@@ -89,12 +89,10 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     color: var(--code-foreground, var(--foreground)) !important;
   }
 
-  /* Move the renderer's 1ch inset into the gutter, keeping the text origin fixed.
-     Half the button + the 2px divider + 1px inset gives VS Code's 11px offset. */
-  :host([data-file-folds]) [data-column-number] { padding-inline: 10px calc(16px + 1ch); }
-  :host([data-file-folds]) [data-line] { padding-inline-start: 1px; }
+  /* The editor positions carets and selections at gutter width + 1ch. Shift only the fold button. */
+  :host([data-file-folds]) [data-column-number] { padding-inline: 10px 17px; }
   [data-fold-line] {
-    position: absolute; top: 0; right: 0; z-index: 3;
+    position: absolute; top: 0; right: calc(1px - 1ch); z-index: 3;
     width: 16px; height: 1lh; padding: 0; border: 0;
     display: grid; place-items: center; font: inherit; color: var(--diffs-fg-number);
     background: transparent; cursor: pointer; opacity: 0.7;

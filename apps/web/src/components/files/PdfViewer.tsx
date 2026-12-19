@@ -18,7 +18,6 @@ import { useMessages, msg, useGT, plural, part } from "gt-react";
 
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
-import { Input } from "~/components/ui/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand } from "~/keybindings";
@@ -756,13 +755,18 @@ export default function PdfViewer(props: {
     >
       {ready ? (
         <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border/60 px-1 py-1 text-xs">
-          <div className="mr-auto flex items-center gap-1 whitespace-nowrap tabular-nums">
-            {editingPage ? (
-              <>
-                <Input
-                  nativeInput
-                  size="compact"
-                  className="w-14"
+          <div
+            aria-live="polite"
+            aria-atomic="true"
+            className="relative mr-auto flex h-6 items-center rounded-md px-1 font-medium whitespace-nowrap tabular-nums has-[button:hover]:bg-accent"
+          >
+            <span
+              className="flex h-5 items-center"
+              style={{ width: `calc(${String(pdf.numPages).length}ch + 0.5rem)` }}
+            >
+              {editingPage ? (
+                <input
+                  className="h-full w-full min-w-0 rounded-sm bg-primary/5 px-1 text-right ring-1 ring-ring/60 outline-none ring-inset"
                   inputMode="numeric"
                   enterKeyHint="go"
                   aria-label={gt`Page number`}
@@ -788,26 +792,27 @@ export default function PdfViewer(props: {
                     scroll.current?.focus({ preventScroll: true });
                   }}
                 />
-                <span>/ {pdf.numPages}</span>
-              </>
-            ) : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                title={gt`Go to page`}
-                aria-live="polite"
-                onClick={() => setEditingPage(true)}
-              >
-                {gt`${plural(
-                  { count: pdf.numPages },
-                  {
-                    one: part`${{ current: String(current + 1) }} / ${{ count: pdf.numPages }} page`,
-                    other: part`${{ current: String(current + 1) }} / ${{ count: pdf.numPages }} pages`,
-                  },
-                )}`}
-              </Button>
-            )}
+              ) : (
+                <button
+                  type="button"
+                  className="h-full w-full cursor-pointer px-1 text-right after:absolute after:inset-0 focus-visible:rounded-sm focus-visible:-outline-offset-2"
+                  aria-label={gt`Go to page` + " · " + (current + 1)}
+                  onClick={() => setEditingPage(true)}
+                >
+                  {current + 1}
+                </button>
+              )}
+            </span>
+            <span>
+              {" / "}
+              {gt`${plural(
+                { count: pdf.numPages },
+                {
+                  one: part`${{ count: pdf.numPages }} page`,
+                  other: part`${{ count: pdf.numPages }} pages`,
+                },
+              )}`}
+            </span>
           </div>
           <FileSurfaceAction
             label={gt`Previous page`}

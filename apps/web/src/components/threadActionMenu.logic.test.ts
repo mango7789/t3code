@@ -85,15 +85,24 @@ describe("buildThreadActionMenuItems", () => {
 });
 
 describe("buildSidebarThreadMenuItems", () => {
+  it("offers Finder only for a local workspace and keeps copy actions flat", () => {
+    for (const canReveal of [true, false]) {
+      const items = buildSidebarThreadMenuItems({ ...baseState, canReveal, confirmsDelete: true });
+      expect(items.some((item) => item.id === "reveal-in-folder")).toBe(canReveal);
+      expect(items.filter((item) => item.id.startsWith("copy")).map((item) => item.id)).toEqual([
+        "copy-thread",
+        "copy-thread-id",
+      ]);
+    }
+  });
   it("keeps guest sharing, copying and triage open to read-only clients", () => {
     const items = buildSidebarThreadMenuItems({
       ...baseState,
       canOperate: false,
       canTriage: true,
       grouped: false,
-      branch: "main",
+      canReveal: false,
       canShareWithGuest: true,
-      canContinueElsewhere: true,
       canMoveWorkspace: true,
       confirmsDelete: true,
     });
@@ -102,15 +111,17 @@ describe("buildSidebarThreadMenuItems", () => {
         ...(item.disabled ? [item.id] : []),
         ...disabled(item.children ?? []),
       ]);
+    expect(items.every((item) => !item.children)).toBe(true);
+    expect(
+      items.some(({ id }) => ["snooze", "settle", "continue-elsewhere", "archive"].includes(id)),
+    ).toBe(false);
+    expect(items.at(-1)).toMatchObject({ id: "delete", destructive: true, separatorBefore: true });
     expect(disabled(items)).toEqual([
       "pin",
       "rename",
       "regenerate-title",
-      "organize",
       "group",
       "move-workspace",
-      "continue-elsewhere",
-      "archive",
       "delete",
     ]);
   });

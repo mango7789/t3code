@@ -100,5 +100,8 @@ export type SheetMethods = {
     readonly (readonly string[])[]
   >;
   /** The cells as they show, as tab-separated text to paste; undefined when they cannot be read. */
-  readonly copy: Method<{ readonly sheet: number; readonly range: CellRange }, string | undefined>;
+  readonly copy: Method<
+    { readonly sheet: number; readonly range: CellRange; readonly skip?: SheetLayout["hidden"] },
+    string | undefined
+  >;
 };

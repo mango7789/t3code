@@ -1,4 +1,4 @@
-import { type CSSProperties, memo, useId } from "react";
+import { type CSSProperties, memo } from "react";
 
 import {
   normalizeProviderAccentColor,
@@ -12,6 +12,7 @@ import {
   AnthropicIcon,
   AntigravityIcon,
   ClaudeAI,
+  GeminiIcon,
   Icon,
   OllamaIcon,
   OpenAI,
@@ -21,25 +22,11 @@ import {
 import { cn } from "~/lib/utils";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ProviderPackageIcon } from "./ProviderPackageIcon";
-import geminiLogo from "../mcp/logos/gemini.png";
 import {
   AcpRegistryAgentIcon,
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
 } from "../settings/AcpRegistryIcon";
-
-// The bundled Gemini logo has a white square background around the star.
-const GeminiIcon: Icon = (props) => {
-  const clipId = useId();
-  return (
-    <svg {...props} viewBox="26 26 76 76">
-      <clipPath id={clipId}>
-        <path d="M62 28 Q64 24 66 28 Q73 55 100 62 Q104 64 100 66 Q73 73 66 100 Q64 104 62 100 Q55 73 28 66 Q24 64 28 62 Q55 55 62 28Z" />
-      </clipPath>
-      <image href={geminiLogo} width="128" height="128" clipPath={`url(#${clipId})`} />
-    </svg>
-  );
-};
 
 const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,
@@ -101,9 +88,17 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
   );
 }
 
+function antigravityModelFamily(value: string | undefined) {
+  const name = value?.trim().toLowerCase();
+  if (name?.startsWith("gemini")) return "gemini";
+  if (name?.startsWith("claude")) return "claude";
+  return null;
+}
+
 export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   driverKind: ProviderDriverKind;
   model?: string | undefined;
+  modelName?: string | undefined;
   displayName: string;
   accentColor?: string | undefined;
   acpRegistryAgentId?: string | undefined;
@@ -116,12 +111,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   badgeClassName?: string;
   indicatorBackground?: string;
 }) {
-  const model = props.driverKind === "antigravity" ? props.model?.toLowerCase() : undefined;
-  const modelIcon = model?.startsWith("gemini")
-    ? GeminiIcon
-    : model?.startsWith("claude")
-      ? ClaudeAI
+  const family =
+    props.driverKind === "antigravity"
+      ? (antigravityModelFamily(props.model) ?? antigravityModelFamily(props.modelName))
       : null;
+  const modelIcon = family === "gemini" ? GeminiIcon : family === "claude" ? ClaudeAI : null;
   const Icon = modelIcon ?? PROVIDER_ICON_BY_PROVIDER[props.driverKind] ?? null;
   const packageIcon = modelIcon ? undefined : providerClients.get(props.driverKind)?.icon;
   const indicatorBackground = props.indicatorBackground ?? "var(--card)";

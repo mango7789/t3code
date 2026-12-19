@@ -63,6 +63,7 @@ export type RightPanelSurface =
       revealLine: number | null;
       revealRequestId: number;
       tabMode?: "preview";
+      openedFrom?: string;
       attachment?: ChatFileAttachment;
       sshText?: string;
       /** Deepest workspace path retained for navigating back down after moving up. */
@@ -593,10 +594,15 @@ const withoutSurfaces = (
   let activeSurfaceId = current.activeSurfaceId;
   if (activeSurfaceId !== null && closing.has(activeSurfaceId)) {
     const activeIndex = current.surfaces.findIndex((surface) => surface.id === activeSurfaceId);
+    const active = current.surfaces[activeIndex];
+    const opener = active?.kind === "file" ? active.openedFrom : undefined;
     const fallbackIndex = current.surfaces
       .slice(0, activeIndex)
       .filter((surface) => !closing.has(surface.id)).length;
-    activeSurfaceId = surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ?? null;
+    activeSurfaceId =
+      surfaces.find((surface) => surface.id === opener)?.id ??
+      surfaces[Math.min(fallbackIndex, surfaces.length - 1)]?.id ??
+      null;
   }
   return {
     ...current,
@@ -1144,11 +1150,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               return upsertSurface(current, singletonSurface("files"));
             }
             const relativePath = normalizeWorkspaceFilePath(requestedPath);
-            const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
-            );
             const surfaceId = `file:${relativePath}` as const;
-            const existing = withoutStandaloneExplorer.find(
+            const existing = current.surfaces.find(
               (surface): surface is FileSurface =>
                 surface.id === surfaceId && surface.kind === "file",
             );
@@ -1160,20 +1163,27 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               preview ? "preview" : "kept",
             );
             if (sshText !== undefined) surface.sshText = sshText;
-            const previewIndex = preview
-              ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
-              : -1;
+            const previewIndex = preview ? current.surfaces.findIndex(isPreviewFileSurface) : -1;
+            const source = current.surfaces.find((entry) => entry.id === current.activeSurfaceId);
+            if (source?.id === surface.id) {
+              if (existing?.openedFrom) surface.openedFrom = existing.openedFrom;
+            } else if (source && current.isOpen) {
+              // A preview may replace its own tab. Carry its origin forward, not the replaced file.
+              const origin =
+                source.kind === "file" && current.surfaces[previewIndex] === source
+                  ? source.openedFrom
+                  : source.id;
+              if (origin && origin !== surface.id) surface.openedFrom = origin;
+            }
             return {
               ...current,
               isOpen: true,
               activeSurfaceId: surface.id,
               surfaces: existing
-                ? withoutStandaloneExplorer.map((entry) =>
-                    entry.id === surface.id ? surface : entry,
-                  )
+                ? current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry))
                 : previewIndex < 0
-                  ? [...withoutStandaloneExplorer, surface]
-                  : withoutStandaloneExplorer.map((entry, index) =>
+                  ? [...current.surfaces, surface]
+                  : current.surfaces.map((entry, index) =>
                       index === previewIndex ? surface : entry,
                     ),
             };

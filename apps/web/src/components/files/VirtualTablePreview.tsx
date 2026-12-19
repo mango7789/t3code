@@ -1,4 +1,5 @@
 /* oxlint-disable react/no-array-index-key -- Positions identify source rows and columns. */
+import { TableHeader, type TableControls } from "./TableHeader";
 import { ReadingCaret } from "./ReadingCaret";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -15,6 +16,8 @@ const savedRowPositions = createPositionMemory<{
 
 export default function VirtualTablePreview(props: {
   readonly name: string;
+  readonly controls?: TableControls | undefined;
+  readonly revision?: number;
   readonly count: number;
   readonly columns: number;
   readonly getRows: (page: number) => readonly (readonly string[])[] | undefined;
@@ -70,6 +73,8 @@ export default function VirtualTablePreview(props: {
     { length: props.columns },
     (_, column) => measured?.[column] ?? columnWidth,
   );
+  const pinned = props.controls?.pinned && available >= 180;
+  if (pinned) sizes[0] = Math.min(sizes[0]!, Math.floor(available * 0.55));
   const offsets = [0];
   for (const size of sizes) offsets.push(offsets[offsets.length - 1]! + size);
   const firstColumn = props.source
@@ -85,6 +90,8 @@ export default function VirtualTablePreview(props: {
     { length: Math.max(0, lastColumn - firstColumn) },
     (_, i) => firstColumn + i,
   );
+  if (pinned && firstColumn > 0) columns.unshift(0);
+  const gap = pinned && firstColumn > 0 ? offsets[firstColumn]! - sizes[0]! : 0;
   const offset = (column: number) => offsets[column]!;
   const tableWidth = props.source ? "100%" : Math.max(width, offset(props.columns) + rowHeader);
   const hasHorizontalOverflow = !props.source && offset(props.columns) + rowHeader > width;
@@ -112,7 +119,7 @@ export default function VirtualTablePreview(props: {
               {props.header.map((cell, i) => (
                 <th
                   key={i}
-                  className="min-w-32 max-w-80 border-b px-3 py-1.5 text-left font-medium whitespace-nowrap"
+                  className="min-w-32 max-w-80 border-b pr-12 pl-3 py-1.5 text-left font-semibold whitespace-nowrap"
                 >
                   {cell}
                 </th>
@@ -170,35 +177,57 @@ export default function VirtualTablePreview(props: {
           {!props.source ? (
             <div
               role="row"
-              className="relative z-10 flex min-h-[29px] shrink-0 border-b border-border bg-muted/60 font-medium backdrop-blur"
+              className="relative z-10 flex h-[29px] shrink-0 border-b border-primary/25 bg-primary/10 font-semibold"
             >
               <div
                 className="sticky left-0 z-10 shrink-0 border-r border-border bg-background"
                 style={{ width: rowHeader }}
               />
-              <div style={{ width: offset(firstColumn), flexShrink: 0 }} />
-              {columns.map((column) => (
-                <SharedTooltipTrigger
-                  key={column}
-                  render={
-                    <div
-                      role="columnheader"
-                      aria-colindex={column + 1}
-                      className="shrink-0 overflow-hidden border-r border-border/40 px-3 py-1.5 text-ellipsis whitespace-pre"
-                      style={{ width: sizes[column] }}
-                    >
-                      {props.header?.[column] ??
-                        columnLabel(props.columnIndexes?.[column] ?? column)}
-                    </div>
-                  }
-                  label={
-                    props.header?.[column] ?? columnLabel(props.columnIndexes?.[column] ?? column)
-                  }
-                />
-              ))}
+              <div style={{ width: pinned ? 0 : offset(firstColumn), flexShrink: 0 }} />
+              {columns.map((column) => {
+                const label =
+                  props.header?.[column] || columnLabel(props.columnIndexes?.[column] ?? column);
+                if (!props.controls)
+                  return (
+                    <SharedTooltipTrigger
+                      key={column}
+                      render={
+                        <div
+                          role="columnheader"
+                          aria-colindex={column + 1}
+                          className="shrink-0 overflow-hidden border-r border-border px-3 py-1.5 text-ellipsis whitespace-pre"
+                          style={{ width: sizes[column] }}
+                        >
+                          {label}
+                        </div>
+                      }
+                      label={label}
+                    />
+                  );
+                const fixed = pinned && column === 0;
+                const sort = props.controls.query.sort;
+                return (
+                  <div
+                    key={column}
+                    role="columnheader"
+                    aria-colindex={column + 1}
+                    aria-sort={sort?.column === column ? sort.direction : "none"}
+                    className={`flex shrink-0 items-center border-r border-border ${fixed ? "sticky z-1 bg-background before:pointer-events-none before:absolute before:inset-0 before:bg-primary/10" : ""}`}
+                    style={{
+                      width: sizes[column],
+                      ...(fixed ? { left: rowHeader, marginRight: gap } : {}),
+                    }}
+                  >
+                    <TableHeader column={column} label={label} controls={props.controls} />
+                  </div>
+                );
+              })}
             </div>
           ) : null}
           <ScaledRows
+            key={props.revision}
+            pinned={!!pinned}
+            gap={gap}
             {...props}
             columnsVisible={columns}
             sizes={sizes}
@@ -215,6 +244,8 @@ export default function VirtualTablePreview(props: {
 function RowPage(
   props: Parameters<typeof VirtualTablePreview>[0] & {
     page: number;
+    pinned: boolean;
+    gap: number;
     columnsVisible: number[];
     sizes: number[];
     rowHeights?: ReadonlyMap<number, number> | undefined;
@@ -275,7 +306,9 @@ function RowPage(
             {!props.source ? (
               <div
                 style={{
-                  width: props.sizes.slice(0, props.firstColumn).reduce((a, b) => a + b, 0),
+                  width: props.pinned
+                    ? 0
+                    : props.sizes.slice(0, props.firstColumn).reduce((a, b) => a + b, 0),
                   flexShrink: 0,
                 }}
               />
@@ -289,9 +322,21 @@ function RowPage(
                 className={
                   props.source
                     ? `min-w-0 flex-1 px-3 py-1 ${props.wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}`
-                    : "shrink-0 border-r border-border/40 px-3 py-1.5 whitespace-pre-wrap break-words tabular-nums"
+                    : `shrink-0 border-r border-border/40 px-3 py-1.5 whitespace-pre-wrap break-words tabular-nums ${props.pinned && column === 0 ? "relative z-1 bg-background font-medium shadow-sm" : ""}`
                 }
-                style={props.source ? undefined : { width: props.sizes[column] }}
+                style={
+                  props.source
+                    ? undefined
+                    : {
+                        width: props.sizes[column],
+                        ...(props.pinned && column === 0
+                          ? {
+                              transform: "translateX(var(--preview-scroll-left, 0px))",
+                              marginRight: props.gap,
+                            }
+                          : {}),
+                      }
+                }
               >
                 {row?.[column] ?? ""}
               </div>
@@ -373,7 +418,8 @@ function ScaledRows(
   const [top, setTop] = useState(0);
   const pendingReveal = useRef<PendingReveal | null>(null);
   const pendingEnd = useRef<number | null>(null);
-  const positionKey = useContext(PreviewPositionKey);
+  const fileKey = useContext(PreviewPositionKey);
+  const positionKey = props.revision ? null : fileKey;
   const savedPosition = savedRowPositions.get(positionKey);
   const handledReveal = useRef<string | null>(savedPosition?.revealKey ?? null);
   const pendingRestore = useRef(savedPosition?.position);
