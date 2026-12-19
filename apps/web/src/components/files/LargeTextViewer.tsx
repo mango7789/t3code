@@ -17,6 +17,7 @@ import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useClientSettings } from "~/hooks/useSettings";
 import {
+  FILE_PREVIEW_TOOLBAR_CLASS,
   FileSurfaceAction,
   FileSurfaceFailure,
   FileSurfaceLoading,
@@ -401,10 +402,37 @@ export default function LargeTextViewer(props: {
   const columnCount = meta.count ? meta.columns : 0;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div
-        className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
-        role="status"
-      >
+      <div className={FILE_PREVIEW_TOOLBAR_CLASS} role="status">
+        <span className="min-w-0 flex-1 truncate tabular-nums">
+          {count < meta.count ? countFormat.format(count - 1) + " / " : null}
+          {/* Counts appear once indexing ends; the prefix count alone would understate the file. */}
+          {!meta.complete
+            ? null
+            : props.delimiter
+              ? `${gt`${plural(
+                  { count: rowCount },
+                  {
+                    one: part`${{ formatted: countFormat.format(rowCount) }} row`,
+                    other: part`${{ formatted: countFormat.format(rowCount) }} rows`,
+                  },
+                )}`} · ${gt`${plural(
+                  { count: columnCount },
+                  {
+                    one: part`${{ formatted: countFormat.format(columnCount) }} column`,
+                    other: part`${{ formatted: countFormat.format(columnCount) }} columns`,
+                  },
+                )}`}`
+              : gt`${plural(
+                  { count: meta.count },
+                  {
+                    one: part`${{ formatted: countFormat.format(meta.count) }} line`,
+                    other: part`${{ formatted: countFormat.format(meta.count) }} lines`,
+                  },
+                )}`}
+          {!props.sheet && meta.complete && meta.sizeBytes !== undefined
+            ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
+            : null}
+        </span>
         {props.delimiter && meta.complete && columnCount > 1 && (
           <FileSurfaceAction
             label={gt`Pin first column`}
@@ -420,34 +448,6 @@ export default function LargeTextViewer(props: {
           </FileSurfaceAction>
         )}
         {busy && <Spinner size="sm" tone="muted" />}
-        {count < meta.count ? countFormat.format(count - 1) + " / " : null}
-        {/* Counts appear once indexing ends; the prefix count alone would understate the file. */}
-        {!meta.complete
-          ? null
-          : props.delimiter
-            ? `${gt`${plural(
-                { count: rowCount },
-                {
-                  one: part`${{ formatted: countFormat.format(rowCount) }} row`,
-                  other: part`${{ formatted: countFormat.format(rowCount) }} rows`,
-                },
-              )}`} · ${gt`${plural(
-                { count: columnCount },
-                {
-                  one: part`${{ formatted: countFormat.format(columnCount) }} column`,
-                  other: part`${{ formatted: countFormat.format(columnCount) }} columns`,
-                },
-              )}`}`
-            : gt`${plural(
-                { count: meta.count },
-                {
-                  one: part`${{ formatted: countFormat.format(meta.count) }} line`,
-                  other: part`${{ formatted: countFormat.format(meta.count) }} lines`,
-                },
-              )}`}
-        {!props.sheet && meta.complete && meta.sizeBytes !== undefined
-          ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
-          : null}
       </div>
       {!meta.complete ? (
         <div className="pointer-events-none absolute right-4 bottom-3 z-20">

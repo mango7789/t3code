@@ -315,7 +315,7 @@ describe("bounded binary previews", () => {
     }
   });
 
-  it.each([1280])(
+  it.each([1280, 320])(
     "shows generated SQLite columns and retains picker focus at %i px",
     async (width) => {
       await page.viewport(width, 800);
@@ -351,6 +351,7 @@ describe("bounded binary previews", () => {
           "14",
         ]);
         const trigger = screen.container.querySelector<HTMLButtonElement>('[aria-label="Table"]')!;
+        expect(trigger.offsetWidth).toBeLessThan(200);
         await act(() => trigger.focus());
         await userEvent.keyboard("{Enter}");
         await expect

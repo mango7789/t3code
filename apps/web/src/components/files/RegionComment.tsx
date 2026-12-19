@@ -6,7 +6,6 @@ import {
 import { FileSelectionToolbar, resolveVisibleSelectionPlacement } from "./FileSelectionToolbar";
 import { isDraftCommentEnter } from "../diffs/commentSubmitShortcut";
 import { T, useGT } from "gt-react";
-import { MessageSquarePlusIcon } from "lucide-react";
 import { createContext, use, useState, useRef, type PointerEvent } from "react";
 import {
   composerTargetKey,
@@ -20,7 +19,6 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { nextFileCommentId } from "./fileCommentAnnotations";
-import { FileSurfaceAction } from "./fileSurfaceChrome";
 
 export const FileCommentTarget = createContext<{
   path: string;
@@ -94,22 +92,20 @@ function RegionLayer({
   index,
   selection,
   onSelect,
+  onTap,
   label,
   capture,
   marks,
-  active,
-  automatic,
   editor,
   onEdit,
 }: {
   index: number;
   selection: Selection | null;
   onSelect: (selection: Selection) => void;
+  onTap?: (() => void) | undefined;
   label: string;
   capture: boolean;
   marks: readonly ReviewCommentContext[];
-  active: boolean;
-  automatic: boolean;
   editor: React.ComponentProps<typeof CitationCommentPopover> | null;
   onEdit: (comment: ReviewCommentContext, boundary: Element | undefined) => void;
 }) {
@@ -130,18 +126,14 @@ function RegionLayer({
   return (
     <div
       data-region-layer={index}
-      data-auto-region={automatic && !drag ? "" : undefined}
-      className={
-        active
-          ? "absolute inset-0 z-10 cursor-crosshair touch-none select-none"
-          : "pointer-events-none absolute inset-0 z-10"
-      }
+      data-auto-region={!drag ? "" : undefined}
+      className="absolute inset-0 z-10 cursor-crosshair select-none data-auto-region:z-auto"
       onPointerDown={(event) => {
-        if (!active || selection || event.target !== event.currentTarget) return;
-        if (automatic && event.pointerType === "touch") return;
+        if (selection || event.target !== event.currentTarget) return;
+        if (event.pointerType === "touch") return;
         if (!event.isPrimary || event.button !== 0) return;
         event.preventDefault();
-        if (automatic) event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();
+        event.currentTarget.ownerDocument.getSelection()?.removeAllRanges();
         event.currentTarget.setPointerCapture(event.pointerId);
         setDrag({ id: event.pointerId, ...point(event) });
       }}
@@ -155,7 +147,10 @@ function RegionLayer({
         if (!next) return;
         setDrag(null);
         const el = event.currentTarget;
-        if (next.width * el.clientWidth < 4 || next.height * el.clientHeight < 4) return;
+        const width = next.width * el.clientWidth;
+        const height = next.height * el.clientHeight;
+        if (width < 4 && height < 4) onTap?.();
+        if (width < 4 || height < 4) return;
         const excerpt = JSON.stringify({
           origin: "top-left",
           x: percent(next.left),
@@ -191,7 +186,7 @@ function RegionLayer({
               type="button"
               aria-description={mark.text}
               aria-label={mark.rangeLabel}
-              className="pointer-events-auto absolute start-0 top-0 grid size-5 cursor-pointer place-items-center rounded-br-md bg-info text-xs font-semibold text-white"
+              className="pointer-events-auto absolute start-0 top-0 z-[3] grid size-5 cursor-pointer place-items-center rounded-br-md bg-info text-xs font-semibold text-white"
               onClick={(event) =>
                 onEdit(mark, event.currentTarget.closest("[data-region-boundary]") ?? undefined)
               }
@@ -227,12 +222,9 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
   const marks =
     comments?.filter((comment) => comment.filePath === target?.path && comment.region) ?? [];
   const nextNumber = marks.reduce((max, item) => Math.max(max, item.region?.number ?? 0), 0) + 1;
-  const pdf = kind === "pdf";
-  const [active, setActive] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [text, setText] = useState("");
   function cancel() {
-    setActive(false);
     setSelection(null);
     setText("");
   }
@@ -280,7 +272,6 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
     }
     setSelection(null);
     setText("");
-    if (!pdf) setActive(!!item.box);
     return true;
   }
   function submit() {
@@ -289,22 +280,10 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
   function label(index: number) {
     const number = String(index + 1);
     if (kind === "slide") return gt`Slide ${{ number }}`;
-    if (kind === "page" || pdf) return gt`Page ${{ number }}`;
+    if (kind === "page" || kind === "pdf") return gt`Page ${{ number }}`;
     if (kind === "cell") return gt`Cell ${{ number }}`;
     return gt`Preview annotation`;
   }
-  const action = target ? (
-    <FileSurfaceAction
-      label={active ? gt`Cancel annotation` : gt`Annotate preview`}
-      pressed={active}
-      onPress={() => {
-        if (active || selection) cancel();
-        else setActive(true);
-      }}
-    >
-      <MessageSquarePlusIcon className="size-3.5" />
-    </FileSurfaceAction>
-  ) : null;
   const editor =
     target && selection && !selection.box && !selection.anchorBox ? (
       <div className="flex shrink-0 flex-col gap-1.5 border-b bg-background p-2">
@@ -340,7 +319,7 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
       </div>
     ) : null;
   function readPassage(container: HTMLElement) {
-    if (!target || active || selection) return null;
+    if (!target || selection) return null;
     const selected = container.ownerDocument.getSelection();
     if (!selected || selected.isCollapsed || selected.rangeCount !== 1) return null;
     const range = selected.getRangeAt(0);
@@ -375,10 +354,9 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
     };
   }
   return {
-    action,
     editor,
     textToolbar: (container: HTMLElement | null) =>
-      target && container && !selection && !active ? (
+      target && container && !selection ? (
         <FileSelectionToolbar<Selection>
           container={container}
           resetKey={target.path}
@@ -401,11 +379,17 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
         event.defaultPrevented
       )
         return;
-      if ((active || selection) && event.key === "Escape") {
+      if (selection && event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
         cancel();
-      } else if (pdf && event.key === "c" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      } else if (
+        (kind === "pdf" || kind === "page") &&
+        event.key === "c" &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey
+      ) {
         const container = event.currentTarget.querySelector<HTMLElement>("[data-region-boundary]");
         if (!container || !container.contains(event.target as Node)) return;
         const passage = readPassage(container);
@@ -416,15 +400,14 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
         setSelection(passage.range);
       }
     },
-    overlay: (index: number) =>
-      target && (pdf || active || marks.length > 0) ? (
+    overlay: (index: number, onTap?: () => void) =>
+      target ? (
         <RegionLayer
           index={index}
+          onTap={onTap}
           label={label(index)}
           capture={!!target.attach}
           selection={selection}
-          active={active || pdf}
-          automatic={pdf && !active}
           marks={marks}
           editor={
             selection?.index === index
@@ -464,7 +447,6 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
           }
           onEdit={(mark, boundary) => {
             if (!mark.region || selection) return;
-            if (!pdf) setActive(true);
             setText(mark.text);
             setSelection({
               index,
@@ -485,16 +467,9 @@ export function useRegionComment(kind: "image" | "slide" | "page" | "cell" | "pd
           }
         />
       ) : null,
-    cell: (index: number, source: string) =>
-      target ? (
-        <FileSurfaceAction
-          label={gt`Add a comment…`}
-          onPress={() =>
-            setSelection({ index, label: label(index), excerpt: source.slice(0, 4000) })
-          }
-        >
-          <MessageSquarePlusIcon className="size-3.5" />
-        </FileSurfaceAction>
-      ) : null,
+    commentCell: target
+      ? (index: number, source: string) =>
+          setSelection({ index, label: label(index), excerpt: source.slice(0, 4000) })
+      : undefined,
   };
 }

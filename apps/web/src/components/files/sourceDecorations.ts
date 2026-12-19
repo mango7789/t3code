@@ -159,7 +159,7 @@ export class SourceDecorations {
     const hashComments = /\.(?:py|pyi|rb|sh|bash|zsh|yaml|yml|toml|r)$/i.test(name);
     for (const row of rows) {
       if (this.mounted.has(row)) continue;
-      const line = Number(row.dataset.line);
+      const line = Number(row.dataset.line ?? 1);
       const ranges: [Highlight, StaticRange][] = [];
       this.mounted.set(row, { node: row.firstChild, ranges });
       const guides: string[] = [];

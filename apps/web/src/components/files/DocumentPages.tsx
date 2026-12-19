@@ -1,6 +1,6 @@
 import DOMPurify from "dompurify";
 import { MinusIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
-import { FileSurfaceAction } from "./fileSurfaceChrome";
+import { FILE_PREVIEW_TOOLBAR_CLASS, FileSurfaceAction } from "./fileSurfaceChrome";
 import { useGT } from "gt-react";
 import { useEffect, useRef, useState } from "react";
 import { useTheme } from "~/hooks/useTheme";
@@ -94,6 +94,7 @@ export default function DocumentPages(props: {
   readonly output?: boolean;
   readonly estimatedOutputHeight?: number;
   readonly details?: string;
+  readonly navigation?: React.ReactNode;
 }) {
   const gt = useGT();
   const { theme, resolvedTheme, themeHalves } = useTheme();
@@ -115,10 +116,11 @@ export default function DocumentPages(props: {
   return (
     <>
       {!props.output ? (
-        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground">
+        <div className={FILE_PREVIEW_TOOLBAR_CLASS}>
           <span className="min-w-0 flex-1 text-muted-foreground tabular-nums" role="status">
             {props.details}
           </span>
+          {props.navigation}
           <FileSurfaceAction
             label={gt`Decrease reading size`}
             disabled={zoom <= 0.5}

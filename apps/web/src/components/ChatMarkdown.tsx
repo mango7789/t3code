@@ -120,7 +120,6 @@ import {
   revealInFileExplorerLabelForOs,
 } from "./preview/fileExplorerLabel";
 import {
-  isFeishuDocument,
   resolveExternalWebLink,
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
@@ -1639,7 +1638,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (!fileLinkMeta) {
       const webLink = resolveExternalWebLink(href);
       const faviconHost = webLink?.hostname || null;
-      const feishuDocument = isFeishuDocument(webLink);
       const hasText = hastHasText(node);
       const pullRequestAutolink = String(
         (props as Record<string, unknown>)["data-pull-request-autolink"] ?? "",
@@ -1765,7 +1763,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               resolveLinkTarget({
                 url: href,
                 event,
-                preference: feishuDocument ? "app" : linkTargetPreference,
+                preference: linkTargetPreference,
                 canOpenInApp: canOpenInPreview,
               }) !== "app"
             ) {
@@ -1774,9 +1772,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               // Localhost links too, on every client: the environment's loopback may be another machine's.
               if (
                 (isElectron &&
-                  (event.altKey ||
-                    (feishuDocument && event.metaKey) ||
-                    isLocalEditorFileHref(href))) ||
+                  (event.altKey || (webLink && event.metaKey) || isLocalEditorFileHref(href))) ||
                 loopbackWebPort(href) !== null
               ) {
                 event.preventDefault();
@@ -1869,8 +1865,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
             });
           }}
         >
-          {faviconHost && hasText && !isPullRequestAutolink ? (
-            <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
+          {webLink && faviconHost && hasText && !isPullRequestAutolink ? (
+            <MarkdownExternalLinkContent
+              origin={webLink.origin}
+              environmentId={threadRef?.environmentId}
+              projectId={threadRef ? readThreadShell(threadRef)?.projectId : undefined}
+              plainText={plainHastText(node)}
+            >
               {linkChildren}
             </MarkdownExternalLinkContent>
           ) : (

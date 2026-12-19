@@ -39,7 +39,7 @@ export function resolveLinkTarget(input: ResolveLinkTargetInput): BrowserLinkTar
   return "app";
 }
 
-/** Before hydration, the default "system" would ignore a saved "app" link target. */
+/** Wait for a saved preference before routing the first click. */
 export async function resolveBrowserLinkTargetPreference(): Promise<BrowserLinkTarget> {
   await ensureClientSettingsHydrated();
   return getClientSettings().browserLinkTarget;

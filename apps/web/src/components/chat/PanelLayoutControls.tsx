@@ -4,7 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { ThreadPickerControl } from "../recentThreads/ThreadPicker";
 import { useDesktopSidebarCollapsed } from "../ui/sidebar";
 import {
-  PanelBottomIcon,
+  TerminalSquare,
   PanelRightIcon,
   FileDiffIcon,
   Maximize2Icon,
@@ -154,7 +154,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             size="sm"
             disabled={!terminalAvailable}
           >
-            <PanelBottomIcon className="size-4" />
+            <TerminalSquare className="size-4" />
           </Toggle>
         </SharedTooltipTrigger>
       ) : null}

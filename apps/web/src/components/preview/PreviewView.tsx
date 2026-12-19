@@ -35,10 +35,9 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
-  BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
   recordVisitForThread,
-  removeUrlForThread,
-  useThreadRecentHistory,
+  useBrowserHistoryStore,
+  useRecentBrowserHistory,
 } from "~/browserHistoryStore";
 import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerDraftStore";
 import { capturePreviewAnnotationScreenshot } from "~/lib/previewAnnotation";
@@ -212,10 +211,6 @@ export function PreviewView({
     useState<DesktopPreviewAnnotationVoiceConfig | null>(null);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const previewState = useThreadPreviewState(threadRef);
-  const recentHistoryEntries = useThreadRecentHistory(
-    threadRef,
-    BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
-  );
   const addPreviewAnnotation = useComposerDraftStore((store) => store.addPreviewAnnotation);
   const addImage = useComposerDraftStore((store) => store.addImage);
   const composerRef = useComposerHandleContext();
@@ -286,6 +281,11 @@ export function PreviewView({
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
+  const recentHistoryEntries = useRecentBrowserHistory(
+    visible &&
+      (snapshot ? activeProfileId : browserDefaults.profileId) !== INCOGNITO_BROWSER_PROFILE_ID,
+  );
+  const removeHistoryUrl = useBrowserHistoryStore((state) => state.removeUrl);
   const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
   const panelRect = useBrowserSurfaceStore((state) =>
     runtimeTabId ? (state.byTabId[runtimeTabId]?.rect ?? null) : null,
@@ -323,7 +323,7 @@ export function PreviewView({
       : null;
   };
 
-  // Incognito visits stay out of the project's persisted history.
+  // Incognito visits stay out of persisted history.
   const isHistoryProfile = (profileId: string | null) =>
     profileId !== null && profileId !== INCOGNITO_BROWSER_PROFILE_ID;
 
@@ -1007,6 +1007,10 @@ export function PreviewView({
         />
       ) : null}
       <PreviewChromeRow
+        key={runtimeTabId}
+        history={recentHistoryEntries}
+        threadRef={threadRef}
+        onRemoveRecent={removeHistoryUrl}
         url={url}
         loading={loading || serverStreamPending}
         canGoBack={canGoBack && !serverInputDisabled}
@@ -1152,7 +1156,7 @@ export function PreviewView({
             environmentId={threadRef.environmentId}
             configuredUrls={configuredUrls}
             recentEntries={recentHistoryEntries}
-            onRemoveRecent={(url) => removeUrlForThread(threadRef, url)}
+            onRemoveRecent={removeHistoryUrl}
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
           />
         ) : null}

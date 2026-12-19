@@ -5,9 +5,10 @@ import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/th
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
 import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
+import { CheckIcon, MessageSquareIcon, SquarePenIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { isPreviewFocused } from "~/lib/previewFocus";
@@ -20,6 +21,7 @@ import { useUiStateStore } from "~/uiStateStore";
 import { resolveThreadLastVisitedAt, useSnoozeWakeClock } from "../Sidebar.logic";
 import { resolveSidebarThreadStatus } from "../sidebar/SidebarThreadRow";
 import { cn } from "~/lib/utils";
+import { Button } from "../ui/button";
 import { CommandDialog, CommandDialogPopup } from "../ui/command";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { CommandPaletteResults } from "../CommandPaletteResults";
@@ -73,19 +75,30 @@ function usePreviewCompletion(current: ScopedThreadRef | null) {
   return { pending: !!key && pending === key, clear: () => setPending(null) };
 }
 
-function usePickerThreads(current: ScopedThreadRef, includeCurrent: boolean) {
+function usePickerThreads(
+  current: ScopedThreadRef,
+  pendingCompletion: boolean,
+  project?: ScopedProjectRef,
+) {
   const visible = useQuietThreadShells();
   const visits = useUiStateStore((state) => state.threadLastVisitedAtById);
   return filterSearchableThreads(visible).flatMap((thread) => {
+    if (
+      project &&
+      (thread.environmentId !== project.environmentId || thread.projectId !== project.projectId)
+    ) {
+      return [];
+    }
     const active = thread.environmentId === current.environmentId && thread.id === current.threadId;
-    if (active && !includeCurrent) return [];
+    if (active && !pendingCompletion && !project) return [];
     const ref = scopeThreadRef(thread.environmentId, thread.id);
     const key = scopedThreadKey(ref);
-    const lastVisitedAt = active
-      ? thread.createdAt
-      : resolveThreadLastVisitedAt(thread.lastVisitedAt, visits[key]);
+    const lastVisitedAt =
+      active && pendingCompletion
+        ? thread.createdAt
+        : resolveThreadLastVisitedAt(thread.lastVisitedAt, visits[key]);
     const unread =
-      active ||
+      (active && pendingCompletion) ||
       hasUnseenCompletion({
         latestRun: thread.latestRun,
         source: thread.source,
@@ -97,14 +110,14 @@ function usePickerThreads(current: ScopedThreadRef, includeCurrent: boolean) {
 
 function CompletionBadge({
   current,
-  includeCurrent,
+  pendingCompletion,
   onOpen,
 }: {
   current: ScopedThreadRef;
-  includeCurrent: boolean;
+  pendingCompletion: boolean;
   onOpen: () => void;
 }) {
-  const count = usePickerThreads(current, includeCurrent).filter((row) => row.unread).length;
+  const count = usePickerThreads(current, pendingCompletion).filter((row) => row.unread).length;
   const gt = useGT();
   if (!count) return null;
   return (
@@ -142,14 +155,14 @@ export function ThreadPickerControl({
       {showBadge ? (
         <CompletionBadge
           current={current}
-          includeCurrent={preview.pending}
+          pendingCompletion={preview.pending}
           onOpen={() => setPicking(true)}
         />
       ) : null}
       {picking ? (
         <ThreadPicker
           current={current}
-          includeCurrent={preview.pending}
+          pendingCompletion={preview.pending}
           onRead={preview.clear}
           onClose={() => setPicking(false)}
         />
@@ -158,15 +171,17 @@ export function ThreadPickerControl({
   );
 }
 
-function ThreadPicker({
+export function ThreadPicker({
   current,
-  includeCurrent,
+  project,
+  pendingCompletion = false,
   onRead,
   onClose,
 }: {
   current: ScopedThreadRef;
-  includeCurrent: boolean;
-  onRead: () => void;
+  project?: { ref: ScopedProjectRef; label: string; onNewThread: () => void };
+  pendingCompletion?: boolean;
+  onRead?: () => void;
   onClose: () => void;
 }) {
   const router = useRouter();
@@ -178,13 +193,13 @@ function ThreadPicker({
   const { projectByKey } = useProjectLookups();
   const labels = new Map(useEnvironmentIdentities().map((env) => [env.environmentId, env.label]));
   const terms = query.toLowerCase().trim().split(/\s+/);
-  const threads = usePickerThreads(current, includeCurrent);
+  const threads = usePickerThreads(current, pendingCompletion, project?.ref);
   const clock = useSnoozeWakeClock(threads.map(({ thread }) => thread));
   const now = new Date(clock).toISOString();
   const rows = threads
     .flatMap(({ thread, ref, key, unread, lastVisitedAt }) => {
-      const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
-      const details = [project?.title, labels.get(thread.environmentId)]
+      const rowProject = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
+      const details = [rowProject?.title, labels.get(thread.environmentId)]
         .filter(Boolean)
         .join(" · ");
       const title = thread.title;
@@ -217,7 +232,7 @@ function ThreadPicker({
           ref,
           key,
           title,
-          project,
+          project: rowProject,
           details,
           time,
           timestamp: time ? Date.parse(time) : 0,
@@ -225,36 +240,46 @@ function ThreadPicker({
       ];
     })
     .sort((a, b) => b.timestamp - a.timestamp || a.key.localeCompare(b.key));
-  const items: CommandPaletteActionItem[] = rows
-    .slice(0, Math.max(60, rows.findLastIndex((row) => row.unread) + 1))
-    .map((row) => ({
-      kind: "action",
-      value: row.key,
-      title: row.title,
-      titleTrailingContent: row.badge ? (
-        <span
-          className={cn(
-            "shrink-0 rounded-full bg-current/10 px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap",
-            row.badge.className,
-          )}
-        >
-          {row.badge.label}
-        </span>
-      ) : null,
-      description: row.details,
-      descriptionBelow: true,
-      searchTerms: [row.title, row.details],
-      icon: row.project ? <ProjectFavicon project={row.project} className="size-4" /> : null,
-      ...(row.time ? { timestamp: formatRelativeTimeLabel(row.time, undefined, messages) } : {}),
-      run: async () => {
-        if (row.key === scopedThreadKey(current)) return onRead();
-        await router.navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(row.ref),
-        });
-      },
-    }));
-  const groups = items.length ? [{ value: "recent", label: gt`Recent threads`, items }] : [];
+  const visibleRows = project
+    ? rows
+    : rows.slice(0, Math.max(60, rows.findLastIndex((row) => row.unread) + 1));
+  const currentKey = scopedThreadKey(current);
+  const items: CommandPaletteActionItem[] = visibleRows.map((row) => ({
+    kind: "action",
+    value: row.key,
+    title: row.title,
+    titleTrailingContent: row.badge ? (
+      <span
+        className={cn(
+          "shrink-0 rounded-full bg-current/10 px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap",
+          row.badge.className,
+        )}
+      >
+        {row.badge.label}
+      </span>
+    ) : null,
+    ...(project ? {} : { description: row.details, descriptionBelow: true }),
+    searchTerms: [row.title, row.details],
+    icon: project ? (
+      row.key === currentKey ? (
+        <CheckIcon className="size-4 text-primary" aria-label={gt`Current thread`} />
+      ) : (
+        <MessageSquareIcon className="size-4" />
+      )
+    ) : row.project ? (
+      <ProjectFavicon project={row.project} className="size-4" />
+    ) : null,
+    ...(row.time ? { timestamp: formatRelativeTimeLabel(row.time, undefined, messages) } : {}),
+    run: async () => {
+      if (row.key === currentKey) return onRead?.();
+      await router.navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(row.ref),
+      });
+    },
+  }));
+  const label = project?.label ?? gt`Recent threads`;
+  const groups = items.length ? [{ value: "threads", label, items }] : [];
   return (
     <CommandDialog
       open
@@ -262,9 +287,24 @@ function ThreadPicker({
         if (!open) onClose();
       }}
     >
-      <CommandDialogPopup aria-label={gt`Recent threads`} onBackdropPointerDown={onClose}>
+      <CommandDialogPopup aria-label={label} onBackdropPointerDown={onClose}>
         <CommandPaletteContent
-          aria-label={gt`Recent threads`}
+          aria-label={label}
+          footerTrailing={
+            project ? (
+              <Button
+                variant="ghost"
+                size="compact"
+                onClick={() => {
+                  onClose();
+                  project.onNewThread();
+                }}
+              >
+                <SquarePenIcon />
+                {gt`New thread`}
+              </Button>
+            ) : null
+          }
           autoHighlight="always"
           inputProps={{ placeholder: gt`Search threads` }}
           mode="none"

@@ -9,7 +9,11 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { observeResize } from "~/lib/observeResize";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { cancelDetachedImage } from "../media/cancelDetachedImage";
-import { FileSurfaceAction, FileSurfaceFailure } from "./fileSurfaceChrome";
+import {
+  FILE_PREVIEW_TOOLBAR_CLASS,
+  FileSurfaceAction,
+  FileSurfaceFailure,
+} from "./fileSurfaceChrome";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText } from "./previewFailureMessages";
 
@@ -133,17 +137,13 @@ export default function PreviewImageContent(props: {
     );
   return (
     <>
-      <div
-        onKeyDown={comment.onKeyDown}
-        className="flex min-h-10 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground"
-      >
-        <span className="tabular-nums">
+      <div className={FILE_PREVIEW_TOOLBAR_CLASS}>
+        <span className="min-w-0 flex-1 truncate tabular-nums">
           {natural.width
             ? `${sizeFormat.format(natural.width)} × ${sizeFormat.format(natural.height)}`
             : gt`Loading image…`}
         </span>
         <div className="flex items-center gap-1">
-          {natural.width ? comment.action : null}
           <FileSurfaceAction
             label={gt`Zoom out`}
             disabled={!natural.width || scale <= MIN_ZOOM}
@@ -176,7 +176,12 @@ export default function PreviewImageContent(props: {
         </div>
       </div>
       {comment.editor}
-      <div data-region-boundary="" ref={ref} className="min-h-0 flex-1 overflow-auto">
+      <div
+        data-region-boundary=""
+        onKeyDown={comment.onKeyDown}
+        ref={ref}
+        className="min-h-0 flex-1 overflow-auto"
+      >
         <div
           className="flex min-h-full min-w-full items-center justify-center p-4"
           style={{
@@ -228,7 +233,7 @@ export default function PreviewImageContent(props: {
                 }}
               />
             </button>
-            {natural.width ? comment.overlay(0) : null}
+            {natural.width ? comment.overlay(0, () => setExpanded(true)) : null}
           </div>
         </div>
       </div>

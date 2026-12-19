@@ -5,7 +5,11 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "~/contextMenuSource";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeThreadRef,
+  scopeProjectRef,
+} from "@t3tools/client-runtime/environment";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -27,6 +31,7 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { ThreadPicker } from "../recentThreads/ThreadPicker";
 import { openThreadPicker } from "../recentThreads/recentThreadVisitsStore";
 import { useDesktopSidebarCollapsed } from "../ui/sidebar";
 import { Badge } from "../ui/badge";
@@ -105,6 +110,8 @@ export const ChatHeader = memo(function ChatHeader({
       ? gt`No project`
       : resolveProjectDisplayTitle(activeProject, projects, projectGroupingSettings)
     : undefined;
+  const [showProjectThreads, setShowProjectThreads] = useState(false);
+  const projectThreadsLabel = activeProject ? gt`Threads in ${{ project: activeProjectName }}` : "";
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const interfaceFont = useClientSettings((settings) => settings.fontFamilySans);
   const breadcrumbContainerRef = useRef<HTMLDivElement>(null);
@@ -249,7 +256,7 @@ export const ChatHeader = memo(function ChatHeader({
     startRename();
   };
   const handleHeaderContextMenu = (event: ReactMouseEvent) => {
-    if (renamingTitle !== null) return;
+    if (renamingTitle !== null || !event.currentTarget.contains(event.target as Node)) return;
     if (!isServerThread && onOpenProjectSettings === undefined) return;
     event.preventDefault();
     if (!isServerThread) {
@@ -322,18 +329,13 @@ export const ChatHeader = memo(function ChatHeader({
                   render={
                     <button
                       type="button"
-                      aria-label={gt`New thread in ${{ project: activeProjectName }}`}
-                      onClick={onNewThreadInProject}
+                      aria-label={projectThreadsLabel}
+                      aria-haspopup="dialog"
+                      onClick={() => setShowProjectThreads(true)}
                       className="inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
-                  label={
-                    <>
-                      <T>
-                        New thread in <Var>{activeProjectName}</Var>
-                      </T>
-                    </>
-                  }
+                  label={projectThreadsLabel}
                 >
                   {projectLabel}
                 </SharedTooltipTrigger>
@@ -463,6 +465,17 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
+      {showProjectThreads && activeProject && onNewThreadInProject ? (
+        <ThreadPicker
+          current={activeThreadRef}
+          project={{
+            ref: scopeProjectRef(activeProject.environmentId, activeProject.id),
+            label: projectThreadsLabel,
+            onNewThread: onNewThreadInProject,
+          }}
+          onClose={() => setShowProjectThreads(false)}
+        />
+      ) : null}
       {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
     </div>
   );

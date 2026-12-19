@@ -1,8 +1,4 @@
-import {
-  scopedProjectKey,
-  scopedThreadKey,
-  scopeProjectRef,
-} from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentId,
   INCOGNITO_BROWSER_PROFILE_ID,
@@ -11,7 +7,6 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { create } from "zustand";
-import { useShallow } from "zustand/react/shallow";
 
 import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
@@ -22,14 +17,8 @@ import {
   type ThreadPreviewState,
 } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import {
-  readProject,
-  readProjects,
-  readThreadShell,
-  useProjects,
-  useQuietThreadShell,
-} from "~/state/entities";
-import { readPrimaryEnvironmentId, usePrimaryEnvironmentId } from "~/state/environments";
+import { readProject, readProjects, readThreadShell } from "~/state/entities";
+import { readPrimaryEnvironmentId } from "~/state/environments";
 import { readPreparedConnection } from "~/state/session";
 
 import { isLocalLoopbackHost, normalizeHostname } from "./browser/browserTargetResolver";
@@ -38,7 +27,6 @@ import {
   ensureClientSettingsHydrated,
   getClientSettings,
   isClientSettingsHydrated,
-  useClientSettings,
 } from "./hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -201,7 +189,7 @@ interface BrowserHistoryStoreState {
     title: string,
     options?: { environmentHostname?: string | null; onlyIfUntitled?: boolean },
   ) => void;
-  removeUrl: (projectKey: string, url: string) => void;
+  removeUrl: (url: string) => void;
   registerThreadProject: (ref: ScopedThreadRef, projectKey: string) => void;
 }
 
@@ -454,18 +442,20 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
         };
       });
     },
-    removeUrl: (projectKey, url) => {
+    removeUrl: (url) => {
       const normalized = normalizeHistoryUrl(url);
       if (!normalized) return;
       updateHistory((state) => {
-        const entries = state.byProjectKey[projectKey];
-        if (!entries) return state;
-        const next = entries.filter((candidate) => candidate.url !== normalized);
-        if (next.length === entries.length) return state;
         const byProjectKey = { ...state.byProjectKey };
-        if (next.length === 0) delete byProjectKey[projectKey];
-        else byProjectKey[projectKey] = next;
-        return { ...state, byProjectKey };
+        let changed = false;
+        for (const [key, entries] of Object.entries(state.byProjectKey)) {
+          const next = entries.filter((entry) => entry.url !== normalized);
+          if (next.length === entries.length) continue;
+          changed = true;
+          if (next.length === 0) delete byProjectKey[key];
+          else byProjectKey[key] = next;
+        }
+        return changed ? { ...state, byProjectKey } : state;
       });
     },
     registerThreadProject: (ref, projectKey) => {
@@ -716,50 +706,21 @@ export function startPreviewTitleRecording(): () => void {
   };
 }
 
-export function removeUrlForThread(ref: ScopedThreadRef, url: string): void {
-  const projectKey = resolveThreadProjectKey(ref);
-  if (!projectKey) return;
-  useBrowserHistoryStore.getState().removeUrl(projectKey, url);
+// Keep the project buckets for writes and local-server aliases. Reads span all projects.
+export function recentBrowserHistory(byProjectKey: BrowserHistoryStoreState["byProjectKey"]) {
+  const entries = new Map<string, BrowserHistoryEntry>();
+  for (const visit of Object.values(byProjectKey).flat()) {
+    const previous = entries.get(visit.url);
+    const latest = previous && previous.lastVisitedAt >= visit.lastVisitedAt ? previous : visit;
+    const title = latest.title ?? previous?.title ?? visit.title;
+    entries.set(visit.url, title && !latest.title ? { ...latest, title } : latest);
+  }
+  return Array.from(entries.values()).sort((a, b) => b.lastVisitedAt - a.lastVisitedAt);
 }
 
-const EMPTY_HISTORY: ReadonlyArray<BrowserHistoryEntry> = [];
-
-function useThreadHistoryProjectKey(ref: ScopedThreadRef): string | null {
-  const threadKey = scopedThreadKey(ref);
-  const shellProjectId = useQuietThreadShell(ref)?.projectId ?? null;
-  const draftProjectKey = useComposerDraftStore((state) => {
-    const draft = state.getDraftSessionByRef(ref);
-    return draft ? scopedProjectKey(scopeProjectRef(draft.environmentId, draft.projectId)) : null;
-  });
-  const projectKey = shellProjectId
-    ? scopedProjectKey(scopeProjectRef(ref.environmentId, shellProjectId))
-    : draftProjectKey;
-  const projects = useProjects();
-  const settings = useClientSettings(selectProjectGroupingSettings);
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const registered = useBrowserHistoryStore(
-    (state) => state.projectKeyByThreadKey[threadKey] ?? null,
-  );
-  const project = projects.find(
-    (candidate) =>
-      scopedProjectKey(scopeProjectRef(candidate.environmentId, candidate.id)) === projectKey,
-  );
-  return project
-    ? deriveHistoryProjectKey(project, projects, settings, primaryEnvironmentId)
-    : registered;
-}
-
-export function useThreadRecentHistory(
-  ref: ScopedThreadRef,
-  limit: number,
-): ReadonlyArray<BrowserHistoryEntry> {
-  const projectKey = useThreadHistoryProjectKey(ref);
-  return useBrowserHistoryStore(
-    useShallow((state) => {
-      const entries = projectKey ? state.byProjectKey[projectKey] : undefined;
-      return entries && entries.length > 0 ? entries.slice(0, limit) : EMPTY_HISTORY;
-    }),
-  );
+export function useRecentBrowserHistory(enabled: boolean) {
+  const byProjectKey = useBrowserHistoryStore((state) => (enabled ? state.byProjectKey : null));
+  return byProjectKey ? recentBrowserHistory(byProjectKey) : [];
 }
 
 export function resetBrowserHistoryForTests(): void {

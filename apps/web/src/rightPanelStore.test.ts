@@ -446,41 +446,41 @@ describe("rightPanelStore", () => {
     });
   });
 
-  it("walks a folder browser up and back down in one tab", () => {
+  it("reuses Files for breadcrumbs and resolved folders, and returns to it from previews", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     store.openFile(refA, "README.md");
     store.openFile(refA, "apps/web/src");
-
-    store.navigateFolder(refA, "file:apps/web/src", "apps", "apps/web/src");
-    expect(state().activeSurfaceId).toBe("file:apps");
+    store.navigateFolder(refA, "apps/web/src", "file:apps/web/src");
+    store.navigateFolder(refA, "apps");
     expect(state().surfaces).toEqual([
+      { id: "files", kind: "files", folderPath: "apps" },
       expect.objectContaining({ id: "file:README.md" }),
-      expect.objectContaining({
-        id: "file:apps",
-        relativePath: "apps",
-        folderTrail: "apps/web/src",
-      }),
     ]);
+    store.openFile(refA, "apps/index.ts", undefined, "preview");
+    store.closeSurface(refA, "file:apps/index.ts");
+    expect(state().activeSurfaceId).toBe("files");
+    store.navigateFolder(refA, "");
+    expect(state().surfaces[0]).toEqual({ id: "files", kind: "files" });
+  });
 
-    store.navigateFolder(refA, "file:apps", "", "apps/web/src");
-    expect(state().surfaces.map((surface) => surface.id)).toEqual(["file:README.md", "files"]);
-    expect(state().surfaces[1]).toEqual({
-      id: "files",
-      kind: "files",
-      folderTrail: "apps/web/src",
-    });
-
-    store.navigateFolder(refA, "files", "apps/web/src", "apps/web/src");
-    expect(state().activeSurfaceId).toBe("file:apps/web/src");
-    expect(state().surfaces[1]).toEqual({
-      id: "file:apps/web/src",
-      kind: "file",
-      relativePath: "apps/web/src",
-      revealLine: null,
-      revealRequestId: 1,
-    });
+  it("remembers the other group and closes to a sibling even across interleaved tabs", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openFile(refA, "first.py");
+    store.openBrowser(refA, "one");
+    store.openFile(refA, "second.py");
+    store.openBrowser(refA, "two");
+    store.activateSurface(refA, "file:first.py");
+    expect(state().groupHistory).toEqual(["browser:two"]);
+    store.open(refA, "subagents");
+    expect(state().groupHistory).toEqual(["file:first.py", "browser:two"]);
+    store.closeSurface(refA, "subagents");
+    expect(state().activeSurfaceId).toBe("file:first.py");
+    store.closeSurface(refA, "file:first.py");
+    expect(state().activeSurfaceId).toBe("file:second.py");
   });
 
   it("keeps the explorer as the first file’s opener without duplicating tabs", () => {

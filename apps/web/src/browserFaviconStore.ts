@@ -312,7 +312,14 @@ function lookupFaviconForThread(
   const originKey = pendingOriginKey(url);
   const pending = originKey ? state.pendingByThreadKey[threadKey]?.[originKey] : undefined;
   if (pending && (!stored || pending.capturedAt > stored.capturedAt)) return pending.dataUrl;
-  return stored?.dataUrl ?? null;
+  if (stored) return stored.dataUrl;
+  if (!originKey || canCanonicalizeFaviconWithoutEnvironment(url)) return null;
+  let newest: BrowserFaviconEntry | undefined;
+  for (const [key, entry] of Object.entries(state.byKey)) {
+    if (key.endsWith(" " + originKey) && (!newest || entry.capturedAt > newest.capturedAt))
+      newest = entry;
+  }
+  return newest?.dataUrl ?? null;
 }
 
 function lookupFaviconEntry(

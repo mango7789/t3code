@@ -321,19 +321,21 @@ export function RightPanelSurfaceContent(props: {
             keybindings={props.keybindings}
             availableEditors={files.availableEditors}
             openInShortcutEnabled={visible}
-            relativePath={surface.kind === "file" ? surface.relativePath : null}
+            relativePath={
+              surface.kind === "file" ? surface.relativePath : (surface.folderPath ?? null)
+            }
             {...(attachment ? { attachment } : {})}
             revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
             onOpenFile={files.onOpenFile}
             onAttachFile={files.onAttachFile}
             onSendComment={files.onSendComment}
-            onNavigateFolder={(relativePath, folderTrail, keepSource) =>
+            onNavigateFolder={(path, resolved) =>
               useRightPanelStore
                 .getState()
-                .navigateFolder(threadRef, surface.id, relativePath, folderTrail, keepSource)
+                .navigateFolder(threadRef, path, resolved ? surface.id : undefined)
             }
-            folderTrail={surface.folderTrail}
+            explorer={surface.kind === "files"}
             onPendingChange={files.onPendingChange}
             selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
             workspaceMutationId={props.workspaceMutationId}

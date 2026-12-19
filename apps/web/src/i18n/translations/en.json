@@ -7561,7 +7561,6 @@
   "95edd468c7119d8f": "Could not reopen view",
   "158a785cabe10dda": "Workspace panel",
   "bd64f274f3a7c225": "Browser previews are only available in the T3 Code desktop app.",
-  "0391227db64b87f9": "Terminal surfaces are only available from a project thread.",
   "102c7f0fb471514a": "Files are only available when a project is open.",
   "f50dec606ae09c8d": "Diff is only available for server threads in Git repositories.",
   "8bd90cda18ebade3": "This thread's branch has no pull request yet.",
@@ -9334,6 +9333,7 @@
   ],
   "bb5a5ea74c0d66a4": "Fast and Ultrafast are unavailable with this ChatGPT connection. Use an existing Codex CLI login for speed options your account supports.",
   "5c0eb4217bb673bd": "Using ChatGPT plan",
+  "e252db097a0789cb": ["Threads in ", ["project"]],
   "5ccdfad88d67abce": "Thread breadcrumb",
   "e250dd3ecc9f364a": ["Open parent thread: ", ["title"]],
   "4f46e7ff1e98cfd0": "Recent threads",
@@ -11800,7 +11800,6 @@
   "3d3c54f5aafdcebf": "0 rows",
   "5345d290bf65406b": [["start"], "–", ["end"], " of ", ["total"]],
   "b86e4d5a4bc96353": "Next rows",
-  "6211869de9f3fca2": "… columns",
   "adaba1f556e715e1": "Archive entries",
   "e79772e814ec4365": [
     [
@@ -11833,7 +11832,6 @@
     ]
   ],
   "9d4119a99c21a0ed": "Preview limited to the first 1 MB.",
-  "ebd8fcabd21bedb9": "Read-only. Up to 50 columns and 1,024 characters per cell. Blob contents are omitted.",
   "8962eefd148dc310": "Name",
   "af79dd554d8d9fc9": "Size",
   "d2e25f6c4e18e214": "Modified",
@@ -11970,16 +11968,6 @@
   "b75105bef8f564a4": "Showing the first 1,024 columns. Source and Save retain every column.",
   "2a6e1b1f209c3888": "This file is empty.",
   "192fc79eb3b5b2cb": "This diagram contains resource URLs, markup, node metadata, or custom configuration. Show Mermaid source to inspect it safely.",
-  "3de9550c8b6d41f4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["formatted"], " cell"],
-        "other": [["formatted"], " cells"]
-      }
-    ]
-  ],
   "87e975b43ae0f3b2": ["Cell ", ["number"]],
   "a9aee54e6e438421": ["Cell ", ["number"], " HTML output"],
   "e34b2579eebf8f8f": ["Cell ", ["number"], " output"],
@@ -11993,23 +11981,12 @@
       }
     ]
   ],
-  "d999fe8cc29e31e4": "Saved outputs only. Code is never executed.",
   "c0dcfa827c8c6fc1": "This notebook is empty.",
   "a58519defb2dad1b": "This document took too long to preview. Open it in another app.",
   "5ae735fc2dd948da": "Could not load the Office viewer. Close the file and try again.",
   "59328be299fd24dc": [["error"], " Save it or open it in another app."],
   "c08a70b56de9ea4a": ["Sheet ", ["number"]],
   "878dcb18b94a11d9": ["Page ", ["number"]],
-  "8112bef16ed1f818": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " slide"],
-        "other": [["count"], " slides"]
-      }
-    ]
-  ],
   "e82459004a28f1e9": [
     [
       "count",
@@ -12029,17 +12006,13 @@
   "b4c3fbeba12067e8": "Sheet",
   "574b6dbc53fdd351": ["Slide ", ["page"], " of ", ["count"]],
   "44dfefcb4f24688d": ["Page ", ["page"], " of ", ["count"]],
-  "21038ca17de5679a": ["Sheet ", ["page"], " of ", ["count"]],
   "145d4a6bf1680bd2": "Cell values only. Charts, images, and formatting are not shown. Limited to 500 rows and 50 columns.",
   "15c077af28a80771": "Cell values only. Charts, images, and formatting are not shown. Preview limited to 250,000 rows, 1,024 columns, and bounded cell text.",
-  "05222a2449fdb67e": "Cell values only. Charts, images, and formatting are not shown.",
-  "9fd5e1a67eef8abb": "Text and images. Layout and embedded objects may differ from the original.",
   "a50be788ea7f39dd": "This sheet has values beyond the previewed columns.",
   "4e847c438e6e8535": "This sheet is empty.",
   "1b663256ff527feb": "Could not render this Office document.",
   "5cf1904d8d2547e8": "Could not load the Office viewer.",
   "77aaf74150206a69": "Could not read the Office viewer response.",
-  "aabd9c9f4b98dfe1": "Fit to width",
   "50ee53f6920ebe57": "Preview limited. Save it or open it in another app to read the full document.",
   "3c2efcf4cb50041b": "This PDF page could not render.",
   "3a6b49a55f30b585": "This PDF took too long to load. Try again.",
@@ -21941,16 +21914,6 @@
   "b8699141a765d996": "Hidden slide",
   "cc8f5047ecbc7757": "This workbook has no visible sheets.",
   "e89641b1ab544173": "This sheet could not be opened.",
-  "8884cc0b9558c120": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " sheet"],
-        "other": [["count"], " sheets"]
-      }
-    ]
-  ],
   "b59e148b58063f63": "These cells could not be drawn. Try scrolling to another area.",
   "47c6aaf52712cbf0": "These cells could not be drawn.",
   "949398bd7daa657e": "Resizing preview...",
@@ -21959,7 +21922,6 @@
   "ba2789c7eafe61e9": "The selected cells could not be copied.",
   "8a87fc86137536a5": "Sheets",
   "a73dcf49debb9b90": "This sheet is empty.",
-  "397d7cee615a9376": [["count"], "+ pages"],
   "36e79f10e316305e": "Preview limited to 1,000 pages.",
   "54be3592ceac7c09": [
     [

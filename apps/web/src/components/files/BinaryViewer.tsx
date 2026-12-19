@@ -18,6 +18,7 @@ import {
 } from "~/components/ui/select";
 
 import {
+  FILE_PREVIEW_TOOLBAR_CLASS,
   FileSurfaceAction,
   FileSurfaceFailure,
   FileSurfaceLoading,
@@ -49,14 +50,6 @@ const rowsLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.Num
     {
       one: part`${{ formatted: format.format(count) }} row`,
       other: part`${{ formatted: format.format(count) }} rows`,
-    },
-  )}`;
-const columnsLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.NumberFormat) =>
-  gt`${plural(
-    { count },
-    {
-      one: part`${{ formatted: format.format(count) }} column`,
-      other: part`${{ formatted: format.format(count) }} columns`,
     },
   )}`;
 const entriesLabel = (count: number, gt: ReturnType<typeof useGT>, format: Intl.NumberFormat) =>
@@ -300,10 +293,14 @@ export default function BinaryViewer(props: {
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {archive ? (
-        <div
-          ref={archiveHeaderRef}
-          className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs"
-        >
+        <div ref={archiveHeaderRef} className={FILE_PREVIEW_TOOLBAR_CLASS}>
+          <span className="min-w-0 flex-1 truncate">
+            {selectedPath ?? (folder || archive.volume || gt`Archive contents`)}
+          </span>
+          <span className="shrink-0 text-muted-foreground">
+            {entriesLabel(archive.entries.length, gt, numberFormat)}
+            {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes, messages, locale)}` : ""}
+          </span>
           <FileSurfaceAction
             label={selectedPath ? gt`Back to archive` : gt`Parent folder`}
             disabled={!selectedPath && !folder}
@@ -330,80 +327,60 @@ export default function BinaryViewer(props: {
           >
             <ChevronLeftIcon className="size-3.5" />
           </FileSurfaceAction>
-          <span className="min-w-0 flex-1 truncate">
-            {selectedPath ?? (folder || archive.volume || gt`Archive contents`)}
-          </span>
-          <span className="shrink-0 text-muted-foreground">
-            {entriesLabel(archive.entries.length, gt, numberFormat)}
-            {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes, messages, locale)}` : ""}
-          </span>
         </div>
       ) : null}
       {database && table ? (
-        <>
-          <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b border-border/60 px-3 py-1 text-xs">
-            <div className="min-w-32 flex-1">
-              <Select
-                value={selectedTable}
-                onValueChange={(value) => {
-                  if (!busy && value !== null) selectPage(0, value);
-                }}
+        <div className={FILE_PREVIEW_TOOLBAR_CLASS}>
+          <div className="me-auto min-w-0 max-w-56">
+            <Select
+              value={selectedTable}
+              onValueChange={(value) => {
+                if (!busy && value !== null) selectPage(0, value);
+              }}
+            >
+              <SelectTrigger
+                aria-label={gt({ context: "noun, database table picker" })`Table`}
+                aria-disabled={busy}
+                aria-busy={busy}
+                size="xs"
+                className="min-w-0"
+                title={table.name}
               >
-                <SelectTrigger
-                  aria-label={gt({ context: "noun, database table picker" })`Table`}
-                  aria-disabled={busy}
-                  aria-busy={busy}
-                  size="xs"
-                >
-                  <SelectValue>
-                    {table.name} ({rowsLabel(table.count, gt, numberFormat)})
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {database.tables.map((item) => (
-                    <SelectItem key={item.name} value={item.name}>
-                      {item.name} ({rowsLabel(item.count, gt, numberFormat)})
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            </div>
-            <FileSurfaceAction
-              label={gt`Previous rows`}
-              disabled={busy || page === 0}
-              focusableWhenDisabled
-              onPress={() => selectPage(page - 1)}
-            >
-              <ChevronLeftIcon className="size-3.5" />
-            </FileSurfaceAction>
-            <span className="shrink-0 tabular-nums" aria-live="polite">
-              {table.count === 0
-                ? gt`0 rows`
-                : gt`${{ start: numberFormat.format(page * SQLITE_PAGE_SIZE + 1) }}–${{ end: numberFormat.format(Math.min(table.count, (page + 1) * SQLITE_PAGE_SIZE)) }} of ${{ total: numberFormat.format(table.count) }}`}
-            </span>
-            <FileSurfaceAction
-              label={gt`Next rows`}
-              disabled={busy || (page + 1) * SQLITE_PAGE_SIZE >= table.count}
-              focusableWhenDisabled
-              onPress={() => selectPage(page + 1)}
-            >
-              <ChevronRightIcon className="size-3.5" />
-            </FileSurfaceAction>
+                <SelectValue>
+                  {table.name} ({rowsLabel(table.count, gt, numberFormat)})
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup>
+                {database.tables.map((item) => (
+                  <SelectItem key={item.name} value={item.name}>
+                    {item.name} ({rowsLabel(item.count, gt, numberFormat)})
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
           </div>
-          <div
-            className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
-            role="status"
+          <span className="shrink-0 tabular-nums" aria-live="polite">
+            {table.count === 0
+              ? gt`0 rows`
+              : gt`${{ start: numberFormat.format(page * SQLITE_PAGE_SIZE + 1) }}–${{ end: numberFormat.format(Math.min(table.count, (page + 1) * SQLITE_PAGE_SIZE)) }} of ${{ total: numberFormat.format(table.count) }}`}
+          </span>
+          <FileSurfaceAction
+            label={gt`Previous rows`}
+            disabled={busy || page === 0}
+            focusableWhenDisabled
+            onPress={() => selectPage(page - 1)}
           >
-            {rowsLabel(table.count, gt, numberFormat)} ·{" "}
-            {rows ? columnsLabel(rows.columns.length, gt, numberFormat) : gt`… columns`}
-            {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes, messages, locale)}` : ""}
-          </div>
-          <FileSurfaceNotice>
-            <T>
-              Read-only. Up to 50 columns and 1,024 characters per cell. Blob contents are omitted.
-            </T>
-          </FileSurfaceNotice>
-        </>
+            <ChevronLeftIcon className="size-3.5" />
+          </FileSurfaceAction>
+          <FileSurfaceAction
+            label={gt`Next rows`}
+            disabled={busy || (page + 1) * SQLITE_PAGE_SIZE >= table.count}
+            focusableWhenDisabled
+            onPress={() => selectPage(page + 1)}
+          >
+            <ChevronRightIcon className="size-3.5" />
+          </FileSurfaceAction>
+        </div>
       ) : null}
       {incorrectPassword !== null ? (
         <FilePasswordPrompt

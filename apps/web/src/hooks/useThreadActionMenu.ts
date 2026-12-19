@@ -1,3 +1,5 @@
+import { dismissContextMenu, showContextMenuFallback } from "../contextMenuFallback";
+import { useWorkspaceReveal } from "../fileContextMenu";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -26,6 +28,7 @@ import { type M, useMessages, msg } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
 import {
+  buildSidebarThreadMenuItems,
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   isThreadTriageAction,
@@ -91,6 +94,7 @@ export function useThreadActionMenu(input: {
   const m = useMessages();
   const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
   const router = useRouter();
+  const revealFolder = useWorkspaceReveal();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const {
@@ -131,7 +135,7 @@ export function useThreadActionMenu(input: {
   });
 
   /** The thread's menu as of now, and a runner for its actions. Null until the thread loads. */
-  const readMenu = (shortcutLabel?: ThreadActionMenuState["shortcutLabel"]) => {
+  const readMenu = (surface: "palette" | "header" = "palette") => {
     if (threadRef === null) return null;
     const thread = readThreadShell(threadRef);
     if (!thread) return null;
@@ -149,39 +153,48 @@ export function useThreadActionMenu(input: {
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
-    const items = buildThreadActionMenuItems(
-      {
-        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
-        canTriage: threadTriagePermitted(threadRef.environmentId),
-        canFind: onFind !== undefined,
-        // With Labs off, an open window still offers its way back.
-        canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
-        isPoppedOut: wasPoppedOut,
-        canRename: onStartRename !== undefined,
-        ...(groups ? { grouped: !!thread.group, groups } : {}),
-        branch: thread.branch ?? null,
-        isPinned: thread.pinnedAt != null,
-        isSettled: supports.settlement && thread.settledOverride === "settled",
-        autoSettleEnabled: thread.autoSettleDisabledAt == null,
-        isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
-        canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
-        isRegeneratingTitle,
-        isRunning: !threadRuntimeCanArchive(thread.runtime),
-        hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
-        supports,
-        snoozePresets,
-        canShareWithGuest,
-        canMoveWorkspace:
-          thread.lineage.relationshipToParent !== "subagent" &&
-          threadCanStartHandoff(thread.handoff) &&
-          readCanMoveThreadWorkspace(threadRef.environmentId),
-        canContinueElsewhere:
-          threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
-        canTurnIntoProject: canTurnThreadIntoProject(threadRef),
-        ...(shortcutLabel ? { shortcutLabel } : {}),
-      },
-      m,
-    );
+    const state: ThreadActionMenuState = {
+      canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+      canTriage: threadTriagePermitted(threadRef.environmentId),
+      canFind: onFind !== undefined,
+      // With Labs off, an open window still offers its way back.
+      canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
+      isPoppedOut: wasPoppedOut,
+      canRename: onStartRename !== undefined,
+      ...(groups ? { grouped: !!thread.group, groups } : {}),
+      branch: thread.branch ?? null,
+      isPinned: thread.pinnedAt != null,
+      isSettled: supports.settlement && thread.settledOverride === "settled",
+      autoSettleEnabled: thread.autoSettleDisabledAt == null,
+      isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
+      canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
+      isRegeneratingTitle,
+      isRunning: !threadRuntimeCanArchive(thread.runtime),
+      hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
+      supports,
+      snoozePresets,
+      canShareWithGuest,
+      canMoveWorkspace:
+        thread.lineage.relationshipToParent !== "subagent" &&
+        threadCanStartHandoff(thread.handoff) &&
+        readCanMoveThreadWorkspace(threadRef.environmentId),
+      canContinueElsewhere:
+        threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+      canTurnIntoProject: canTurnThreadIntoProject(threadRef),
+    };
+    const reveal = revealFolder(thread.environmentId, thread.worktreePath?.trim() || projectCwd);
+    const items =
+      surface === "header"
+        ? buildSidebarThreadMenuItems(
+            {
+              ...state,
+              canReveal: reveal !== null,
+              confirmsDelete: confirmThreadDelete,
+              ...(shortcutLabel ? { shortcutLabel } : {}),
+            },
+            m,
+          )
+        : buildThreadActionMenuItems(state, m);
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
       if (!api) return;
@@ -362,6 +375,9 @@ export function useThreadActionMenu(input: {
           }
           return;
         }
+        case "reveal-in-folder":
+          await reveal?.();
+          return;
         case "copy-path": {
           const workspacePath = thread.worktreePath ?? projectCwd;
           if (!workspacePath) {
@@ -449,7 +465,7 @@ export function useThreadActionMenu(input: {
     void (async () => {
       const api = readLocalApi();
       if (!api || threadRef === null) return;
-      const menu = readMenu(shortcutLabel);
+      const menu = readMenu("header");
       if (!menu) {
         failureToast(
           m(msg("Thread actions unavailable")),
@@ -458,14 +474,16 @@ export function useThreadActionMenu(input: {
         );
         return;
       }
-      const clicked = await settlePromise(() => api.contextMenu.show(menu.items, position, source));
+      const clicked = await settlePromise(() =>
+        showContextMenuFallback(menu.items, position, source, m),
+      );
       if (clicked._tag === "Failure" || clicked.value === null) return;
       await menu.run(clicked.value);
     })();
   };
 
   const closeMenu = () => {
-    void readLocalApi()?.contextMenu.close();
+    dismissContextMenu();
   };
 
   return { openMenu, closeMenu, readMenu };

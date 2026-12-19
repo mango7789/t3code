@@ -2014,6 +2014,25 @@ code {
 :root {
   --diffs-font-family: var(--font-mono);
   --diffs-header-font-family: var(--font-sans);
+  --t3-bracket-0: light-dark(#064ab5, #ffd700);
+  --t3-bracket-1: light-dark(#a3158f, #da70d6);
+  --t3-bracket-2: light-dark(#04775d, #3caeff);
+}
+
+[data-sticky-scope] {
+  font-size: var(--diffs-font-size, 13px);
+}
+
+[data-sticky-scope] ::highlight(t3-bracket-0) {
+  color: var(--t3-bracket-0);
+}
+
+[data-sticky-scope] ::highlight(t3-bracket-1) {
+  color: var(--t3-bracket-1);
+}
+
+[data-sticky-scope] ::highlight(t3-bracket-2) {
+  color: var(--t3-bracket-2);
 }
 
 /* Pele diagrams read their colors through these, so a theme change recolors

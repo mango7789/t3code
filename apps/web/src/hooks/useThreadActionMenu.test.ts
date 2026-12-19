@@ -35,6 +35,11 @@ function recordEffect(action: string) {
   state.completed.resolve();
 }
 
+vi.mock("../contextMenuFallback", () => ({
+  showContextMenuFallback: state.show,
+  dismissContextMenu: vi.fn(),
+}));
+vi.mock("../fileContextMenu", () => ({ useWorkspaceReveal: () => () => null }));
 vi.mock("gt-react", async (importOriginal) => {
   const gt = await importOriginal<typeof import("gt-react")>();
   return { ...gt, useMessages: () => gt.mSource };
@@ -191,6 +196,17 @@ beforeEach(() => {
   state.latestRun = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
+});
+
+it("uses the compact sidebar actions in the header and keeps the palette commands", () => {
+  state.granted.add("secondary");
+  const menu = createMenu();
+  menu.openMenu(position);
+  const ids = state.show.mock.calls[0]?.[0].map((item) => item.id);
+  expect(ids).toContain("copy-thread-id");
+  expect(ids).not.toContain("copy");
+  expect(ids).not.toContain("archive");
+  expect(menu.readMenu()?.items.some((item) => item.id === "archive")).toBe(true);
 });
 
 describe("thread menu permissions", () => {

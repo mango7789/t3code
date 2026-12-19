@@ -100,7 +100,10 @@ export function OfficePages(props: {
     <div
       ref={scroller}
       tabIndex={0}
-      aria-keyshortcuts="Space Shift+Space"
+      aria-keyshortcuts={
+        props.kind === "slide" ? "Space Shift+Space ArrowLeft ArrowRight" : "Space Shift+Space"
+      }
+      data-workspace-focus-default={props.kind === "slide" ? "" : undefined}
       className="relative min-h-0 flex-1 overflow-auto bg-muted/60 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       data-office-pages
       onWheel={cancelPendingScroll}
@@ -226,7 +229,8 @@ function OfficePage(props: {
             ? gt`Slide ${{ number: String(index + 1) }}`
             : gt`Page ${{ number: String(index + 1) }}`
         }
-        className="relative shrink-0 shadow-md"
+        data-comment-page={kind === "page" ? index : undefined}
+        className="relative isolate shrink-0 shadow-md"
         style={{
           width: page.width * scale,
           height: page.height * scale,

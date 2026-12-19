@@ -1,4 +1,4 @@
-import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
+import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import {
   EnvironmentId,
   ThreadId,
@@ -254,7 +254,6 @@ function filePreview(
       revealRequestId={reveal?.requestId ?? 0}
       onOpenFile={vi.fn()}
       onNavigateFolder={vi.fn()}
-      folderTrail={undefined}
       onPendingChange={vi.fn()}
       selectedFilePending={false}
       workspaceMutationId={workspaceMutationId}
@@ -288,7 +287,7 @@ describe("source file focus", () => {
       style.textContent = appCss;
       document.head.append(style);
       using _style = { [Symbol.dispose]: () => style.remove() };
-      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+      await getSyntaxHighlighterPromise("typescript");
       const contents = [
         "export function formatNames(users: User[]) {",
         "  const names = [];",
@@ -351,7 +350,7 @@ describe("source file focus", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const contents = "function run() {\n  return [1,2];\n}\n";
     state.file = {
       relativePath: "run.ts",
@@ -389,7 +388,7 @@ describe("source file focus", () => {
       style.textContent = appCss;
       document.head.append(style);
       using _style = { [Symbol.dispose]: () => style.remove() };
-      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+      await getSyntaxHighlighterPromise("typescript");
       const contents = [
         "export function buildIndex() {",
         ...Array.from({ length: 500 }, (_, i) => "  index.add(" + i + ");"),
@@ -432,6 +431,11 @@ describe("source file focus", () => {
       await userEvent.keyboard("401{Enter}");
       await vi.waitFor(() => expect(row(401)?.hasAttribute("data-jump-line")).toBe(true));
       await vi.waitFor(() => expect(sticky()?.textContent).toContain("buildIndex"));
+      await vi.waitFor(() => {
+        const tokens = sticky()!.querySelectorAll<HTMLElement>("span[style]");
+        const colors = Array.from(tokens, (token) => token.style.color).filter(Boolean);
+        expect(new Set(colors).size).toBeGreaterThan(1);
+      });
       await userEvent.click(sticky()!);
       await vi.waitFor(() => expect(row(1)).toBeTruthy());
       await userEvent.click(map()!);
@@ -446,7 +450,7 @@ describe("source file focus", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const contents = "export const value = " + "item + ".repeat(35) + "last;";
     const panel = (relativePath: string) => {
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
@@ -474,7 +478,7 @@ describe("source file focus", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const panel = () => (
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
         <div data-right-panel-surface-content>{filePreview("server.ts")}</div>
@@ -519,7 +523,7 @@ describe("source file focus", () => {
 
   it("does not undo a reload from disk back over the reloaded file", async () => {
     using _settings = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const file = (contents: string) => {
       state.file = {
         relativePath: "server.ts",
@@ -549,7 +553,7 @@ describe("source file focus", () => {
 
   it("does not rewrite a file with mixed line endings reloaded from disk", async () => {
     using _settings = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const file = (contents: string) => {
       state.file = {
         relativePath: "server.ts",
@@ -574,7 +578,7 @@ describe("source file focus", () => {
 
   it("drops a comment draft whose line a reload from disk removed, so lines can be commented again", async () => {
     using _settings = setup();
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const file = (contents: string) => {
       state.file = {
         relativePath: "server.ts",
@@ -617,7 +621,7 @@ describe("source file scroll", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const sourceFile = (relativePath: string, lines: number) => {
       const contents = Array.from({ length: lines }, (_, i) => `const line${i} = ${i};`).join("\n");
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
@@ -650,7 +654,7 @@ describe("source file scroll", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["text"] });
+    await getSyntaxHighlighterPromise("text");
     // Wrapped lines of differing lengths, so the viewer estimates heights until it measures them.
     const contents = Array.from(
       { length: 140 },
@@ -737,7 +741,7 @@ describe("source file scroll", () => {
       style.textContent = appCss;
       document.head.append(style);
       using _style = { [Symbol.dispose]: () => style.remove() };
-      await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["markdown"] });
+      await getSyntaxHighlighterPromise("markdown");
 
       const lines = Array.from({ length: 400 }, (_, index) => `line ${index + 1} markdown content`);
       const contents = `${lines.join("\n")}\n`;
@@ -1102,7 +1106,7 @@ describe("source file highlight quoting", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const quoteThread = {
       environmentId,
       threadId: ThreadId.make("quote-highlight-thread"),
@@ -1212,7 +1216,7 @@ describe("source file highlight quoting", () => {
     style.textContent = appCss;
     document.head.append(style);
     using _style = { [Symbol.dispose]: () => style.remove() };
-    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    await getSyntaxHighlighterPromise("typescript");
     const dismissThread = {
       environmentId,
       threadId: ThreadId.make("quote-dismiss-thread"),

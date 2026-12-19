@@ -18,7 +18,7 @@ import {
   ChevronRightIcon,
   DownloadIcon,
   FolderOpenIcon,
-  MessageSquarePlusIcon,
+  PaperclipIcon,
   Trash2Icon,
   WrapTextIcon,
   XIcon,
@@ -42,7 +42,6 @@ import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useFilePreviewReveal } from "~/fileContextMenu";
-import { cn } from "~/lib/utils";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
@@ -515,7 +514,7 @@ export function AttachmentFilePreview(props: {
 
   const breadcrumb = (
     <div className="flex min-w-0 flex-1 items-center text-xs">
-      <span className="shrink-0 px-0.5 text-muted-foreground">
+      <span className="max-w-[35%] truncate px-0.5 text-muted-foreground">
         {props.origin ?? gt`Attachment`}
       </span>
       <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
@@ -593,15 +592,6 @@ export function AttachmentFilePreview(props: {
           <FolderOpenIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
-      {url ? (
-        <FileSurfaceAction
-          label={saving ? gt`Preparing file…` : gt`Save file`}
-          disabled={saving}
-          onPress={save}
-        >
-          <DownloadIcon className="size-3.5" />
-        </FileSurfaceAction>
-      ) : null}
       {props.onAttachFile && url ? (
         <FileSurfaceAction
           label={gt`Add to chat`}
@@ -616,7 +606,7 @@ export function AttachmentFilePreview(props: {
               .finally(() => setAttaching(false));
           }}
         >
-          <MessageSquarePlusIcon className="size-3.5" />
+          <PaperclipIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
       {props.onRemove ? (
@@ -632,6 +622,15 @@ export function AttachmentFilePreview(props: {
           <XIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
+      {url ? (
+        <FileSurfaceAction
+          label={saving ? gt`Preparing file…` : gt`Save file`}
+          disabled={saving}
+          onPress={save}
+        >
+          <DownloadIcon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
     </>
   );
 
@@ -645,7 +644,7 @@ export function AttachmentFilePreview(props: {
           createPortal(actions, props.actionsTarget)
         ) : null
       ) : (
-        <div className={cn(FILE_SURFACE_SUBHEADER_CLASS)} data-surface-subheader>
+        <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
           {breadcrumb}
           {actions}
         </div>

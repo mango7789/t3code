@@ -68,13 +68,11 @@ function panel(
     onCopyFilePath: noop,
     onAddBrowser: noop,
     onAddBrowserInProfile: noop,
-    onAddTerminal: noop,
     onAddDiff: noop,
     onAddFiles: noop,
     onAddPullRequest: noop,
     onAddPullRequests: noop,
     browserAvailable: true,
-    terminalAvailable: true,
     diffAvailable: true,
     filesAvailable: true,
     pullRequestAvailable: true,
@@ -261,11 +259,30 @@ describe("side chat tab", () => {
 });
 
 // regression: #19079
+it("switches groups without including hidden tabs in bulk close", async () => {
+  const onActivate = vi.fn();
+  const onCloseSelectedSurfaces = vi.fn();
+  await using screen = await render(
+    panel(DIFF_SURFACE, undefined, { onActivate, onCloseSelectedSurfaces }),
+  );
+  expect(screen.container.querySelectorAll("[data-active-tab]")).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Browser", exact: true }));
+  expect(onActivate).toHaveBeenCalledWith(BROWSER_SURFACE);
+  showContextMenu.mockResolvedValueOnce("close-all");
+  await act(async () => {
+    screen
+      .getByRole("button", { name: "Diff", exact: true })
+      .element()
+      .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  });
+  await vi.waitFor(() => expect(onCloseSelectedSurfaces).toHaveBeenCalledWith([DIFF_SURFACE]));
+});
+
 it("closes the tab even when the pointer moves past the drag threshold", async () => {
   const onCloseSurface = vi.fn();
   const onMoveSurfaces = vi.fn();
   await using screen = await render(
-    panel(BROWSER_SURFACE, undefined, { onCloseSurface, onMoveSurfaces }),
+    panel(DIFF_SURFACE, undefined, { onCloseSurface, onMoveSurfaces }),
   );
   const close = screen.getByRole("button", { name: "Close Diff" }).element();
   const pointer = (type: string, clientX: number) =>

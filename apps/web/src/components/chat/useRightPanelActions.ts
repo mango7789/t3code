@@ -18,6 +18,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { useDiffPanelStore } from "../../diffPanelStore";
 import {
   selectSelectedRightPanelSurface,
@@ -105,9 +106,24 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   // The window that shows this chat, whose panel and focus these actions move.
   const view = useOwnerWindow();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const closePreviewPanel = () => {
+    if (activeThreadRef) {
+      const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
+      if (source) {
+        floatPanelSurfaceOnClose(activeThreadRef, source, {
+          autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
+          previewState: activePreviewState,
+        });
+      }
+      useTerminalUiStateStore.getState().setTerminalOpen(activeThreadRef, false);
+      useRightPanelStore.getState().setMaximized(activeThreadRef, false);
+      useRightPanelStore.getState().close(activeThreadRef);
+    }
+  };
+  const closePreviewPanelStable = useStableCallback(closePreviewPanel);
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
-    const { byThreadKey, open, close } = useRightPanelStore.getState();
+    const { byThreadKey, open } = useRightPanelStore.getState();
     const { surfaces } = selectThreadRightPanelState(byThreadKey, activeThreadRef);
     // Without a Git diff, only a retained tool-call diff still has something to show.
     const retainsToolCallDiff =
@@ -115,7 +131,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useDiffPanelStore.getState().byThreadKey[scopedThreadKey(activeThreadRef)]?.kind ===
         "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
-    if (diffOpen) return close(activeThreadRef);
+    if (diffOpen) return closePreviewPanel();
     if (diffAvailable) useDiffPanelStore.getState().selectGitScope(activeThreadRef, "unstaged");
     onDiffPanelOpen?.();
     open(activeThreadRef, "diff");
@@ -181,20 +197,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().keepFile(activeThreadRef, relativePath);
   };
   const keepFileSurfaceStable = useStableCallback(keepFileSurface);
-  const closePreviewPanel = () => {
-    if (activeThreadRef) {
-      const source = panelSurfaceMiniPlayerSource(activeRightPanelSurface);
-      if (source) {
-        floatPanelSurfaceOnClose(activeThreadRef, source, {
-          autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
-          previewState: activePreviewState,
-        });
-      }
-      useRightPanelStore.getState().setMaximized(activeThreadRef, false);
-      useRightPanelStore.getState().close(activeThreadRef);
-    }
-  };
-  const closePreviewPanelStable = useStableCallback(closePreviewPanel);
   const togglePreviewPanel = () => {
     if (!activeThreadRef || !browserAvailable) return;
     if (previewPanelOpen) {

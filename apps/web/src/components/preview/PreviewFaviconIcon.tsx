@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type ReactNode, useState } from "react";
 
 import { useFaviconForThreadUrl } from "~/browserFaviconStore";
+import { siteIcon } from "../siteIcon";
 import { cn } from "~/lib/utils";
 
 import { BrowserMockup } from "./BrowserMockup";
@@ -48,7 +49,10 @@ export function PreviewFaviconIcon(props: {
   className?: string | undefined;
 }) {
   const source = useFaviconForThreadUrl(props.threadRef, props.url);
-  const fallback = <BrowserMockup className={cn("size-7 shrink-0", props.className)} />;
+  const fallback = siteIcon(
+    URL.parse(props.url)?.hostname ?? "",
+    cn("size-7 shrink-0", props.className),
+  ) ?? <BrowserMockup className={cn("size-7 shrink-0", props.className)} />;
   return (
     <FaviconImage
       sources={[source]}

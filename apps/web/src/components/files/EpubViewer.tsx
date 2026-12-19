@@ -19,7 +19,11 @@ import {
 import { observeResize } from "~/lib/observeResize";
 import { externalUrl } from "./office/links";
 import { useTheme } from "~/hooks/useTheme";
-import { FileSurfaceAction, FileSurfaceLoading } from "./fileSurfaceChrome";
+import {
+  FILE_PREVIEW_TOOLBAR_CLASS,
+  FileSurfaceAction,
+  FileSurfaceLoading,
+} from "./fileSurfaceChrome";
 import type { EpubLocation, EpubPage, OfficeWorkerResult } from "./officePreviewProtocol";
 import { epubSource, prepareEpubDocument } from "./epubSource";
 import { EpubNarration } from "./EpubNarration";
@@ -223,76 +227,79 @@ export default function EpubViewer(props: {
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {props.book.chapters.length > 1 || props.book.contents.length > 1 ? (
-        <div
-          className="flex min-h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs max-sm:py-1 max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11"
-          dir={props.book.rtl ? "rtl" : "ltr"}
-        >
-          <FileSurfaceAction
-            label={gt`Previous chapter`}
-            disabled={previous < 0}
-            onPress={() => stepChapter(previous)}
+      <div className={FILE_PREVIEW_TOOLBAR_CLASS}>
+        {props.book.chapters.length > 1 || props.book.contents.length > 1 ? (
+          <div
+            className="flex min-w-0 flex-1 items-center gap-1"
+            dir={props.book.rtl ? "rtl" : "ltr"}
           >
-            {props.book.rtl ? (
-              <ChevronRightIcon className="size-3.5" />
-            ) : (
-              <ChevronLeftIcon className="size-3.5" />
-            )}
-          </FileSurfaceAction>
-          <div className="min-w-0 flex-1">
-            <Select
-              value={selected < 0 ? null : selected}
-              onValueChange={(value) => {
-                if (value !== null && options[value]) setLocation(options[value]);
-              }}
-            >
-              <SelectTrigger
-                aria-label={gt({ context: "noun, book chapter picker" })`Chapter`}
-                size="xs"
+            <div className="min-w-0 flex-1">
+              <Select
+                value={selected < 0 ? null : selected}
+                onValueChange={(value) => {
+                  if (value !== null && options[value]) setLocation(options[value]);
+                }}
               >
-                <SelectValue
-                  dir={title && hasRightToLeftLetter(title) ? textDirection(title) : undefined}
+                <SelectTrigger
+                  aria-label={gt({ context: "noun, book chapter picker" })`Chapter`}
+                  size="xs"
                 >
-                  {title ?? chapterLabel(index)}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectPopup>
-                {options.map((option, i) => (
-                  <SelectItem
-                    key={`${option.index}:${option.anchor ?? ""}`}
-                    value={i}
-                    label={option.title}
+                  <SelectValue
+                    dir={title && hasRightToLeftLetter(title) ? textDirection(title) : undefined}
                   >
-                    <span
-                      dir={
-                        hasRightToLeftLetter(option.title) ? textDirection(option.title) : undefined
-                      }
+                    {title ?? chapterLabel(index)}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {options.map((option, i) => (
+                    <SelectItem
+                      key={`${option.index}:${option.anchor ?? ""}`}
+                      value={i}
+                      label={option.title}
                     >
-                      {option.title}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectPopup>
-            </Select>
+                      <span
+                        dir={
+                          hasRightToLeftLetter(option.title)
+                            ? textDirection(option.title)
+                            : undefined
+                        }
+                      >
+                        {option.title}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+            <FileSurfaceAction
+              label={gt`Previous chapter`}
+              disabled={previous < 0}
+              onPress={() => stepChapter(previous)}
+            >
+              {props.book.rtl ? (
+                <ChevronRightIcon className="size-3.5" />
+              ) : (
+                <ChevronLeftIcon className="size-3.5" />
+              )}
+            </FileSurfaceAction>
+            <FileSurfaceAction
+              label={gt`Next chapter`}
+              disabled={next < 0}
+              onPress={() => stepChapter(next)}
+            >
+              {props.book.rtl ? (
+                <ChevronLeftIcon className="size-3.5" />
+              ) : (
+                <ChevronRightIcon className="size-3.5" />
+              )}
+            </FileSurfaceAction>
           </div>
-          <FileSurfaceAction
-            label={gt`Next chapter`}
-            disabled={next < 0}
-            onPress={() => stepChapter(next)}
-          >
-            {props.book.rtl ? (
-              <ChevronLeftIcon className="size-3.5" />
-            ) : (
-              <ChevronRightIcon className="size-3.5" />
-            )}
-          </FileSurfaceAction>
-        </div>
-      ) : null}
-      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground max-sm:[&_button]:min-h-11 max-sm:[&_button]:min-w-11">
-        <span className="min-w-0 flex-1 tabular-nums" role="status">
-          {gt`Chapter ${{ page: String(index + 1) }} of ${{ count: String(props.book.chapters.length) }}`}
-          {props.sizeBytes ? ` · ${formatAttachmentSize(props.sizeBytes, messages, locale)}` : ""}
-        </span>
+        ) : (
+          <span className="min-w-0 flex-1 truncate tabular-nums" role="status">
+            {gt`Chapter ${{ page: String(index + 1) }} of ${{ count: String(props.book.chapters.length) }}`}
+            {props.sizeBytes ? ` · ${formatAttachmentSize(props.sizeBytes, messages, locale)}` : ""}
+          </span>
+        )}{" "}
         <FileSurfaceAction
           label={gt`Decrease reading size`}
           disabled={zoom <= 0.5}

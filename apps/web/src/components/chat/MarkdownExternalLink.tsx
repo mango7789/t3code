@@ -1,75 +1,58 @@
+import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { faviconKey } from "~/browserFaviconLogic";
+import { useBrowserFaviconStore } from "~/browserFaviconStore";
+import { ComposerContextActionsContext } from "../composerContextActions";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { GlobeIcon } from "lucide-react";
-import { Children, memo, useState, type ReactNode } from "react";
+import { Children, memo, use, useState, type ReactNode } from "react";
 
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-
-import feishuIcon from "../../assets/feishu.ico?url";
-import { AppleIcon, ClaudeAI, GeminiIcon, GoogleIcon, OpenAI, VisualStudioCode } from "../Icons";
-import { isFeishuHost } from "./externalLinkContextMenu";
 import { cn } from "../../lib/utils";
-import { sourceControlIcon } from "../../sourceControlPresentation";
+import { siteIcon } from "../siteIcon";
 
 // Inline-level and selectable: triple-click selection stops at block-level and select-none boxes.
 const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-align:-0.125em]";
 
-const failedFaviconHosts = new Set<string>();
+type LinkIconProps = {
+  origin: string;
+  environmentId: EnvironmentId | null | undefined;
+  projectId: ProjectId | undefined;
+};
 
-const siteIcons = new Map([
-  ["apple.com", AppleIcon],
-  ["developer.apple.com", AppleIcon],
-  ["support.apple.com", AppleIcon],
-  ["chatgpt.com", OpenAI],
-  ["openai.com", OpenAI],
-  ["platform.openai.com", OpenAI],
-  ["developers.openai.com", OpenAI],
-  ["claude.ai", ClaudeAI],
-  ["claude.com", ClaudeAI],
-  ["anthropic.com", ClaudeAI],
-  ["docs.anthropic.com", ClaudeAI],
-  ["code.claude.com", ClaudeAI],
-  ["gemini.google.com", GeminiIcon],
-  ["aistudio.google.com", GeminiIcon],
-  ["google.com", GoogleIcon],
-  ["code.visualstudio.com", VisualStudioCode],
-]);
-
-function siteIcon(host: string): ReactNode {
-  if (isFeishuHost(host)) {
-    return (
-      <img src={feishuIcon} alt="" draggable={false} className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
-    );
-  }
-  const Brand = siteIcons.get(host.replace(/^www\./, ""));
-  if (Brand) return <Brand className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />;
-  const definition = sourceControlClients.findByPublicDomain(host);
-  if (definition === undefined) return null;
-  const Icon = sourceControlIcon(definition);
-  return <Icon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />;
+// Drafts only use local icons. Never send unsubmitted domains to the favicon service.
+export function ComposerLinkIcon({ origin }: { origin: string }) {
+  const { environmentId, projectId } = use(ComposerContextActionsContext);
+  return <LinkIcon origin={origin} environmentId={environmentId} projectId={projectId} draft />;
 }
 
-const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: string }) {
-  const [failedHost, setFailedHost] = useState<string | null>(null);
-  const brandIcon = siteIcon(host);
-  const faviconUrl = brandIcon ? null : faviconUrlForOrigin(`https://${host}`);
+const LinkIcon = memo(function LinkIcon({
+  origin,
+  environmentId,
+  projectId,
+  draft,
+}: LinkIconProps & { draft?: boolean }) {
+  const key =
+    environmentId && projectId
+      ? faviconKey(scopedProjectKey(scopeProjectRef(environmentId, projectId)), origin, null)
+      : null;
+  const captured = useBrowserFaviconStore((state) => (key ? state.byKey[key]?.dataUrl : undefined));
+  const [failed, setFailed] = useState<string | null>(null);
+  const brand = siteIcon(new URL(origin).hostname, MARKDOWN_LINK_FAVICON_CLASS_NAME);
+  const source = captured ?? (draft || brand ? null : faviconUrlForOrigin(origin));
   return (
-    <span className="ms-[0.25em] me-[0.2em]" aria-hidden>
-      {brandIcon ? (
-        brandIcon
-      ) : faviconUrl === null || failedHost === host || failedFaviconHosts.has(host) ? (
-        <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
-      ) : (
+    <span className={draft ? "me-[0.2em]" : "ms-[0.25em] me-[0.2em]"} aria-hidden>
+      {source && source !== failed ? (
         <img
-          src={faviconUrl}
+          src={source}
           alt=""
           loading="lazy"
           draggable={false}
+          referrerPolicy="no-referrer"
           className={cn(MARKDOWN_LINK_FAVICON_CLASS_NAME, "rounded-sm")}
-          onError={() => {
-            failedFaviconHosts.add(host);
-            setFailedHost(host);
-          }}
+          onError={() => setFailed(source)}
         />
+      ) : (
+        (brand ?? <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />)
       )}
     </span>
   );
@@ -96,11 +79,10 @@ function breakableExternalLinkText(text: string): ReactNode[] {
 }
 
 export function MarkdownExternalLinkContent({
-  host,
   plainText,
   children,
-}: {
-  host: string;
+  ...iconProps
+}: LinkIconProps & {
   plainText: string | null;
   children: ReactNode;
 }) {
@@ -109,7 +91,7 @@ export function MarkdownExternalLinkContent({
     return (
       <>
         <span className="whitespace-nowrap">
-          <MarkdownLinkFavicon host={host} />
+          <LinkIcon {...iconProps} />
           {plainText.slice(0, leadingLength)}
         </span>
         {breakableExternalLinkText(plainText.slice(leadingLength))}
@@ -125,7 +107,7 @@ export function MarkdownExternalLinkContent({
     return (
       <>
         <span className="whitespace-nowrap">
-          <MarkdownLinkFavicon host={host} />
+          <LinkIcon {...iconProps} />
           {firstChild.slice(0, leadingLength)}
         </span>
         {breakableExternalLinkText(firstChild.slice(leadingLength))}
@@ -137,7 +119,7 @@ export function MarkdownExternalLinkContent({
   return (
     <>
       <span className="[overflow-wrap:anywhere]">
-        <MarkdownLinkFavicon host={host} />
+        <LinkIcon {...iconProps} />
         {firstChild}
       </span>
       {childNodes.slice(1)}

@@ -16,7 +16,7 @@ import {
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
 import { useMessages, msg, useGT, plural, part } from "gt-react";
 
-import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, ScanIcon, XIcon } from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { cn } from "~/lib/utils";
@@ -24,6 +24,8 @@ import { resolveShortcutCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { observeResize } from "~/lib/observeResize";
 import {
+  FILE_PREVIEW_TOOLBAR_CLASS,
+  PageJump,
   FileSurfaceAction,
   FileSurfaceFailure,
   FileSurfaceLoading,
@@ -312,7 +314,6 @@ export default function PdfViewer(props: {
   const [pageWidth, setPageWidth] = useState(612);
   const [viewport, setViewport] = useState({ width: 600, height: 800 });
   const [scrolled, setScrolled] = useState({ top: 0, width: 0, pdf });
-  const [editingPage, setEditingPage] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<number[]>([]);
@@ -754,66 +755,20 @@ export default function PdfViewer(props: {
       }}
     >
       {ready ? (
-        <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border/60 px-1 py-1 text-xs">
-          <div
-            aria-live="polite"
-            aria-atomic="true"
-            className="relative mr-auto flex h-6 items-center rounded-md px-1 font-medium whitespace-nowrap tabular-nums has-[button:hover]:bg-accent"
-          >
-            <span
-              className="flex h-5 items-center"
-              style={{ width: `calc(${String(pdf.numPages).length}ch + 0.5rem)` }}
-            >
-              {editingPage ? (
-                <input
-                  className="h-full w-full min-w-0 rounded-sm bg-primary/5 px-1 text-right ring-1 ring-ring/60 outline-none ring-inset"
-                  inputMode="numeric"
-                  enterKeyHint="go"
-                  aria-label={gt`Page number`}
-                  defaultValue={current + 1}
-                  autoFocus
-                  onFocus={(event) => event.currentTarget.select()}
-                  onBlur={() => setEditingPage(false)}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-                    if (event.key !== "Enter" && event.key !== "Escape") return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    if (event.key === "Enter") {
-                      const value = event.currentTarget.value.trim();
-                      const page = Number(value);
-                      if (!/^\d+$/.test(value) || page < 1 || page > pdf.numPages) {
-                        event.currentTarget.select();
-                        return;
-                      }
-                      showPage(page - 1);
-                    }
-                    setEditingPage(false);
-                    scroll.current?.focus({ preventScroll: true });
-                  }}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="h-full w-full cursor-pointer px-1 text-right after:absolute after:inset-0 focus-visible:rounded-sm focus-visible:-outline-offset-2"
-                  aria-label={gt`Go to page` + " · " + (current + 1)}
-                  onClick={() => setEditingPage(true)}
-                >
-                  {current + 1}
-                </button>
-              )}
-            </span>
-            <span>
-              {" / "}
-              {gt`${plural(
-                { count: pdf.numPages },
-                {
-                  one: part`${{ count: pdf.numPages }} page`,
-                  other: part`${{ count: pdf.numPages }} pages`,
-                },
-              )}`}
-            </span>
-          </div>
+        <div className={cn(FILE_PREVIEW_TOOLBAR_CLASS, "@container")}>
+          <PageJump
+            current={current}
+            count={pdf.numPages}
+            showPage={showPage}
+            onFinish={() => scroll.current?.focus({ preventScroll: true })}
+            total={gt`${plural(
+              { count: pdf.numPages },
+              {
+                one: part`${{ count: pdf.numPages }} page`,
+                other: part`${{ count: pdf.numPages }} pages`,
+              },
+            )}`}
+          />
           <FileSurfaceAction
             label={gt`Previous page`}
             disabled={current === 0}
@@ -846,7 +801,14 @@ export default function PdfViewer(props: {
               scroll.current?.scrollTo({ left: 0 });
             }}
           >
-            {zoom === null ? gt`Fit width` : `${Math.round(scale * 100)}%`}
+            {zoom === null ? (
+              <>
+                <span className="@max-[22rem]:hidden">{gt`Fit width`}</span>
+                <ScanIcon className="size-3.5 @min-[22rem]:hidden" />
+              </>
+            ) : (
+              `${Math.round(scale * 100)}%`
+            )}
           </Button>
           <FileSurfaceAction
             label={gt`Zoom in`}
@@ -855,8 +817,6 @@ export default function PdfViewer(props: {
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
-          {/* Touch needs an explicit mode because dragging normally scrolls the page. */}
-          <div className="hidden any-pointer-coarse:contents">{comment.action}</div>
           {props.actions}
         </div>
       ) : null}

@@ -31,7 +31,6 @@ it("only a plain click inside the cells follows a hyperlink", async () => {
     createElement(Spreadsheet, {
       bytes,
       view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
-      onDetails: vi.fn(),
       onError: vi.fn(),
     }),
     { container },

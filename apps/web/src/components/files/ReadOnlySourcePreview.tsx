@@ -233,7 +233,12 @@ export default function ReadOnlySourcePreview(props: {
           }}
         />
         <ReadingCaret container={scrollContainer} />
-        <SourceTools folding={folding} container={scrollContainer} />
+        <SourceTools
+          fileName={props.name}
+          theme={resolvedTheme}
+          folding={folding}
+          container={scrollContainer}
+        />
       </div>
       {onQuoteSelection ? (
         <FileSelectionToolbar

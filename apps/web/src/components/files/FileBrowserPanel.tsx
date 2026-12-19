@@ -69,6 +69,20 @@ const FILE_BROWSER_CSS =
     --trees-git-renamed-color-override: light-dark(#007100, #73c991);
     --trees-git-untracked-color-override: light-dark(#007100, #73c991);
   }
+  [data-item-section="spacing"] > [data-item-section="spacing-item"] {
+    width: 12px;
+    transform: translateX(2px);
+  }
+  [data-item-type="folder"] > [data-item-section="content"] {
+    font-weight: 600;
+  }
+  @media (forced-colors: none) {
+    :host {
+      --trees-selected-bg-override: color-mix(in srgb, var(--primary) 14%, transparent);
+      --trees-hover-bg-override: color-mix(in srgb, currentColor 6%, transparent);
+      --trees-border-color-override: color-mix(in srgb, currentColor 22%, transparent);
+    }
+  }
   /* Pierre counts ignored children as changes. Only show our explicit aggregate. */
   [data-item-type="folder"] > [data-item-section="git"] {
     opacity: 1;

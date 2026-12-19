@@ -4,12 +4,7 @@ import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { useMessages, msg, T, useGT } from "gt-react";
 import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 
-import {
-  FileSurfaceFailure,
-  FileSurfaceLoading,
-  FileSurfaceNotice,
-  FILE_SURFACE_SUBHEADER_CLASS,
-} from "./fileSurfaceChrome";
+import { FileSurfaceFailure, FileSurfaceLoading, FileSurfaceNotice } from "./fileSurfaceChrome";
 import {
   officePreviewDownloadLimit,
   type OfficeFileSource,
@@ -34,7 +29,6 @@ export default function OfficeViewer(
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [prepared, setPrepared] = useState<Extract<OfficeWorkerResult, { bytes: ArrayBuffer }>>();
   const submitPassword = useRef<((password: string) => void) | null>(null);
-  const [details, setDetails] = useState("");
   const fail = useStableCallback((cause: unknown) =>
     setError(previewErrorText(cause, m(msg("Could not render this Office document.")), m)),
   );
@@ -140,17 +134,8 @@ export default function OfficeViewer(
       />
     );
   if (!prepared) return <FileSurfaceLoading />;
-  const Viewer = props.kind === "docx" ? WordDocument : Presentation;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {details ? (
-        <div className={FILE_SURFACE_SUBHEADER_CLASS}>
-          <span className="text-xs text-muted-foreground" aria-live="polite">
-            {details}
-            {props.kind !== "xlsx" ? ` · ${gt`Fit to width`}` : ""}
-          </span>
-        </div>
-      ) : null}
       {prepared.truncated ? (
         <FileSurfaceNotice>
           <T>Preview limited. Save it or open it in another app to read the full document.</T>
@@ -161,11 +146,13 @@ export default function OfficeViewer(
           <Spreadsheet
             bytes={prepared.bytes}
             view={prepared.view}
-            onDetails={setDetails}
+
             onError={fail}
           />
+        ) : props.kind === "docx" ? (
+          <WordDocument bytes={prepared.bytes} onError={fail} />
         ) : (
-          <Viewer bytes={prepared.bytes} onDetails={setDetails} onError={fail} />
+          <Presentation bytes={prepared.bytes} onError={fail} />
         )}
       </Suspense>
     </div>

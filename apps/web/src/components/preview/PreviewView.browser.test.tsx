@@ -13,6 +13,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { useBrowserHistoryStore } from "~/browserHistoryStore";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
@@ -251,6 +252,33 @@ function setup() {
 }
 
 describe("PreviewView", () => {
+  it("selects only the suggested suffix and keeps the original search one arrow away", async () => {
+    setup();
+    const previous = useBrowserHistoryStore.getState().byProjectKey;
+    useBrowserHistoryStore.setState({
+      byProjectKey: {
+        other: [{ url: "https://www.kaggle.com/", title: "Kaggle", lastVisitedAt: 3 }],
+      },
+    });
+    try {
+      await using _screen = await render(view());
+      const address = page.getByRole("combobox", { name: "Search or enter URL" });
+      await userEvent.click(address);
+      await userEvent.keyboard("ka");
+      await expect.element(address).toHaveValue("kaggle.com");
+      const input = address.element() as HTMLInputElement;
+      expect([input.selectionStart, input.selectionEnd]).toEqual([2, 10]);
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(address).toHaveValue("ka");
+      await userEvent.keyboard("{ArrowUp}{Enter}");
+      await vi.waitFor(() =>
+        expect(mocks.navigate).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, "https://www.kaggle.com/"),
+      );
+    } finally {
+      useBrowserHistoryStore.setState({ byProjectKey: previous });
+    }
+  });
+
   const savedCapture = (kind: "screenshot" | "recording", sizeBytes = 3) => {
     const artifact =
       kind === "screenshot"

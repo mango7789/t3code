@@ -1,16 +1,15 @@
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 /* oxlint-disable react/no-array-index-key -- Notebook cells and outputs retain their saved source order. */
 import { useRegionComment } from "./RegionComment";
 import { EXTENSION_TO_FILE_FORMAT } from "@pierre/diffs";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { Button } from "~/components/ui/button";
 import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
-import { FileSurfaceNotice, selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import type { OfficeWorkerResult } from "./officePreviewProtocol";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
@@ -54,12 +53,9 @@ function NotebookSource(props: { readonly name: string; readonly text: string })
 
 export default function NotebookPreview(props: {
   readonly notebook: Extract<OfficeWorkerResult, { type: "notebook" }>;
-  readonly sizeBytes?: number | undefined;
 }) {
   const comment = useRegionComment("cell");
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
   const positionKey = useContext(PreviewPositionKey);
   const [saved] = useState(() => savedPositions.get(positionKey));
   const [visible, setVisible] = useState(saved?.visible ?? 20);
@@ -142,25 +138,6 @@ export default function NotebookPreview(props: {
   }, [outputCount]);
   return (
     <>
-      <div
-        className="border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums"
-        role="status"
-      >
-        {gt`${plural(
-          { count: props.notebook.cells.length },
-          {
-            one: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cell`,
-            other: part`${{ formatted: props.notebook.cells.length.toLocaleString() }} cells`,
-          },
-        )}`}{" "}
-        · {props.notebook.language}
-        {props.sizeBytes !== undefined
-          ? ` · ${props.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(props.sizeBytes, messages, locale)}`
-          : ""}
-      </div>
-      <FileSurfaceNotice>
-        <T>Saved outputs only. Code is never executed.</T>
-      </FileSurfaceNotice>
       {comment.editor}
       <div
         ref={scroll}
@@ -181,8 +158,20 @@ export default function NotebookPreview(props: {
                 className="min-w-0 overflow-hidden rounded-md border border-border/60"
               >
                 <div className="flex items-center justify-between border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-                  {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
-                  {comment.cell(index, cell.source)}
+                  <SharedTooltipTrigger
+                    label={gt`Add a comment…`}
+                    render={
+                      <button
+                        type="button"
+                        disabled={!comment.commentCell}
+                        aria-label={comment.commentCell ? gt`Add a comment…` : undefined}
+                        className="enabled:cursor-pointer enabled:hover:text-foreground"
+                        onClick={() => comment.commentCell?.(index, cell.source)}
+                      >
+                        {cell.kind === "code" ? props.notebook.language : cell.kind} · {index + 1}
+                      </button>
+                    }
+                  />
                 </div>
                 {cell.kind === "markdown" ? (
                   <ChatMarkdown

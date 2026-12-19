@@ -1,7 +1,11 @@
+import { getFiletypeFromFileName } from "@pierre/diffs";
 import { useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Input } from "~/components/ui/input";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { HighlightedTokens } from "../chat/HighlightedTokens";
+import { SourceDecorations, sourceStructure } from "./sourceDecorations";
 import type { FileFolding } from "./fileFolding";
 
 function visibleScope(folding: FileFolding, top: number) {
@@ -56,10 +60,14 @@ function paintMap(canvas: HTMLCanvasElement, folding: FileFolding) {
 }
 
 export function SourceTools({
+  fileName,
+  theme,
   container,
   folding,
   focusEditor,
 }: {
+  fileName: string;
+  theme: "light" | "dark";
   container: HTMLElement | null;
   folding: FileFolding;
   focusEditor?: (line?: number) => void;
@@ -69,6 +77,7 @@ export function SourceTools({
   const thumb = useRef<HTMLDivElement>(null);
   const drag = useRef<number | null>(null);
   const [scope, setScope] = useState<ReturnType<typeof visibleScope>>(null);
+  const header = scope?.header.trim().slice(0, 4096) ?? "";
   const [jump, setJump] = useState<number | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- virtualized rows and scroll metrics are owned by Pierre
@@ -220,7 +229,7 @@ export function SourceTools({
           type="button"
           data-sticky-scope=""
           onClick={() => navigate(scope.start)}
-          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-28 pl-2.5 text-left font-mono text-(length:--diffs-font-size) text-foreground shadow-xs peer-[[hidden]]:pr-2"
+          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-28 pl-2.5 text-left font-mono text-foreground shadow-xs peer-[[hidden]]:pr-2"
         >
           <span
             className="shrink-0 text-right text-muted-foreground"
@@ -228,7 +237,26 @@ export function SourceTools({
           >
             {scope.start}
           </span>
-          <span className="truncate">{scope.header.trim()}</span>
+          <span className="truncate whitespace-pre">
+            <RenderErrorBoundary fallback={header} resetKeys={[fileName, header, theme]}>
+              <Suspense fallback={header}>
+                <span
+                  ref={(node) => {
+                    if (!node) return;
+                    const decorations = new SourceDecorations();
+                    decorations.paint([node], sourceStructure(header), fileName);
+                    return () => decorations.clear();
+                  }}
+                >
+                  <HighlightedTokens
+                    code={header}
+                    language={getFiletypeFromFileName(fileName)}
+                    theme={theme}
+                  />
+                </span>
+              </Suspense>
+            </RenderErrorBoundary>
+          </span>
         </button>
       )}
       {jump !== null && (

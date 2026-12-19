@@ -78,16 +78,6 @@ export function isFeishuHost(host: string): boolean {
   return /(?:^|\.)(?:feishu\.cn|larksuite\.com)\.?$/iu.test(host);
 }
 
-export function isFeishuDocument(url: URL | null): boolean {
-  return (
-    url !== null &&
-    isFeishuHost(url.hostname) &&
-    /^\/(?:wiki|docs?|docx|sheets|slides|base|mindnotes|file|drive\/folder|share\/(?:base|folder))\/[^/]+/iu.test(
-      url.pathname,
-    )
-  );
-}
-
 export function resolveExternalWebLink(href: string | null | undefined): URL | null {
   if (!href) return null;
   try {

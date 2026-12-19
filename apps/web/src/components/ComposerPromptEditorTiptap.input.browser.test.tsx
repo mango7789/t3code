@@ -465,6 +465,26 @@ it.each([["a **bold** and *soft* word", "a bold and soft word"]])(
   },
 );
 
+it("decorates draft web links without changing their text or contacting unknown domains", async () => {
+  const original = "看这里：https://my.feishu.cn/docx/abc?a=1&b=2，和 https://team.example.com/x。";
+  await using screen = await render(<Composer value={original} richTextEnabled skills={[]} />);
+  const editor = editorIn(screen.container);
+  const root = editor.view.dom;
+  await vi.waitFor(() => expect(root.querySelectorAll("[data-composer-link]")).toHaveLength(2));
+  expect(root.querySelector('[data-composer-link="my.feishu.cn"]')?.textContent).toBe(
+    "https://my.feishu.cn/docx/abc?a=1&b=2",
+  );
+  expect(root.querySelectorAll(".ProseMirror-widget img")).toHaveLength(1);
+  expect(root.querySelectorAll(".ProseMirror-widget svg")).toHaveLength(1);
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(original);
+  await act(async () => {
+    editor.commands.selectAll();
+    editor.commands.insertContent("plain");
+  });
+  expect(root.querySelector("[data-composer-link]")).toBeNull();
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("plain");
+});
+
 it("keeps a pasted web link beside an imported thread chip", async () => {
   await using screen = await render(
     <Composer

@@ -1,7 +1,7 @@
 /* oxlint-disable react/no-array-index-key -- Text spans retain their order within an immutable page. */
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { useRegionComment } from "../RegionComment";
-import { useMessages, msg, plural, part } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { useEffectEvent, Fragment, useEffect, useRef, useState } from "react";
 
 import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
@@ -26,16 +26,16 @@ type Opened = {
 
 export default function WordDocument(props: {
   bytes: ArrayBuffer;
-  onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
   const comment = useRegionComment("page");
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
-  const { onError, bytes, onDetails } = props;
+  const { onError, bytes } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   const view = useRef<HTMLDivElement>(null);
+  const [container, setContainer] = useState<HTMLDivElement | null>(null);
   // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes,
   // unless the reader moves from where they followed it (`top`), even if they later return there.
   const following = useRef<{
@@ -100,19 +100,6 @@ export default function WordDocument(props: {
       .then(async (first) => {
         if (controller.signal.aborted) return;
         setOpened({ pages: first.pages, paint, engine });
-        onDetails(
-          first.loading
-            ? readMessages()(msg`${{ count: String(first.pages.length) }}+ pages`)
-            : readMessages()(
-                msg`${plural(
-                  { count: first.pages.length },
-                  {
-                    one: part`${{ count: first.pages.length }} page`,
-                    other: part`${{ count: first.pages.length }} pages`,
-                  },
-                )}`,
-              ),
-        );
         bookmarks.laidOut = !first.loading;
         if (!first.loading) return;
         await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -122,17 +109,6 @@ export default function WordDocument(props: {
           if (step.pages.length > 1000)
             throw new Error(readMessages()(msg("Preview limited to 1,000 pages.")));
           setOpened({ pages: step.pages, paint, engine });
-          onDetails(
-            readMessages()(
-              msg`${plural(
-                { count: step.pages.length },
-                {
-                  one: part`${{ count: step.pages.length }} page`,
-                  other: part`${{ count: step.pages.length }} pages`,
-                },
-              )}`,
-            ),
-          );
           bookmarks.laidOut = true;
           const { pending, request } = bookmarks;
           bookmarks.pending = undefined;
@@ -148,7 +124,7 @@ export default function WordDocument(props: {
       controller.abort();
       engine.close();
     };
-  }, [bytes, onDetails, onError]);
+  }, [bytes, onError]);
   if (!opened) return <FileSurfaceLoading />;
   const follow = (link: WordLink) => {
     if (link.kind === "external") {
@@ -184,8 +160,7 @@ export default function WordDocument(props: {
   };
   return (
     <div
-      data-region-boundary=""
-      ref={view}
+      ref={setContainer}
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
       onKeyDown={(event) => {
@@ -194,28 +169,28 @@ export default function WordDocument(props: {
       }}
       onScrollCapture={cancelFollowingOnMove}
     >
-      {comment.action ? (
-        <div className="flex justify-end border-b px-2">{comment.action}</div>
-      ) : null}
+      {comment.textToolbar(container)}
       {comment.editor}
-      <OfficePages
-        pages={opened.pages}
-        paint={opened.paint}
-        kind="page"
-        scrollRef={scroll}
-        onError={onError}
-        overlay={(index) => (
-          <>
-            <WordTextLayer
-              engine={opened.engine}
-              index={index}
-              page={opened.pages[index]}
-              follow={follow}
-            />
-            {comment.overlay(index)}
-          </>
-        )}
-      />
+      <div ref={view} data-region-boundary="" className="flex min-h-0 flex-1 flex-col">
+        <OfficePages
+          pages={opened.pages}
+          paint={opened.paint}
+          kind="page"
+          scrollRef={scroll}
+          onError={onError}
+          overlay={(index) => (
+            <>
+              <WordTextLayer
+                engine={opened.engine}
+                index={index}
+                page={opened.pages[index]}
+                follow={follow}
+              />
+              {comment.overlay(index)}
+            </>
+          )}
+        />
+      </div>
     </div>
   );
 }
@@ -243,7 +218,7 @@ function WordTextLayer(props: {
   }, [engine, index, page]);
   return (
     <div
-      className="absolute inset-0 select-text overflow-hidden whitespace-pre text-transparent selection:bg-primary/30 selection:text-transparent"
+      className="pointer-events-none absolute inset-0 z-[1] select-text overflow-hidden whitespace-pre text-transparent selection:bg-primary/30 selection:text-transparent"
       style={{ containerType: "inline-size", fontFamily: layerFont, fontSize: 0, lineHeight }}
     >
       {spans.map((span, index) => {
@@ -253,7 +228,7 @@ function WordTextLayer(props: {
             role={span.link ? "link" : undefined}
             tabIndex={span.link ? 0 : undefined}
             aria-label={span.title}
-            className="absolute origin-top-left"
+            className="pointer-events-auto absolute origin-top-left"
             style={{
               left: `${span.left * 100}%`,
               top: `${span.top * 100}%`,

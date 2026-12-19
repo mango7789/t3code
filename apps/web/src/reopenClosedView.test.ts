@@ -42,25 +42,21 @@ beforeEach(() => {
 });
 
 describe("reopenClosedView", () => {
-  it.each([{ relativePath: "src/app.ts", line: 18, folderTrail: undefined }])(
-    "restores the captured file or folder tab at '$relativePath'",
-    async ({ relativePath, line, folderTrail }) => {
+  it.each(["src/app.ts", "src"])(
+    "restores the captured file or folder tab at '%s'",
+    async (relativePath) => {
       const panels = useRightPanelStore.getState();
-      if (folderTrail === undefined) panels.openFile(threadRef, relativePath, line ?? undefined);
-      else {
-        panels.openFile(threadRef, folderTrail);
-        panels.navigateFolder(threadRef, `file:${folderTrail}`, relativePath, folderTrail);
-      }
+      if (relativePath === "src") panels.navigateFolder(threadRef, relativePath);
+      else panels.openFile(threadRef, relativePath, 18);
       const expected =
-        relativePath === ""
-          ? { kind: "files", id: "files", folderTrail }
+        relativePath === "src"
+          ? { kind: "files", id: "files", folderPath: relativePath }
           : {
               kind: "file",
               id: `file:${relativePath}`,
               relativePath,
-              revealLine: line,
+              revealLine: 18,
               revealRequestId: expect.any(Number),
-              ...(folderTrail === undefined ? {} : { folderTrail }),
             };
       const before = selectThreadRightPanelState(
         useRightPanelStore.getState().byThreadKey,

@@ -1,12 +1,13 @@
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
 import { useRegionComment } from "../RegionComment";
-import { useMessages, msg, T, useGT, plural, part } from "gt-react";
+import { useMessages, msg, T, useGT } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState } from "react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 import {
+  PageJump,
   FileSurfaceAction,
   FileSurfaceLoading,
-  FILE_SURFACE_SUBHEADER_CLASS,
+  FILE_PREVIEW_TOOLBAR_CLASS,
   selectRenderedContentOnSelectAll,
 } from "../fileSurfaceChrome";
 import { OfficePages, type PaintPage } from "./OfficePages";
@@ -17,17 +18,17 @@ import { rasterize } from "./vector-pictures";
 type Opened = { slides: readonly SlideSummary[]; paint: PaintPage };
 export default function Presentation(props: {
   bytes: ArrayBuffer;
-  onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
   const comment = useRegionComment("slide");
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
-  const { onError, bytes: source, onDetails } = props;
+  const { onError, bytes: source } = props;
   const gt = useGT();
   const [opened, setOpened] = useState<Opened>();
   const [page, setPage] = useState(0);
   const [failed, setFailed] = useState<Record<number, boolean>>({});
+  const view = useRef<HTMLDivElement>(null);
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open and paint slides through a worker whose requests and lifetime belong to this presentation.
   useEffect(() => {
@@ -88,57 +89,91 @@ export default function Presentation(props: {
             readMessages()(msg("Preview limited to presentations with 1 to 500 slides.")),
           );
         setOpened({ slides, paint });
-        onDetails(
-          readMessages()(
-            msg`${plural(
-              { count: slides.length },
-              {
-                one: part`${{ count: slides.length }} slide`,
-                other: part`${{ count: slides.length }} slides`,
-              },
-            )}`,
-          ),
-        );
       })
       .catch(fail);
     return () => {
       controller.abort();
       engine.close();
     };
-  }, [source, onDetails, onError]);
+  }, [source, onError]);
   if (!opened) return <FileSurfaceLoading />;
+  const focusPages = () =>
+    view.current?.querySelector<HTMLElement>("[data-office-pages]")?.focus({ preventScroll: true });
   const select = (index: number) => {
+    if (index < 0 || index >= opened.slides.length) return;
     setPage(index);
     scroll.current?.(index);
   };
   return (
     <div onKeyDown={comment.onKeyDown} className="flex min-h-0 flex-1 flex-col">
-      <div className={FILE_SURFACE_SUBHEADER_CLASS}>
+      <div className={FILE_PREVIEW_TOOLBAR_CLASS}>
+        <PageJump
+          current={page}
+          count={opened.slides.length}
+          showPage={select}
+          onFinish={focusPages}
+        />
         <FileSurfaceAction
           label={gt`Previous slide`}
           disabled={page === 0}
-          onPress={() => select(page - 1)}
+          onPress={() => {
+            select(page - 1);
+            focusPages();
+          }}
         >
           <ChevronLeftIcon className="size-3.5" />
         </FileSurfaceAction>
-        <span className="flex-1 text-center text-xs tabular-nums" aria-live="polite">
-          {gt`Slide ${{ page: String(page + 1) }} of ${{ count: String(opened.slides.length) }}`}
-        </span>
         <FileSurfaceAction
           label={gt`Next slide`}
           disabled={page + 1 === opened.slides.length}
-          onPress={() => select(page + 1)}
+          onPress={() => {
+            select(page + 1);
+            focusPages();
+          }}
         >
           <ChevronRightIcon className="size-3.5" />
         </FileSurfaceAction>
-        {comment.action}
       </div>
       {comment.editor}
       <div
+        ref={view}
         data-region-boundary=""
         tabIndex={-1}
         className="flex min-h-0 flex-1 flex-col outline-none"
-        onKeyDown={selectRenderedContentOnSelectAll}
+        onPointerDownCapture={(event) => {
+          if (
+            event.button === 0 &&
+            event.target instanceof Element &&
+            event.target.matches("[data-auto-region]")
+          )
+            focusPages();
+        }}
+        onKeyDown={(event) => {
+          selectRenderedContentOnSelectAll(event);
+          if (
+            event.defaultPrevented ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.metaKey ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            !(event.target instanceof Element) ||
+            !event.target.matches("[data-office-pages]") ||
+            (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+          )
+            return;
+          const selection = event.currentTarget.ownerDocument.getSelection();
+          if (
+            selection &&
+            !selection.isCollapsed &&
+            event.currentTarget.contains(selection.anchorNode)
+          )
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          select(page + (event.key === "ArrowLeft" ? -1 : 1));
+        }}
       >
         <OfficePages
           pages={opened.slides}

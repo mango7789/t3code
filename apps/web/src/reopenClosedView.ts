@@ -129,9 +129,6 @@ export async function reopenClosedView(
       if (surface.attachment) panels.openAttachment(ref, surface.attachment);
       else {
         panels.openFile(ref, surface.relativePath, surface.revealLine ?? undefined);
-        if (typeof surface.folderTrail === "string") {
-          panels.navigateFolder(ref, surface.id, surface.relativePath, surface.folderTrail);
-        }
       }
       break;
     case "files": {
@@ -140,8 +137,8 @@ export async function reopenClosedView(
         rightPanelHostRef(ref),
       ).surfaces.some((current) => current.kind === "files");
       panels.open(ref, "files");
-      if (!rootAlreadyExists && typeof surface.folderTrail === "string") {
-        panels.navigateFolder(ref, surface.id, "", surface.folderTrail);
+      if (!rootAlreadyExists && surface.folderPath) {
+        panels.navigateFolder(ref, surface.folderPath);
       }
       break;
     }

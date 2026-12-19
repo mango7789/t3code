@@ -16,7 +16,7 @@ import {
 } from "~/components/ui/select";
 import { observeResize } from "~/lib/observeResize";
 import {
-  FILE_SURFACE_SUBHEADER_CLASS,
+  FILE_PREVIEW_TOOLBAR_CLASS,
   FileSurfaceAction,
   FileSurfaceFailure,
   FileSurfaceLoading,
@@ -188,7 +188,7 @@ function QuickLookPages({
     zoom * (workbook ? 1.4 : width && page.width ? Math.min(1.5, width / page.width) : 1);
   return (
     <>
-      <div className={FILE_SURFACE_SUBHEADER_CLASS}>
+      <div className={FILE_PREVIEW_TOOLBAR_CLASS}>
         <div className="min-w-0 flex-1">
           {current && (
             <Select

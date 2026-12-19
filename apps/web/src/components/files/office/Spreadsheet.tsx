@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { observeResize } from "~/lib/observeResize";
-import { useMessages, msg, useGT, plural, part } from "gt-react";
+import { useMessages, msg, useGT } from "gt-react";
 import { useEffectEvent, useEffect, useRef, useState, type RefObject } from "react";
 
 import { TableToggle } from "../TableHeader";
@@ -56,12 +56,11 @@ type Opened = {
 export default function Spreadsheet(props: {
   bytes: ArrayBuffer;
   view: WorkbookView;
-  onDetails: (text: string) => void;
   onError: (cause: unknown) => void;
 }) {
   const m = useMessages();
   const readMessages = useEffectEvent(() => m);
-  const { onError, bytes: source, onDetails, view } = props;
+  const { onError, bytes: source, view } = props;
   const gt = useGT();
   const [table, setTable] = useState(false);
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
@@ -131,17 +130,6 @@ export default function Spreadsheet(props: {
             },
           };
         setPreview({ opened, error });
-        onDetails(
-          readMessages()(
-            msg`${plural(
-              { count: value.tabs.length },
-              {
-                one: part`${{ count: value.tabs.length }} sheet`,
-                other: part`${{ count: value.tabs.length }} sheets`,
-              },
-            )}`,
-          ),
-        );
       })
       .catch(fail);
     return () => {
@@ -149,7 +137,7 @@ export default function Spreadsheet(props: {
       picking.current?.abort();
       engine.close();
     };
-  }, [source, view, onDetails, onError, resume]);
+  }, [source, view, onError, resume]);
   const show = (sheet: number, target?: CellAddr) => {
     if (!preview) return;
     const { opened } = preview;

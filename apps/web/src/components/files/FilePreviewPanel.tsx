@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { SourceTools } from "./SourceTools";
 import { useFileFolding } from "./fileFolding";
 import { useGitGutter, withChangeBlock, InlineChange } from "./useGitGutter";
@@ -132,7 +133,6 @@ import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
-import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
@@ -151,6 +151,7 @@ import {
   editorCursorCSS,
   FILE_LINK_REVEAL_ATTRIBUTE,
   FILE_LINK_REVEAL_UNSAFE_CSS,
+  FileSurfaceNotice,
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,
   FileSurfaceFailure,
@@ -209,9 +210,8 @@ interface FilePreviewPanelProps {
   revealLine: number | null;
   revealRequestId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
-  onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
-  /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
-  folderTrail: string | undefined;
+  onNavigateFolder: (relativePath: string, resolved?: boolean) => void;
+  explorer?: boolean;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
@@ -337,6 +337,7 @@ function withRefreshRevision(
 }
 
 export function WorkspaceBrowserPreview(props: {
+  readonly actionsTarget?: HTMLElement | null | undefined;
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
   readonly draft: boolean;
@@ -419,23 +420,27 @@ export function WorkspaceBrowserPreview(props: {
     );
   }
   const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
-  return (
-    <BrowserDocumentFrame
-      src={`${url}${revisionSuffix}`}
-      documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}`}`}
-      documentId={documentId}
-      title={props.title}
-      pdf={pdf}
-      isLocalFile={isLocalFile}
-      threadRef={props.threadRef}
-      pdfActions={
-        <WorkspacePdfSaveAction
-          environmentId={props.environmentId}
-          resource={resource}
-          name={props.title}
-        />
-      }
+  const save = pdf ? (
+    <WorkspacePdfSaveAction
+      environmentId={props.environmentId}
+      resource={resource}
+      name={props.title}
     />
+  ) : null;
+  return (
+    <>
+      {save && props.actionsTarget ? createPortal(save, props.actionsTarget) : null}
+      <BrowserDocumentFrame
+        src={`${url}${revisionSuffix}`}
+        documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}`}`}
+        documentId={documentId}
+        title={props.title}
+        pdf={pdf}
+        isLocalFile={isLocalFile}
+        threadRef={props.threadRef}
+        pdfActions={props.actionsTarget === undefined ? save : null}
+      />
+    </>
   );
 }
 
@@ -1485,6 +1490,8 @@ function EditableFileSurface({
           />
         </Virtualizer>
         <SourceTools
+          fileName={relativePath}
+          theme={resolvedTheme}
           folding={folding}
           container={scrollContainer}
           focusEditor={(line) =>
@@ -1628,7 +1635,7 @@ function FilePreviewPanelContent({
   revealRequestId,
   onOpenFile,
   onNavigateFolder,
-  folderTrail,
+  explorer = false,
   onPendingChange,
   selectedFilePending,
   workspaceMutationId,
@@ -1705,21 +1712,15 @@ function FilePreviewPanelContent({
   );
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
-  // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
-  // roots; folderTrail keeps descendants.
-  const breadcrumbPath =
-    attachment !== undefined ? null : (relativePath ?? (folderTrail === undefined ? null : ""));
-  // Reset crumbs when a host trail reaches the workspace root and no longer passes through the current path.
-  const breadcrumbTrail =
-    breadcrumbPath === null ? null : retainedBreadcrumbTrail(folderTrail, breadcrumbPath);
-  // A trail implies a folder before reads settle, preventing file-preview flashes while navigating up.
-  const isFolder =
-    attachment === undefined &&
-    (file.isNotFile || (folderTrail !== undefined && file.data === null && file.error === null));
+  const breadcrumbPath = attachment !== undefined ? null : (relativePath ?? (explorer ? "" : null));
+  const isFolder = explorer || (attachment === undefined && file.isNotFile);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a chat link's kind becomes known only when its file read resolves
+  useEffect(() => {
+    if (!explorer && isFolder && relativePath) onNavigateFolder(relativePath, true);
+  }, [explorer, isFolder, relativePath, onNavigateFolder]);
   const hostFolderPath = isFolder && isHostFile ? relativePath : null;
-  // A chat-linked folder reads as a file until its read settles, and a trail only implies a folder.
   const fileManagerAction = fileManagerActionForPath({
-    isFolder: relativePath === null || file.isNotFile,
+    isFolder: relativePath === null || isFolder,
     isSettled: file.data !== null || file.error !== null,
     canReveal: canRevealInFileManager,
   });
@@ -1942,14 +1943,6 @@ function FilePreviewPanelContent({
     !isVideo &&
     previewAvailable &&
     isBrowserPreviewFile(previewPath);
-  // Navigating up preserves the file tab; retain the trail's path spelling to find its folder tab.
-  const navigateToFolder = (crumbPath: string) => {
-    const path =
-      breadcrumbTrail !== null && breadcrumbPathOf(breadcrumbTrail) === crumbPath
-        ? breadcrumbTrail
-        : crumbPath;
-    onNavigateFolder(path, retainedBreadcrumbTrail(breadcrumbTrail ?? undefined, path), !isFolder);
-  };
   const absolutePath =
     breadcrumbPath === ""
       ? cwd
@@ -1981,15 +1974,12 @@ function FilePreviewPanelContent({
       : NO_FILE_REVISION_ATOM,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the deepest and current crumbs are in view after commit and when it narrows
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the current crumb is in view after commit and when it narrows
   useEffect(() => {
     const breadcrumbs = breadcrumbRef.current;
     if (!breadcrumbs) return;
     const current = () =>
       breadcrumbs.querySelector<HTMLElement>("[data-current-file-crumb='true']");
-    const crumbs = breadcrumbs.querySelectorAll<HTMLElement>("[data-file-crumb]");
-    // Show the deepest crumb when it fits, but never at the cost of the current one.
-    crumbs[crumbs.length - 1]?.scrollIntoView({ block: "nearest", inline: "end" });
     current()?.scrollIntoView({ block: "nearest", inline: "nearest" });
     // Toolbar actions that appear once the file loads narrow the breadcrumbs; only a shrink
     // that clips a current crumb the user could see scrolls, so widening keeps their place.
@@ -2009,8 +1999,8 @@ function FilePreviewPanelContent({
       }
       width = bounds.width;
     });
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
-  }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
+  }, [breadcrumbPath, canReadFiles]);
 
   const toggleExplorer = () => {
     setExplorerOpen((current) => {
@@ -2065,7 +2055,7 @@ function FilePreviewPanelContent({
     );
   }
 
-  const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
+  const showsHeader = breadcrumbPath !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
       {showsHeader ? (
@@ -2082,11 +2072,10 @@ function FilePreviewPanelContent({
               <FileBreadcrumbs
                 cwd={cwd}
                 environmentId={environmentId}
-                onNavigateFolder={navigateToFolder}
+                onNavigateFolder={onNavigateFolder}
                 onOpenFile={onOpenFile}
                 projectName={projectName}
                 relativePath={breadcrumbPath}
-                trail={breadcrumbTrail}
                 workspaceMutationId={workspaceMutationId}
               />
             </div>
@@ -2152,6 +2141,23 @@ function FilePreviewPanelContent({
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
           ) : null}
+          {canOpenInBrowser ? (
+            <FileSurfaceAction
+              label={gt`Open file in preview browser`}
+              onPress={handleOpenInBrowser}
+            >
+              <Globe2 className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
+          {!isHostFile && previewPath !== null ? (
+            <FileSurfaceAction
+              label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
+              pressed={explorerOpen}
+              onPress={toggleExplorer}
+            >
+              <FolderTree className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
           {showsLargeText && absolutePath && relativePath ? (
             <LargeFileActions
               environmentId={environmentId}
@@ -2162,14 +2168,6 @@ function FilePreviewPanelContent({
               copyContents={copyLargeText}
             />
           ) : null}
-          {canOpenInBrowser ? (
-            <FileSurfaceAction
-              label={gt`Open file in preview browser`}
-              onPress={handleOpenInBrowser}
-            >
-              <Globe2 className="size-3.5" />
-            </FileSurfaceAction>
-          ) : null}
           {handleSave ? (
             <FileSurfaceAction label={gt`Save file`} onPress={handleSave}>
               <DownloadIcon className="size-3.5" />
@@ -2177,15 +2175,6 @@ function FilePreviewPanelContent({
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {!isHostFile && previewPath !== null ? (
-            <FileSurfaceAction
-              label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
-              pressed={explorerOpen}
-              onPress={toggleExplorer}
-            >
-              <FolderTree className="size-3.5" />
-            </FileSurfaceAction>
-          ) : null}
         </div>
       ) : null}
       {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
@@ -2199,7 +2188,7 @@ function FilePreviewPanelContent({
       !renderBrowserFile &&
       file.data?.truncated &&
       renderMermaid ? (
-        <div className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground">
+        <FileSurfaceNotice>
           {gt`${plural(
             { count: file.data.byteLength },
             {
@@ -2207,7 +2196,7 @@ function FilePreviewPanelContent({
               other: part`Preview limited to the first 1 MB of a ${{ formatted: sizeFormat.format(file.data.byteLength) }} byte file.`,
             },
           )}`}
-        </div>
+        </FileSurfaceNotice>
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
@@ -2276,6 +2265,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
+              actionsTarget={showsHeader ? documentActionsSlot : undefined}
               key={absolutePath}
               environmentId={environmentId}
               threadRef={threadRef}
@@ -2438,11 +2428,7 @@ function FilePreviewPanelContent({
                 cwd={hostFolderPath ?? cwd}
                 projectName={hostFolderPath ?? projectName}
                 hostFolder={hostFolderPath !== null}
-                selectedPath={
-                  hostFolderPath === null
-                    ? relativePath
-                    : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
-                }
+                selectedPath={hostFolderPath === null ? relativePath : null}
                 selectedPathRevealId={revealRequestId}
                 onOpenFile={onOpenFile}
                 onOpenFilePreview={(path) => {

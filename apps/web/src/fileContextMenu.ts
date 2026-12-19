@@ -1,3 +1,4 @@
+import { localEnvironmentIdAtom } from "./state/primaryEnvironment";
 import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
@@ -202,6 +203,19 @@ function useFileActions(environmentId: EnvironmentId | null) {
   };
 
   return { capabilities, activatePath };
+}
+
+export function useWorkspaceReveal() {
+  const localId = useAtomValue(localEnvironmentIdAtom);
+  const { capabilities, activatePath } = useFileActions(localId);
+  const onMac = useAtomValue(
+    serverEnvironment.configValueAtom(localId),
+    (config) => config?.environment.platform.os === "darwin",
+  );
+  return (environmentId: EnvironmentId, cwd: string | null | undefined) =>
+    environmentId === localId && cwd && onMac && capabilities.revealLabel
+      ? () => activatePath("reveal-in-folder", cwd, true)
+      : null;
 }
 
 export function useFilePreviewReveal(environmentId: EnvironmentId | null, path: string | null) {

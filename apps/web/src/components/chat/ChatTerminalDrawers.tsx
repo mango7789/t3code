@@ -22,10 +22,23 @@ import {
   type PersistentTerminalLaunchContext,
 } from "../PersistentThreadTerminals";
 
+export function useTerminalDock() {
+  const view = useOwnerWindow();
+  // Keep the terminal renderers mounted when switching threads or moving into a sheet.
+  return useState(() => {
+    const host = view.document.createElement("div");
+    const attach = (slot: HTMLDivElement | null) => {
+      if (!slot) return;
+      slot.appendChild(host);
+      return () => host.remove();
+    };
+    return { host, attach };
+  })[0];
+}
+
 interface ChatTerminalDrawersProps {
   readonly activeThreadKey: string | null;
   readonly activeTerminalOpen: boolean;
-  readonly composerHeight: number;
   readonly launchContext: PersistentTerminalLaunchContext | null;
   readonly splitShortcutLabel: string | undefined;
   readonly splitVerticalShortcutLabel: string | undefined;
@@ -104,7 +117,7 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
       threadRef={mountedThreadRef}
       threadId={mountedThreadRef.threadId}
       active={mountedThreadKey === activeThreadKey}
-      composerHeight={mountedThreadKey === activeThreadKey ? props.composerHeight : 0}
+      composerHeight={0}
       launchContext={mountedThreadKey === activeThreadKey ? props.launchContext : null}
       splitShortcutLabel={props.splitShortcutLabel}
       splitVerticalShortcutLabel={props.splitVerticalShortcutLabel}

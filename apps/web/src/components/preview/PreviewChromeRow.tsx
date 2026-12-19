@@ -6,6 +6,9 @@ import {
   ExternalLink,
   MousePointerClick,
   PictureInPicture2,
+  Globe,
+  Search,
+  X,
 } from "lucide-react";
 import {
   type FormEvent,
@@ -13,7 +16,12 @@ import {
   type ReactNode,
   type RefObject,
   useState,
+  useId,
+  useLayoutEffect,
 } from "react";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { BrowserHistoryEntry } from "~/browserHistoryStore";
+import { PreviewFaviconIcon } from "./PreviewFaviconIcon";
 import { T, useGT } from "gt-react";
 
 import { Button } from "~/components/ui/button";
@@ -24,6 +32,9 @@ import { cn } from "~/lib/utils";
 import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
 
 interface Props {
+  history: readonly BrowserHistoryEntry[];
+  threadRef: ScopedThreadRef;
+  onRemoveRecent: (url: string) => void;
   url: string;
   loading: boolean;
   canGoBack: boolean;
@@ -52,9 +63,41 @@ interface Props {
   leadingActions?: ReactNode;
 }
 
+function addressMatches(history: readonly BrowserHistoryEntry[], input: string) {
+  const query = input.trim().toLowerCase();
+  if (!query) return history.slice(0, 6);
+  const prefix: BrowserHistoryEntry[] = [];
+  const other: BrowserHistoryEntry[] = [];
+  for (const entry of history) {
+    const url = entry.url.toLowerCase();
+    const label = url.replace(/^https?:\/\//, "");
+    if (
+      label.startsWith(query) ||
+      label.startsWith("www." + query) ||
+      (url.startsWith(query) && query.includes("://"))
+    ) {
+      prefix.push(entry);
+      if (prefix.length === 6) break;
+    } else if (
+      other.length < 6 &&
+      (label.includes(query) || entry.title?.toLowerCase().includes(query))
+    ) {
+      other.push(entry);
+    }
+  }
+  return [...prefix, ...other].slice(0, 6);
+}
+
+function addressLabel(url: string) {
+  return url.replace(/^https?:\/\//, "").replace(/^([^/]+)\/$/, "$1");
+}
+
 const NOOP = () => {};
 
 export function PreviewChromeRow({
+  history,
+  threadRef,
+  onRemoveRecent,
   url,
   loading,
   canGoBack,
@@ -82,13 +125,47 @@ export function PreviewChromeRow({
   leadingActions,
 }: Props) {
   const gt = useGT();
-  const [draft, setDraft] = useState(url);
+  const listId = useId();
+  const [draft, setDraft] = useState<string | null>(null);
   const [inputFocused, setInputFocused] = useState(false);
+  const [selection, setSelection] = useState<string | null>(null);
+  const [complete, setComplete] = useState(false);
+  const matches = inputFocused ? addressMatches(history, draft ?? "") : [];
+  const first = matches[0];
+  const address = first ? addressLabel(first.url) : "";
+  const label = draft?.toLowerCase().startsWith("www.") ? address : address.replace(/^www[.]/i, "");
+  const suffix =
+    complete && draft && label.toLowerCase().startsWith(draft.toLowerCase())
+      ? label.slice(draft.length)
+      : "";
+  const inline = suffix && first ? first.url : null;
+  const selected = selection ?? inline;
+  const value = selection
+    ? addressLabel(selection)
+    : draft === null
+      ? url
+      : draft + (selected === inline ? suffix : "");
+  const raw = draft?.trim() ?? "";
+  const addressLike = /^(?:https?:\/\/|localhost[:/]|[^\s/]+[.][^\s/]+)/i.test(raw);
+  const options = matches.map((entry) => entry.url);
+  if (raw && matches.length) options.splice(inline ? 1 : 0, 0, "");
+  const active = selected !== null ? options.indexOf(selected) : raw ? options.indexOf("") : -1;
 
-  const submit = (event?: FormEvent | KeyboardEvent) => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- select the suggested suffix after React updates the controlled input
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (suffix && selected === inline && selection === null)
+      input?.setSelectionRange(value.length - suffix.length, value.length);
+    if (active >= 0)
+      input?.ownerDocument
+        .getElementById(listId + "-" + active)
+        ?.scrollIntoView({ block: "nearest" });
+  }, [inputRef, suffix, value, active, selected, selection, inline, listId]);
+
+  const submit = (event?: FormEvent | KeyboardEvent, target?: string) => {
     event?.preventDefault();
-    const next = draft.trim();
-    if (next.length === 0) return;
+    const next = (target ?? options[active]) || (draft ?? url).trim();
+    if (!next) return;
     onSubmit(next);
     inputRef.current?.blur();
   };
@@ -158,72 +235,186 @@ export function PreviewChromeRow({
 
         {leadingActions}
 
-        <InputGroup variant="ghost" className="group/address h-7 flex-1">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <InputGroupInput
-                  ref={inputRef}
-                  value={inputFocused ? draft : url}
-                  onChange={(event) => setDraft(event.target.value)}
-                  onFocus={() => {
-                    setDraft(url);
-                    setInputFocused(true);
-                    queueMicrotask(() => inputRef.current?.select());
-                  }}
-                  onBlur={() => {
-                    setInputFocused(false);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.nativeEvent.isComposing || event.keyCode === 229) {
-                      // A trusted Enter would still submit the form implicitly.
-                      if (event.key === "Enter") event.preventDefault();
-                      return;
+        <div className="relative flex min-w-0 flex-1">
+          <InputGroup variant="ghost" className="group/address h-7">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <InputGroupInput
+                    ref={inputRef}
+                    role="combobox"
+                    aria-autocomplete="both"
+                    aria-expanded={options.length > 0}
+                    aria-controls={options.length ? listId : undefined}
+                    aria-activedescendant={active >= 0 ? listId + "-" + active : undefined}
+                    autoComplete="off"
+                    value={inputFocused ? value : url}
+                    onChange={(event) => {
+                      const field = event.currentTarget;
+                      const native = event.nativeEvent as InputEvent;
+                      setDraft(field.value);
+                      setSelection(null);
+                      setComplete(
+                        native.inputType === "insertText" &&
+                          !native.isComposing &&
+                          field.selectionStart === field.value.length,
+                      );
+                    }}
+                    onFocus={() => {
+                      setDraft(null);
+                      setSelection(null);
+                      setComplete(false);
+                      setInputFocused(true);
+                      queueMicrotask(() => inputRef.current?.select());
+                    }}
+                    onBlur={() => {
+                      setInputFocused(false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                        // A trusted Enter would still submit the form implicitly.
+                        if (event.key === "Enter") event.preventDefault();
+                        return;
+                      }
+                      if (
+                        options.length &&
+                        (event.key === "ArrowDown" || event.key === "ArrowUp")
+                      ) {
+                        event.preventDefault();
+                        const next =
+                          event.key === "ArrowDown"
+                            ? active + 1
+                            : active < 0
+                              ? options.length - 1
+                              : active - 1;
+                        setSelection(options[(next + options.length) % options.length] ?? null);
+                        return;
+                      }
+                      if (
+                        event.key === "ArrowRight" &&
+                        !selection &&
+                        selected === inline &&
+                        suffix
+                      ) {
+                        event.preventDefault();
+                        setDraft(value);
+                        setSelection(inline);
+                        setComplete(false);
+                        return;
+                      }
+                      if (event.key === "Enter") submit(event);
+                      if (event.key === "Escape") {
+                        event.preventDefault();
+                        setDraft(null);
+                        inputRef.current?.blur();
+                      }
+                    }}
+                    placeholder={gt`Search or enter URL`}
+                    aria-label={gt`Search or enter URL`}
+                    data-workspace-focus-default
+                    spellCheck={false}
+                    disabled={inputDisabled}
+                    data-preview-url-input
+                    size="sm"
+                  />
+                }
+              />
+            </Tooltip>
+            {onOpenInBrowser && !inputFocused ? (
+              <InputGroupAddon align="inline-end">
+                {}
+                <span className="pointer-events-none flex opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/address:pointer-events-auto group-hover/address:opacity-100">
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        onClick={onOpenInBrowser}
+                        aria-label={gt`Open in system browser`}
+                        type="button"
+                      />
                     }
-                    if (event.key === "Enter") submit(event);
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      setDraft(url);
-                      inputRef.current?.blur();
+                    label={
+                      <>
+                        <T>Open in system browser</T>
+                      </>
                     }
-                  }}
-                  placeholder={gt`Search or enter URL`}
-                  aria-label={gt`Search or enter URL`}
-                  data-workspace-focus-default
-                  spellCheck={false}
-                  disabled={inputDisabled}
-                  data-preview-url-input
-                  size="sm"
-                />
-              }
-            />
-          </Tooltip>
-          {onOpenInBrowser && !inputFocused ? (
-            <InputGroupAddon align="inline-end">
-              {}
-              <span className="pointer-events-none flex opacity-0 transition-opacity focus-within:pointer-events-auto focus-within:opacity-100 group-hover/address:pointer-events-auto group-hover/address:opacity-100">
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      onClick={onOpenInBrowser}
-                      aria-label={gt`Open in system browser`}
+                  >
+                    <ExternalLink />
+                  </SharedTooltipTrigger>
+                </span>
+              </InputGroupAddon>
+            ) : null}
+          </InputGroup>
+          {options.length > 0 && (
+            <div
+              id={listId}
+              role="listbox"
+              aria-label={gt`Search or enter URL`}
+              className="@container/history absolute inset-x-0 top-full z-50 mt-1.5 max-h-[45vh] overflow-y-auto rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+              onMouseDown={(event) => event.preventDefault()}
+            >
+              {options.map((target, index) => {
+                const entry = matches.find((item) => item.url === target);
+                const text = entry ? addressLabel(entry.url) : raw;
+                return (
+                  <div
+                    key={target}
+                    className={cn(
+                      "group relative flex min-w-0 items-center rounded-lg hover:bg-accent/60",
+                      active === index && "bg-accent text-accent-foreground",
+                    )}
+                  >
+                    <button
                       type="button"
-                    />
-                  }
-                  label={
-                    <>
-                      <T>Open in system browser</T>
-                    </>
-                  }
-                >
-                  <ExternalLink />
-                </SharedTooltipTrigger>
-              </span>
-            </InputGroupAddon>
-          ) : null}
-        </InputGroup>
+                      role="option"
+                      id={listId + "-" + index}
+                      tabIndex={-1}
+                      aria-selected={active === index}
+                      onClick={() => submit(undefined, target)}
+                      className="flex min-h-9 min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1.5 text-left text-sm @xs/history:gap-2 @xs/history:px-2"
+                    >
+                      {entry ? (
+                        <PreviewFaviconIcon
+                          threadRef={threadRef}
+                          url={entry.url}
+                          className="size-4"
+                        />
+                      ) : addressLike ? (
+                        <Globe className="size-4 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <Search className="size-4 shrink-0 text-muted-foreground" />
+                      )}
+                      <span className="flex min-w-0 flex-1 flex-col @sm/history:flex-row @sm/history:items-baseline @sm/history:gap-2">
+                        <span className="truncate">{entry?.title || text}</span>
+                        {((!entry && !addressLike) || entry?.title) && (
+                          <span className="truncate text-xs text-muted-foreground @sm/history:max-w-[52%]">
+                            {entry ? text.replace(/^www[.]/i, "") : gt`Search`}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                    {entry && (
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        aria-label={gt`Remove ${{ url: text }} from history`}
+                        className="mr-1 hidden size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-background group-hover:grid pointer-coarse:grid @xs/history:grid @xs/history:opacity-0 @xs/history:group-hover:opacity-100 @xs/history:pointer-coarse:opacity-100"
+                        onClick={() => {
+                          setComplete(false);
+                          setSelection(null);
+                          onRemoveRecent(entry.url);
+                        }}
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         {onPickElement ? (
           <SharedTooltipTrigger

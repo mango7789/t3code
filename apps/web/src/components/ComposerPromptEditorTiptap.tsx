@@ -13,7 +13,13 @@ import {
   type JSONContent,
   type TiptapEditorHTMLElement,
 } from "@tiptap/core";
-import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
+import { ComposerLinkIcon } from "./chat/MarkdownExternalLink";
+import {
+  ReactRenderer,
+  ReactNodeViewRenderer,
+  NodeViewWrapper,
+  type NodeViewProps,
+} from "@tiptap/react";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
@@ -1016,6 +1022,70 @@ const ComposerImeSelectAll = Extension.create({
   },
 });
 
+const ComposerWebLinks = Extension.create({
+  name: "composerWebLinks",
+  addProseMirrorPlugins() {
+    const editor = this.editor;
+    function decorate(doc: ProseMirrorNode) {
+      const decorations: Decoration[] = [];
+      doc.descendants((node, pos) => {
+        if (node.type.spec.code) return false;
+        if (!node.isText || !node.text || node.marks.some((mark) => mark.type.spec.code)) return;
+        for (const match of node.text.matchAll(
+          /https?:\/\/[^\s<>"`，。！？；：、（）【】《》“”]+/giu,
+        )) {
+          if (match.index > 0 && /\w/.test(node.text.charAt(match.index - 1))) continue;
+          let href = match[0].replace(/[.,!?:;'"\]}]+$/u, "");
+          if (href.endsWith(")") && !href.includes("(")) href = href.replace(/\)+$/u, "");
+          const url = URL.parse(href);
+          if (!url?.hostname || url.username || url.password) continue;
+          const start = pos + match.index;
+          const origin = url.origin;
+          let icon: ReactRenderer | undefined;
+          decorations.push(
+            Decoration.widget(
+              start,
+              () => {
+                icon = new ReactRenderer(ComposerLinkIcon, {
+                  editor,
+                  as: "span",
+                  props: { origin },
+                  className: "pointer-events-none select-none",
+                });
+                return icon.element;
+              },
+              {
+                key: "composer-link:" + origin,
+                side: -1,
+                ignoreSelection: true,
+                destroy: () => icon?.destroy(),
+              },
+            ),
+            Decoration.inline(start, start + href.length, {
+              class: "text-primary",
+              "data-composer-link": url.hostname,
+            }),
+          );
+        }
+      });
+      return DecorationSet.create(doc, decorations);
+    }
+    return [
+      new Plugin<DecorationSet>({
+        state: {
+          init: (_, state) => decorate(state.doc),
+          apply: (tr, previous) => (tr.docChanged ? decorate(tr.doc) : previous),
+        },
+        props: {
+          decorations(state) {
+            return this.getState(state);
+          },
+        },
+      }),
+    ];
+  },
+});
+
 const ChipSelectionPluginKey = new PluginKey<DecorationSet>("composer-chip-range-selection");
 
 /** Highlights chips inside a text selection; their node views draw no native highlight. */
@@ -1227,6 +1297,7 @@ function createComposerExtensions(richText: boolean) {
     Paragraph.extend({ selectable: false }),
     ComposerUndoGroupingExtension,
     ComposerTextDirectionExtension,
+    ComposerWebLinks,
     ComposerMentionExtension,
     ComposerSkillExtension,
     ComposerModelExtension,

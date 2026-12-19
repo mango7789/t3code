@@ -1,27 +1,26 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  isFeishuDocument,
+  isFeishuHost,
   resolveExternalWebLink,
   resolveExternalWebLinkHref,
 } from "./externalLinkContextMenu";
 
 describe("external chat link context menu", () => {
-  it("identifies document paths only on Feishu and Lark domains", () => {
+  it("recognizes only Feishu and Lark hosts", () => {
     for (const link of [
       "https://team.feishu.cn/wiki/abc?from=chat#heading",
       "https://docs.larksuite.com/docx/abc",
       "https://team.feishu.cn/sheets/book",
     ]) {
-      expect(isFeishuDocument(resolveExternalWebLink(link))).toBe(true);
+      expect(isFeishuHost(resolveExternalWebLink(link)!.hostname)).toBe(true);
     }
     for (const link of [
       "https://feishu.cn.example.com/wiki/abc",
       "https://notfeishu.cn/wiki/abc",
-      "https://www.feishu.cn/login",
       "https://example.com/?url=https://team.feishu.cn/wiki/abc",
     ]) {
-      expect(isFeishuDocument(resolveExternalWebLink(link))).toBe(false);
+      expect(isFeishuHost(resolveExternalWebLink(link)!.hostname)).toBe(false);
     }
   });
 

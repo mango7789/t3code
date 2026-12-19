@@ -151,9 +151,7 @@ import {
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../state/environments";
-import { useRemoteOpenResolution } from "../remoteOpen";
-import { shellEnvironment } from "../state/shell";
-import { useAtomCommand } from "../state/use-atom-command";
+import { useWorkspaceReveal } from "../fileContextMenu";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import {
   readThreadShell,
@@ -1252,7 +1250,6 @@ function useSidebarLookups() {
     projectGroups,
     environmentLabelById,
     projectEnvironmentOrder,
-    localEnvironmentId,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -1314,7 +1311,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectGroups,
     environmentLabelById,
     projectEnvironmentOrder,
-    localEnvironmentId,
     providerEntriesByEnvironment,
     projectByKey,
     projectDisplayNameByKey,
@@ -3433,44 +3429,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
-  const remoteOpen = useRemoteOpenResolution(localEnvironmentId);
-  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const revealFolder = useWorkspaceReveal();
   const workspaceReveal = ({
     environmentId,
     projectId,
     worktreePath,
-  }: Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "worktreePath">) => {
-    if (
-      environmentId !== localEnvironmentId ||
-      !remoteOpen.isResolved ||
-      remoteOpen.state.mode !== "local-exec"
-    )
-      return null;
-    const config = serverConfigs.get(environmentId);
-    const cwd =
-      worktreePath?.trim() || projectByKey.get(`${environmentId}:${projectId}`)?.workspaceRoot;
-    if (
-      !cwd ||
-      !config?.shellRevealInFileManager ||
-      config.environment.platform.os !== "darwin" ||
-      !config.availableEditors.includes("file-manager") ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-    )
-      return null;
-    return async () => {
-      const result = await openInEditor({
-        environmentId,
-        input: { cwd, editor: "file-manager", position: {}, reveal: true },
-      });
-      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-        toastManager.add({
-          type: "error",
-          title: messages(msg("Unable to reveal file")),
-          description: cwd,
-        });
-      }
-    };
-  };
+  }: Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "worktreePath">) =>
+    revealFolder(
+      environmentId,
+      worktreePath?.trim() || projectByKey.get(`${environmentId}:${projectId}`)?.workspaceRoot,
+    );
   const handleDraftContextMenu = useStableCallback(
     (draftId: DraftId, position: { x: number; y: number }, source: ContextMenuSource) => {
       void (async () => {

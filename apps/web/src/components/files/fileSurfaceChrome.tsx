@@ -21,6 +21,9 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 export const FILE_SURFACE_SUBHEADER_CLASS =
   "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-border/60 bg-background px-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-transparent";
 
+export const FILE_PREVIEW_TOOLBAR_CLASS =
+  "flex min-h-10 shrink-0 items-center gap-1 border-b border-border/60 px-3 py-1 text-xs text-muted-foreground";
+
 export const FILE_LINK_REVEAL_ATTRIBUTE = "data-file-link-reveal";
 
 // Invert the rendered cell so the character remains legible on either editor background.
@@ -118,9 +121,9 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
   }
   [data-definition-link] { cursor: pointer; }
   ::highlight(t3-definition) { color: light-dark(#064ab5, #69baff); text-decoration: underline; }
-  ::highlight(t3-bracket-0) { color: light-dark(#064ab5, #ffd700); }
-  ::highlight(t3-bracket-1) { color: light-dark(#a3158f, #da70d6); }
-  ::highlight(t3-bracket-2) { color: light-dark(#04775d, #3caeff); }
+  ::highlight(t3-bracket-0) { color: var(--t3-bracket-0); }
+  ::highlight(t3-bracket-1) { color: var(--t3-bracket-1); }
+  ::highlight(t3-bracket-2) { color: var(--t3-bracket-2); }
   [data-jump-line] { --diffs-line-bg: color-mix(in srgb, var(--diffs-bg) 82%, #408ad6); }
   [data-folded] {
     --diffs-line-bg: color-mix(in srgb, var(--diffs-bg) 92%, #408ad6);
@@ -179,6 +182,78 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
   }
 `;
 
+export function PageJump({
+  current,
+  count,
+  total = count,
+  showPage,
+  onFinish,
+}: {
+  current: number;
+  count: number;
+  total?: string | number;
+  showPage: (index: number) => void;
+  onFinish: () => void;
+}) {
+  const gt = useGT();
+  const [editingPage, setEditingPage] = useState(false);
+  return (
+    <div
+      aria-live="polite"
+      aria-atomic="true"
+      className="relative mr-auto flex h-6 shrink-0 items-center rounded-md px-1 text-xs font-medium whitespace-nowrap tabular-nums has-[button:hover]:bg-accent"
+    >
+      <span
+        className="flex h-5 items-center"
+        style={{ width: `calc(${String(count).length}ch + 0.5rem)` }}
+      >
+        {editingPage ? (
+          <input
+            className="h-full w-full min-w-0 rounded-sm bg-primary/5 px-1 text-right ring-1 ring-ring/60 outline-none ring-inset"
+            inputMode="numeric"
+            enterKeyHint="go"
+            aria-label={gt`Page number`}
+            defaultValue={current + 1}
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+            onBlur={() => setEditingPage(false)}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key !== "Enter" && event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.key === "Enter") {
+                const value = event.currentTarget.value.trim();
+                const page = Number(value);
+                if (!/^\d+$/.test(value) || page < 1 || page > count) {
+                  event.currentTarget.select();
+                  return;
+                }
+                showPage(page - 1);
+              }
+              setEditingPage(false);
+              onFinish();
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="h-full w-full cursor-pointer px-1 text-right after:absolute after:inset-0 focus-visible:rounded-sm focus-visible:-outline-offset-2"
+            aria-label={gt`Go to page` + " · " + (current + 1)}
+            onClick={() => setEditingPage(true)}
+          >
+            {current + 1}
+          </button>
+        )}
+      </span>
+      <span>
+        {" / "}
+        {total}
+      </span>
+    </div>
+  );
+}
+
 export function FileSurfaceAction(props: {
   readonly label: string;
   readonly pressed?: boolean;
@@ -228,10 +303,7 @@ export function FileSurfaceAction(props: {
 
 export function FileSurfaceNotice(props: { readonly children: ReactNode }) {
   return (
-    <div
-      role="status"
-      className="shrink-0 border-b border-warning/20 bg-warning-surface px-3 py-1.5 text-2xs text-warning-foreground"
-    >
+    <div role="status" className="shrink-0 px-3 py-1 text-2xs text-muted-foreground">
       {props.children}
     </div>
   );

@@ -49,6 +49,7 @@ vi.mock("~/state/environments", () => ({
 import { useComposerDraftStore } from "./composerDraftStore";
 import {
   normalizeHistoryUrl,
+  recentBrowserHistory,
   recordVisitForThread,
   resetBrowserHistoryForTests,
   startPreviewTitleRecording,
@@ -132,6 +133,21 @@ function resetStores(): () => void {
 
 describe("useBrowserHistoryStore", () => {
   beforeEach(resetStores);
+
+  it("shares visits across projects and removes every copy of a URL", () => {
+    const store = useBrowserHistoryStore.getState();
+    store.recordVisit("a", "https://example.com/", 1);
+    store.setTitleForUrl("a", "https://example.com/", "Example");
+    store.recordVisit("b", "https://other.test/", 2);
+    store.recordVisit("b", "https://example.com/", 3);
+    const recent = () => recentBrowserHistory(useBrowserHistoryStore.getState().byProjectKey);
+    expect(recent()).toEqual([
+      { url: "https://example.com/", title: "Example", lastVisitedAt: 3 },
+      { url: "https://other.test/", lastVisitedAt: 2 },
+    ]);
+    store.removeUrl("https://example.com/");
+    expect(recent()).toEqual([{ url: "https://other.test/", lastVisitedAt: 2 }]);
+  });
 
   it("titles only pages already in history when they settle", () => {
     useBrowserHistoryStore.getState().registerThreadProject(threadRef, "proj-a");
