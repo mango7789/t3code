@@ -46,21 +46,18 @@ const MODULE_EXTENSIONS = [".mts", ".cts", ".mjs", ".cjs", ".tsx", ".jsx", ".ts"
 
 function diffFileTier(path: string): DiffFileTier {
   const segments = path.split("/");
-  const name = segments.at(-1) ?? "";
+  const name = segments.pop() ?? "";
   if (
     GENERATED_FILE_NAMES.has(name) ||
     name.endsWith(".snap") ||
     name.endsWith(".min.js") ||
     name.endsWith(".min.css") ||
     /\.generated\./.test(name) ||
-    segments.slice(0, -1).some((segment) => GENERATED_DIRECTORIES.has(segment))
+    segments.some((segment) => GENERATED_DIRECTORIES.has(segment))
   ) {
     return "generated";
   }
-  if (
-    /\.(?:test|spec)\./.test(name) ||
-    segments.slice(0, -1).some((segment) => TEST_DIRECTORIES.has(segment))
-  ) {
+  if (/\.(?:test|spec)\./.test(name) || segments.some((segment) => TEST_DIRECTORIES.has(segment))) {
     return "test";
   }
   return "source";
@@ -72,10 +69,6 @@ function stripExtension(path: string): string {
   return dot > slash ? path.slice(0, dot) : path;
 }
 
-function baseName(path: string): string {
-  return stripExtension(path.split("/").at(-1) ?? "");
-}
-
 // Import specifiers omit module extensions but keep dotted names such as `b.logic`, so module-map
 // keys strip only the extensions an import could omit.
 function stripModuleExtension(path: string): string {
@@ -84,7 +77,7 @@ function stripModuleExtension(path: string): string {
 }
 
 function moduleName(path: string): string {
-  return stripModuleExtension(path.split("/").at(-1) ?? "");
+  return stripModuleExtension(path.slice(path.lastIndexOf("/") + 1));
 }
 
 function resolveRelative(fromPath: string, specifier: string): string | null {
@@ -105,13 +98,19 @@ const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+
 
 function importedPaths(
   path: string,
-  lines: ReadonlyArray<string>,
+  files: ReadonlyArray<OrderableDiffFile>,
   exactPaths: ReadonlySet<string>,
   byModulePath: ReadonlyMap<string, string>,
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
-  for (const line of lines) {
+  for (const file of files) {
+    file.additionLines.forEach(scan);
+    file.deletionLines.forEach(scan);
+  }
+  return imported;
+
+  function scan(line: string) {
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
       const specifier = (match[1] ?? "").replace(/\?.*$/, "");
@@ -130,7 +129,6 @@ function importedPaths(
       if (target !== undefined && target !== path) imported.add(target);
     }
   }
-  return imported;
 }
 
 function pushMinHeap(heap: Array<number>, value: number): void {
@@ -173,6 +171,7 @@ function orderByImports(
   imports: ReadonlyMap<string, ReadonlySet<string>>,
 ): Array<string> {
   const sorted = [...paths].sort((left, right) => left.localeCompare(right));
+  if (imports.size === 0) return sorted;
   const count = sorted.length;
   const indexByPath = new Map<string, number>();
   for (let index = 0; index < count; index++) {
@@ -230,7 +229,7 @@ function testedSourcePosition(
   pathPositions: ReadonlyMap<string, number>,
 ): number {
   const directory = path.slice(0, path.lastIndexOf("/") + 1);
-  const name = (path.split("/").at(-1) ?? "").replace(/\.(?:test|spec)\..*$/, "");
+  const name = path.slice(directory.length).replace(/\.(?:test|spec)\..*$/, "");
   return (
     longestPrefixPosition(name, (prefix) => pathPositions.get(directory + prefix)) ??
     longestPrefixPosition(name, (prefix) => sourcePositions.get(prefix)) ??
@@ -251,20 +250,10 @@ function longestPrefixPosition(
   }
 }
 
-function orderByImportsAndTier<F extends OrderableDiffFile>(
-  files: ReadonlyArray<F>,
-  pathOf: (file: F) => string,
-): ReadonlyArray<F> {
-  // A type change (file to symlink) is a delete and an add under one path; keep both.
-  const byPath = new Map<string, F[]>();
-  for (const file of files) {
-    const path = pathOf(file);
-    byPath.set(path, [...(byPath.get(path) ?? []), file]);
-  }
-  const tiers = new Map<string, DiffFileTier>();
-  for (const path of byPath.keys()) tiers.set(path, diffFileTier(path));
-
-  const sourcePaths = [...byPath.keys()].filter((path) => tiers.get(path) === "source");
+function orderByImportsAndTier(byPath: ReadonlyMap<string, ReadonlyArray<OrderableDiffFile>>) {
+  const tiers: Record<DiffFileTier, string[]> = { source: [], test: [], generated: [] };
+  for (const path of byPath.keys()) tiers[diffFileTier(path)].push(path);
+  const { source: sourcePaths, test, generated } = tiers;
   const exactPaths = new Set(sourcePaths);
   const byModulePath = new Map<string, string>();
   const ambiguousModuleNames = new Set<string>();
@@ -279,67 +268,62 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
 
   const imports = new Map<string, ReadonlySet<string>>();
   for (const path of sourcePaths) {
-    const lines = byPath
-      .get(path)!
-      .flatMap((file) => [...file.additionLines, ...file.deletionLines]);
-    imports.set(path, importedPaths(path, lines, exactPaths, byModulePath, byModuleName));
+    const dependencies = importedPaths(
+      path,
+      byPath.get(path)!,
+      exactPaths,
+      byModulePath,
+      byModuleName,
+    );
+    if (dependencies.size > 0) imports.set(path, dependencies);
   }
   const orderedSource = orderByImports(sourcePaths, imports);
-
-  const sourcePositions = new Map<string, number>();
-  const pathPositions = new Map<string, number>();
-  orderedSource.forEach((path, index) => {
-    const base = baseName(path);
-    if (!sourcePositions.has(base)) sourcePositions.set(base, index);
-    pathPositions.set(stripExtension(path), index);
-  });
-  const orderedTests = [...byPath.keys()]
-    .filter((path) => tiers.get(path) === "test")
-    .sort((left, right) => {
-      return (
-        testedSourcePosition(left, sourcePositions, pathPositions) -
-          testedSourcePosition(right, sourcePositions, pathPositions) || left.localeCompare(right)
-      );
+  if (test.length > 1) {
+    const sourcePositions = new Map<string, number>();
+    const pathPositions = new Map<string, number>();
+    orderedSource.forEach((path, index) => {
+      const stem = stripExtension(path);
+      const base = stem.slice(stem.lastIndexOf("/") + 1);
+      if (!sourcePositions.has(base)) sourcePositions.set(base, index);
+      pathPositions.set(stem, index);
     });
+    const positions = new Map<string, number>();
+    for (const path of test) {
+      positions.set(path, testedSourcePosition(path, sourcePositions, pathPositions));
+    }
+    test.sort((a, b) => positions.get(a)! - positions.get(b)! || a.localeCompare(b));
+  }
+  generated.sort((a, b) => a.localeCompare(b));
+  return [...orderedSource, ...test, ...generated];
+}
 
-  const orderedGenerated = [...byPath.keys()]
-    .filter((path) => tiers.get(path) === "generated")
-    .sort((left, right) => left.localeCompare(right));
-
-  return [...orderedSource, ...orderedTests, ...orderedGenerated].flatMap((path) =>
-    byPath.get(path)!,
-  );
+function forEachDirectory(path: string, visit: (directory: string) => void) {
+  for (let slash = path.indexOf("/"); slash !== -1; slash = path.indexOf("/", slash + 1)) {
+    visit(path.slice(0, slash + 1));
+  }
 }
 
 /** Where each file, and each directory (with a trailing slash), first appears in `paths`. */
 export function diffFileTreePositions(paths: ReadonlyArray<string>): ReadonlyMap<string, number> {
   const positions = new Map<string, number>();
   paths.forEach((path, index) => {
-    positions.set(path, index);
-    let directory = "";
-    for (const segment of path.split("/").slice(0, -1)) {
-      directory += `${segment}/`;
+    forEachDirectory(path, (directory) => {
       if (!positions.has(directory)) positions.set(directory, index);
-    }
+    });
+    positions.set(path, index);
   });
   return positions;
 }
 
-function orderLikeTree<F>(files: ReadonlyArray<F>, pathOf: (file: F) => string): ReadonlyArray<F> {
-  const paths = files.map(pathOf);
+function orderLikeTree(paths: ReadonlyArray<string>) {
   const positions = diffFileTreePositions(paths);
-  const keys = paths.map((path) => {
-    const key: number[] = [];
-    let directory = "";
-    for (const segment of path.split("/").slice(0, -1)) {
-      directory += `${segment}/`;
-      key.push(positions.get(directory)!);
-    }
-    key.push(positions.get(path)!);
-    return key;
-  });
-  return files
-    .map((file, index) => ({ file, key: keys[index]! }))
+  return paths
+    .map((path) => {
+      const key: number[] = [];
+      forEachDirectory(path, (directory) => key.push(positions.get(directory)!));
+      key.push(positions.get(path)!);
+      return { path, key };
+    })
     .sort((left, right) => {
       const length = Math.min(left.key.length, right.key.length);
       for (let index = 0; index < length; index++) {
@@ -348,7 +332,7 @@ function orderLikeTree<F>(files: ReadonlyArray<F>, pathOf: (file: F) => string):
       }
       return left.key.length - right.key.length;
     })
-    .map(({ file }) => file);
+    .map(({ path }) => path);
 }
 
 /**
@@ -360,5 +344,14 @@ export function orderDiffFilesForReview<F extends OrderableDiffFile>(
   files: ReadonlyArray<F>,
   pathOf: (file: F) => string,
 ): ReadonlyArray<F> {
-  return orderLikeTree(orderByImportsAndTier(files, pathOf), pathOf);
+  // A type change can delete and add at the same path. Sort each path once, then
+  // restore all its entries in their original order.
+  const byPath = new Map<string, F[]>();
+  for (const file of files) {
+    const path = pathOf(file);
+    const entries = byPath.get(path);
+    if (entries) entries.push(file);
+    else byPath.set(path, [file]);
+  }
+  return orderLikeTree(orderByImportsAndTier(byPath)).flatMap((path) => byPath.get(path)!);
 }

@@ -8,6 +8,7 @@ import {
   findRunRange,
   useThreadFindHighlights,
 } from "./threadFindHighlights";
+import { readThreadFindPosition } from "./threadFindPosition";
 
 function row(html: string) {
   const container = document.createElement("div");
@@ -89,6 +90,27 @@ function mountTimeline(html: string) {
 const painted = () => [...(CSS.highlights.get("t3-thread-find") ?? [])] as Range[];
 const paintedIn = (element: Element) =>
   painted().filter((range) => element.contains(range.startContainer)).length;
+
+it("starts at the visible match after folded text and across column breaks", () => {
+  const lines = "needle\n".repeat(80);
+  using timeline = mountTimeline(
+    `<div data-timeline-row-id="row">
+      <pre hidden data-thread-find-text>${lines}</pre>
+      <pre data-thread-find-text style="columns: 2">${lines}</pre>
+      <pre data-thread-find-text>${lines}</pre>
+    </div>`,
+  );
+  const { container } = timeline;
+  const matches = collectThreadFindRanges(container, "needle");
+  const top = container.getBoundingClientRect().top;
+  for (const index of [111, 215]) {
+    container.scrollTop += matches[index]!.range.getBoundingClientRect().top - top - 4;
+    expect(readThreadFindPosition(container, "needle", (id) => id, 0)).toEqual({
+      entryId: "row",
+      occurrence: matches.findIndex(({ range }) => range.getBoundingClientRect().bottom > top),
+    });
+  }
+});
 
 it("registers a row's matches only while it is near the viewport, and again after its text changes", async () => {
   using timeline = mountTimeline(

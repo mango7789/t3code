@@ -648,7 +648,7 @@ describe("source file scroll", () => {
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(4200));
   });
 
-  it("centers a linked line in a scrolled read-only file, and again when the viewer is rebuilt", async () => {
+  it("places a linked line a quarter down a scrolled read-only file, and again when the viewer is rebuilt", async () => {
     using _settings = setup();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -674,12 +674,13 @@ describe("source file scroll", () => {
     const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
     const row = (line: number) =>
       document.querySelector("diffs-container")?.shadowRoot?.querySelector(`[data-line="${line}"]`);
-    const middle = (element: Element | null | undefined) => {
-      const rect = element?.getBoundingClientRect();
-      return rect ? (rect.top + rect.bottom) / 2 : Number.NaN;
+    const expectLinePosition = () => {
+      const viewport = scroller()!.getBoundingClientRect();
+      const target = row(82)!.getBoundingClientRect();
+      expect(
+        Math.abs(target.top - viewport.top - (viewport.height - target.height) / 4),
+      ).toBeLessThan(2);
     };
-    const lineIsCentered = () =>
-      expect(Math.abs(middle(row(82)) - middle(scroller()))).toBeLessThan(2);
 
     await using screen = await render(hostFile(null));
     await screen.getByRole("button", { name: "Enable word wrap" }).click();
@@ -689,7 +690,7 @@ describe("source file scroll", () => {
     await vi.waitFor(() => expect(row(1)).toBeNull());
 
     await screen.rerender(hostFile({ line: 82, requestId: 1 }));
-    await vi.waitFor(lineIsCentered);
+    await vi.waitFor(expectLinePosition);
 
     // Starting the worker pool unmounts the viewer and mounts a new one.
     state.diffWorkersReady = false;
@@ -697,7 +698,7 @@ describe("source file scroll", () => {
     await vi.waitFor(() => expect(scroller()).toBeNull());
     state.diffWorkersReady = true;
     await screen.rerender(hostFile({ line: 82, requestId: 1 }));
-    await vi.waitFor(lineIsCentered);
+    await vi.waitFor(expectLinePosition);
   });
 
   it.each([

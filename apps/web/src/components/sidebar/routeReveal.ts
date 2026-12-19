@@ -14,8 +14,13 @@ import {
 export interface SidebarRouteReveal {
   observedKey: string | null;
   pendingKey: string | null;
-  // A draft's first send names its thread without navigating; the user is not looking for it.
+  // A project row can open the same thread as an off-screen Working shortcut.
+  clickedKey?: string | null;
   pendingInPlace?: boolean;
+}
+
+export function markSidebarThreadClick(reveal: SidebarRouteReveal, key: string) {
+  reveal.clickedKey = key;
 }
 
 function pendingSidebarRouteReveal(
@@ -27,7 +32,8 @@ function pendingSidebarRouteReveal(
   if (reveal.observedKey !== routeKey) {
     reveal.observedKey = routeKey;
     reveal.pendingKey = routeKey;
-    reveal.pendingInPlace = inPlace;
+    reveal.pendingInPlace = inPlace || reveal.clickedKey === routeKey;
+    reveal.clickedKey = null;
   }
   return reveal.pendingKey;
 }

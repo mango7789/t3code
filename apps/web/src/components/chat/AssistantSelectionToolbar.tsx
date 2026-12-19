@@ -16,10 +16,10 @@ import {
 } from "~/lib/assistantTextSelection";
 import { isEditableFocused } from "~/lib/editableFocus";
 import {
+  type SelectionToolbarPlacement,
   isSelectionRectVisible,
   observeSelectionActions,
-  resolveSelectionToolbarMaxWidth,
-  resolveSelectionToolbarPosition,
+  positionSelectionToolbar,
 } from "~/lib/selectionActions";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { primaryServerKeybindingsAtom } from "~/state/server";
@@ -51,10 +51,7 @@ export function AssistantSelectionToolbar({
 }) {
   const [selection, setSelection] = useState<{
     citation: AssistantCitation;
-    placement: Pick<
-      Parameters<typeof resolveSelectionToolbarPosition>[0],
-      "bounds" | "selection" | "anchorLeft"
-    >;
+    placement: SelectionToolbarPlacement;
     sourceAnchor: AssistantCitationSourceAnchor;
   } | null>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
@@ -108,18 +105,7 @@ export function AssistantSelectionToolbar({
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const viewport = { width: view.innerWidth, height: view.innerHeight };
-    // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
-    // an earlier position near the right edge would wrap them sooner.
-    toolbar.style.left = "0px";
-    toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
-    const position = resolveSelectionToolbarPosition({
-      ...selection.placement,
-      size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
-      viewport,
-    });
-    toolbar.style.left = `${position.x}px`;
-    toolbar.style.top = `${position.y}px`;
+    positionSelectionToolbar(toolbar, selection.placement, view);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the working row can move the selection without a scroll or selectionchange
@@ -199,12 +185,7 @@ export function AssistantSelectionToolbar({
           messageId: MessageId.make(messageId),
           ...captured.selector,
         },
-        placement: {
-          bounds: viewportRect,
-          selection: rect,
-          // The message's own edge, so every selection in it shows the actions in one column.
-          anchorLeft: captured.source.getBoundingClientRect().left,
-        },
+        placement: { bounds: viewportRect, selection: rect },
       });
     };
     const actions = observeSelectionActions({
@@ -218,10 +199,8 @@ export function AssistantSelectionToolbar({
     actionsRef.current = actions;
     // Cite belongs to whichever visible timeline owns the selection; Tab stays foreground-only.
     if (!hiddenThread) view.document.addEventListener("keydown", handleKeyDown, true);
-    view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
       view.document.removeEventListener("keydown", handleKeyDown, true);
-      view.document.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
     };
@@ -258,7 +237,7 @@ export function AssistantSelectionToolbar({
       ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex w-max flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
       onPointerDown={(event) => event.preventDefault()}
       onKeyDown={(event) => {
         event.stopPropagation();

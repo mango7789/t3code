@@ -17,12 +17,13 @@ import { useQuietThreadShells, useQuietThreadShellSelector } from "~/state/entit
 import { useEnvironmentIdentities } from "~/state/environments";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { useUiStateStore } from "~/uiStateStore";
-import { resolveThreadLastVisitedAt, useSnoozeWakeClock } from "../Sidebar.logic";
-import { resolveSidebarThreadStatus } from "../sidebar/SidebarThreadRow";
+import { useThreadsWithLocalVisits } from "~/uiStateStore";
+import { useSnoozeWakeClock } from "../Sidebar.logic";
+import { resolveSidebarRowStatus, resolveSidebarThreadStatus } from "../sidebar/SidebarThreadRow";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { CommandDialog, CommandDialogPopup } from "../ui/command";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { CommandPaletteResults } from "../CommandPaletteResults";
 import type { CommandPaletteActionItem } from "../CommandPalette.logic";
@@ -75,39 +76,7 @@ function usePreviewCompletion(current: ScopedThreadRef | null) {
   return { pending: !!key && pending === key, clear: () => setPending(null) };
 }
 
-function usePickerThreads(
-  current: ScopedThreadRef,
-  pendingCompletion: boolean,
-  project?: ScopedProjectRef,
-) {
-  const visible = useQuietThreadShells();
-  const visits = useUiStateStore((state) => state.threadLastVisitedAtById);
-  return filterSearchableThreads(visible).flatMap((thread) => {
-    if (
-      project &&
-      (thread.environmentId !== project.environmentId || thread.projectId !== project.projectId)
-    ) {
-      return [];
-    }
-    const active = thread.environmentId === current.environmentId && thread.id === current.threadId;
-    const ref = scopeThreadRef(thread.environmentId, thread.id);
-    const key = scopedThreadKey(ref);
-    const lastVisitedAt =
-      active && pendingCompletion
-        ? thread.createdAt
-        : resolveThreadLastVisitedAt(thread.lastVisitedAt, visits[key]);
-    const unread = active
-      ? pendingCompletion
-      : hasUnseenCompletion({
-          latestRun: thread.latestRun,
-          source: thread.source,
-          lastVisitedAt,
-        });
-    return [{ ref, thread, key, unread, lastVisitedAt }];
-  });
-}
-
-function CompletionBadge({
+function ThreadCounts({
   current,
   pendingCompletion,
   onOpen,
@@ -116,23 +85,46 @@ function CompletionBadge({
   pendingCompletion: boolean;
   onOpen: () => void;
 }) {
-  const count = usePickerThreads(current, pendingCompletion).filter((row) => row.unread).length;
+  const threads = useThreadsWithLocalVisits(filterSearchableThreads(useQuietThreadShells()));
+  let working = 0;
+  let done = 0;
+  for (const thread of threads) {
+    if (resolveSidebarRowStatus(thread) === "working") {
+      working++;
+    } else if (thread.environmentId === current.environmentId && thread.id === current.threadId) {
+      if (pendingCompletion) done++;
+    } else if (hasUnseenCompletion(thread)) {
+      done++;
+    }
+  }
   const gt = useGT();
-  if (!count) return null;
+  if (!working && !done) return null;
+  const badge =
+    "inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-xs font-medium tabular-nums";
+  const countBadge = (count: number, label: string, color: string) =>
+    count > 0 && (
+      <SharedTooltipTrigger
+        label={label}
+        side="bottom"
+        render={<span role="status" className={cn(badge, color)} />}
+      >
+        <span className="sr-only">{label}</span>
+        {count}
+      </SharedTooltipTrigger>
+    );
   return (
     <button
       type="button"
       aria-haspopup="dialog"
       onClick={onOpen}
-      className="inline-flex h-7 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-md hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      className="inline-flex h-7 shrink-0 cursor-pointer items-center justify-center gap-3 rounded-md px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
     >
-      <span
-        role="status"
-        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-success/15 px-1 text-xs font-medium text-success tabular-nums"
-      >
-        <span className="sr-only">{gt`Done`}</span>
-        {count}
-      </span>
+      {countBadge(
+        working,
+        gt({ context: "thread status" })`Working`,
+        "bg-info-foreground/15 text-info-foreground",
+      )}
+      {countBadge(done, gt`Done`, "bg-success/15 text-success")}
     </button>
   );
 }
@@ -152,7 +144,7 @@ export function ThreadPickerControl({
   return (
     <>
       {showBadge ? (
-        <CompletionBadge
+        <ThreadCounts
           current={current}
           pendingCompletion={preview.pending}
           onOpen={() => setPicking(true)}
@@ -170,39 +162,44 @@ export function ThreadPickerControl({
   );
 }
 
-export function ThreadPicker({
-  current,
-  project,
-  pendingCompletion = false,
-  onRead,
-  onClose,
-}: {
+type ThreadPickerProps = {
   current: ScopedThreadRef;
   project?: { ref: ScopedProjectRef; label: string; onNewThread: () => void };
   pendingCompletion?: boolean;
   onRead?: () => void;
   onClose: () => void;
-}) {
-  const router = useRouter();
-  const messages = useMessages();
+};
+
+function useRankedThreads({ current, project, pendingCompletion = false }: ThreadPickerProps) {
   const gt = useGT();
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const [query, setQuery] = useState("");
-  const [highlight, setHighlight] = useState<string | null>(null);
   const { projectByKey } = useProjectLookups();
   const labels = new Map(useEnvironmentIdentities().map((env) => [env.environmentId, env.label]));
-  const terms = query.toLowerCase().trim().split(/\s+/);
-  const threads = usePickerThreads(current, pendingCompletion, project?.ref);
-  const clock = useSnoozeWakeClock(threads.map(({ thread }) => thread));
+  const searchable = filterSearchableThreads(useQuietThreadShells());
+  const threads = useThreadsWithLocalVisits(
+    project
+      ? searchable.filter(
+          (thread) =>
+            thread.environmentId === project.ref.environmentId &&
+            thread.projectId === project.ref.projectId,
+        )
+      : searchable,
+  );
+  const clock = useSnoozeWakeClock(threads);
   const now = new Date(clock).toISOString();
-  const rows = threads
-    .flatMap(({ thread, ref, key, unread, lastVisitedAt }) => {
+  const currentKey = scopedThreadKey(current);
+  return threads
+    .map((thread) => {
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      const key = scopedThreadKey(ref);
+      const active = key === currentKey;
+      const lastVisitedAt =
+        active && pendingCompletion ? thread.createdAt : (thread.lastVisitedAt ?? undefined);
       const rowProject = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
       const details = [rowProject?.title, labels.get(thread.environmentId)]
         .filter(Boolean)
         .join(" · ");
       const title = thread.title;
-      const { topStatus } = resolveSidebarThreadStatus(
+      const { topStatus, isUnread } = resolveSidebarThreadStatus(
         thread,
         lastVisitedAt,
         threadWokeAt(thread, { now }),
@@ -221,25 +218,48 @@ export function ThreadPicker({
                 className: "text-muted-foreground",
               }
             : null);
-      const searchable = [title, details, badge?.label].join(" ").toLowerCase();
-      if (!terms.every((term) => searchable.includes(term))) return [];
       const time = resolveThreadActivityTimestamp(thread);
-      return [
-        {
-          badge,
-          unread,
-          ref,
-          key,
-          title,
-          project: rowProject,
-          details,
-          time,
-          timestamp: time ? Date.parse(time) : 0,
-        },
-      ];
+      return {
+        badge,
+        unread: active ? pendingCompletion : isUnread,
+        ref,
+        key,
+        title,
+        project: rowProject,
+        projectName: rowProject?.title ?? labels.get(thread.environmentId),
+        details,
+        searchText: [title, details, badge?.label].join(" ").toLowerCase(),
+        time,
+        timestamp: time ? Date.parse(time) : 0,
+      };
     })
     .sort((a, b) => b.timestamp - a.timestamp || a.key.localeCompare(b.key));
+}
+
+export function ThreadPicker(props: ThreadPickerProps) {
+  const ranked = useRankedThreads(props);
+  return <ThreadPickerDialog {...props} ranked={ranked} />;
+}
+
+function ThreadPickerDialog({
+  current,
+  project,
+  pendingCompletion,
+  onRead,
+  onClose,
+  ranked,
+}: ThreadPickerProps & { ranked: ReturnType<typeof useRankedThreads> }) {
+  const router = useRouter();
+  const messages = useMessages();
+  const gt = useGT();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const [query, setQuery] = useState("");
   const currentKey = scopedThreadKey(current);
+  const search = query.toLowerCase().trim();
+  const terms = search.split(/\s+/);
+  const rows = search
+    ? ranked.filter((row) => terms.every((term) => row.searchText.includes(term)))
+    : ranked;
   const limit = Math.max(60, rows.findLastIndex((row) => row.unread) + 1);
   const visibleRows = project
     ? rows
@@ -250,37 +270,33 @@ export function ThreadPicker({
     current: row.key === currentKey,
     disabled: row.key === currentKey && !project && !pendingCompletion && visibleRows.length > 1,
     title: row.title,
-    titleTrailingContent: (
-      <>
-        {!project && row.key === currentKey ? (
-          <CheckIcon
-            className="size-4 shrink-0 text-info-foreground"
-            aria-label={gt`Current thread`}
-          />
-        ) : null}
-        {row.badge ? (
-          <span
-            className={cn(
-              "shrink-0 rounded-full bg-current/10 px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap",
-              row.badge.className,
-            )}
-          >
-            {row.badge.label}
-          </span>
-        ) : null}
-      </>
-    ),
-    ...(project ? {} : { description: row.details, descriptionBelow: true }),
-    searchTerms: [row.title, row.details],
-    icon: project ? (
-      row.key === currentKey ? (
-        <CheckIcon className="size-4 text-primary" aria-label={gt`Current thread`} />
+    icon:
+      !project && row.project ? (
+        <ProjectFavicon project={row.project} className="size-4" defer />
+      ) : row.key === currentKey ? (
+        <CheckIcon className="size-4 text-info-foreground" />
       ) : (
         <MessageSquareIcon className="size-4" />
-      )
-    ) : row.project ? (
-      <ProjectFavicon project={row.project} className="size-4" />
+      ),
+    titleLeadingContent: !project ? (
+      <span
+        className="me-1 w-16 shrink-0 truncate rounded-md bg-foreground/7 px-1.5 text-center text-xs leading-5 font-medium text-muted-foreground sm:w-20"
+        dir="auto"
+      >
+        {row.projectName}
+      </span>
+    ) : undefined,
+    titleTrailingContent: row.badge ? (
+      <span
+        className={cn(
+          "shrink-0 rounded-full bg-current/10 px-1.5 py-0.5 text-2xs font-medium whitespace-nowrap",
+          row.badge.className,
+        )}
+      >
+        {row.badge.label}
+      </span>
     ) : null,
+    searchTerms: [row.title, row.details],
     ...(row.time ? { timestamp: formatRelativeTimeLabel(row.time, undefined, messages) } : {}),
     run: async () => {
       if (row.key === currentKey) return onRead?.();
@@ -318,27 +334,19 @@ export function ThreadPicker({
               </Button>
             ) : null
           }
-          autoHighlight="always"
+          autoHighlight
+          keepHighlight={false}
           inputProps={{ placeholder: gt`Search threads` }}
           mode="none"
           items={itemValues}
           value={query}
-          onValueChange={(value) => {
-            setQuery(value);
-            setHighlight(null);
-          }}
-          onItemHighlighted={(value) => setHighlight(typeof value === "string" ? value : null)}
+          onValueChange={setQuery}
         >
           <CommandPaletteResults
             emptyStateMessage={gt`No threads found`}
             groups={groups}
             keybindings={keybindings}
             isActionsOnly={false}
-            highlightedItemValue={
-              highlight !== null && itemValues.includes(highlight)
-                ? highlight
-                : (itemValues[0] ?? null)
-            }
             onExecuteItem={(item) => {
               if (item.kind === "action") {
                 onClose();

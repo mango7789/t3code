@@ -5,10 +5,12 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { resolveDiscoveredServerUrl } from "~/browser/browserTargetResolver";
-import type { BrowserSettingsReadError, OpenPreviewMutation } from "~/browser/openFileInPreview";
+import {
+  openUrlInPreview,
+  type BrowserSettingsReadError,
+  type OpenPreviewMutation,
+} from "~/browser/openFileInPreview";
 import { recordVisitForThread } from "~/browserHistoryStore";
-import { useRightPanelStore } from "~/rightPanelStore";
-import { openPreviewSession } from "./openPreviewSession";
 import { previewRuntimeFor } from "~/browser/previewRuntime";
 
 export async function openDiscoveredPort<E>(input: {
@@ -20,13 +22,12 @@ export async function openDiscoveredPort<E>(input: {
     previewRuntimeFor(input.threadRef.environmentId) === "server"
       ? input.port.url
       : resolveDiscoveredServerUrl(input.threadRef.environmentId, input.port.url);
-  const result = await openPreviewSession({
+  const result = await openUrlInPreview({
     openPreview: input.openPreview,
     threadRef: input.threadRef,
     url: resolvedUrl,
   });
-  return mapAtomCommandResult(result, (snapshot) => {
+  return mapAtomCommandResult(result, () => {
     recordVisitForThread(input.threadRef, input.port.url);
-    useRightPanelStore.getState().openBrowser(input.threadRef, snapshot.tabId);
   });
 }

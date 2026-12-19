@@ -19,7 +19,6 @@ import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
-  rememberPreviewUrl: vi.fn(),
   readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
   readEnvironmentScope: vi.fn((_environmentId?: unknown, _scope?: unknown) => true),
   setAnnotationSendEnabled: vi.fn(async (_tabId: string, _enabled: boolean): Promise<void> => {}),
@@ -105,7 +104,6 @@ vi.mock(import("~/browser/browserDefaults"), async (original) => ({
 }));
 vi.mock(import("~/previewStateStore"), async (original) => ({
   ...(await original()),
-  rememberPreviewUrl: mocks.rememberPreviewUrl,
   useThreadPreviewState: (() => ({
     activeTabId: "tab-1",
     serverEpoch: mocks.serverEpoch,
@@ -126,7 +124,6 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
         controller: "none",
       },
     },
-    recentlySeenUrls: [],
     sessions: mocks.showEmptyState
       ? {}
       : mocks.idleServerTab || mocks.idleDesktopTab
@@ -264,6 +261,11 @@ describe("PreviewView", () => {
       await using _screen = await render(view());
       const address = page.getByRole("combobox", { name: "Search or enter URL" });
       await userEvent.click(address);
+      await expect.element(address).toHaveAttribute("aria-expanded", "false");
+      await userEvent.keyboard("{ArrowDown}");
+      await expect.element(address).toHaveAttribute("aria-expanded", "true");
+      await userEvent.keyboard("{Escape}");
+      await userEvent.click(address);
       await userEvent.keyboard("ka");
       await expect.element(address).toHaveValue("kaggle.com");
       const input = address.element() as HTMLInputElement;
@@ -273,6 +275,42 @@ describe("PreviewView", () => {
       await userEvent.keyboard("{ArrowUp}{Enter}");
       await vi.waitFor(() =>
         expect(mocks.navigate).toHaveBeenCalledWith(TEST_RUNTIME_TAB_ID, "https://www.kaggle.com/"),
+      );
+    } finally {
+      useBrowserHistoryStore.setState({ byProjectKey: previous });
+    }
+  });
+
+  it("keeps the address suggestions closed when a blank tab receives focus", async () => {
+    setup();
+    mocks.idleDesktopTab = true;
+    mocks.idleDesktopOverlay = true;
+    const previous = useBrowserHistoryStore.getState().byProjectKey;
+    useBrowserHistoryStore.setState({
+      byProjectKey: {
+        other: [{ url: "https://example.com/", title: "Example", lastVisitedAt: 3 }],
+      },
+    });
+    try {
+      await using _screen = await render(view());
+      const address = page.getByRole("combobox", { name: "Search or enter URL" });
+      await userEvent.click(address);
+      await expect.element(address).toHaveValue("");
+      await expect.element(address).toHaveAttribute("aria-expanded", "false");
+      await expect.element(page.getByRole("option")).not.toBeInTheDocument();
+      await userEvent.keyboard("ex");
+      await expect.element(address).toHaveAttribute("aria-expanded", "true");
+      await userEvent.clear(address);
+      await expect.element(address).toHaveAttribute("aria-expanded", "false");
+      await userEvent.keyboard("fresh query");
+      await expect.element(page.getByRole("option", { name: /Google Search/ })).toBeVisible();
+      expect(mocks.navigate).not.toHaveBeenCalled();
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() =>
+        expect(mocks.navigate).toHaveBeenCalledWith(
+          TEST_RUNTIME_TAB_ID,
+          "https://www.google.com/search?q=fresh%20query",
+        ),
       );
     } finally {
       useBrowserHistoryStore.setState({ byProjectKey: previous });

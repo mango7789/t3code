@@ -15,6 +15,7 @@ vi.mock("./browserRecording", () => ({
   stopBrowserRecording,
 }));
 
+import { acquireBrowserSurface, useBrowserSurfaceStore } from "./browserSurfaceStore";
 import { acquireDesktopTab } from "./desktopTabLifetime";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 
@@ -43,18 +44,33 @@ describe("desktopTabLifetime", () => {
       }),
     );
 
-    const initial = acquireDesktopTab("tab_close_reacquire");
+    const tabId = "tab_close_reacquire";
+    const initial = acquireDesktopTab(tabId);
     await initial.ready;
+    const slot = acquireBrowserSurface(tabId);
+    const rect = { x: 0, y: 0, width: 800, height: 600 };
+    slot.present(rect, true);
+    slot.release();
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]?.rect).toEqual(rect);
     initial.release();
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(closeTab).toHaveBeenCalledWith("tab_close_reacquire");
+    expect(closeTab).toHaveBeenCalledWith(tabId);
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]).toBeUndefined();
 
-    const reacquired = acquireDesktopTab("tab_close_reacquire");
+    const reacquired = acquireDesktopTab(tabId);
+    const reopened = acquireBrowserSurface(tabId);
+    reopened.present(rect, true);
+    initial.release();
     expect(createTab).toHaveBeenCalledTimes(1);
 
     resolveClose?.();
     await reacquired.ready;
+    await vi.advanceTimersByTimeAsync(0);
     expect(createTab).toHaveBeenCalledTimes(2);
+    expect(useBrowserSurfaceStore.getState().byTabId[tabId]?.visible).toBe(true);
+    reopened.release();
+    reacquired.release();
+    await vi.advanceTimersByTimeAsync(0);
   });
 });

@@ -17,9 +17,6 @@ function symbolAt(event: MouseEvent) {
     return;
   const text = caret.offsetNode.textContent ?? "";
   const range = doc.createRange();
-  range.setStart(row, 0);
-  range.setEnd(caret.offsetNode, 0);
-  const offset = range.toString().length;
   for (const match of text.matchAll(/[\p{ID_Start}_$][\p{ID_Continue}$]*/gu)) {
     if (match.index > caret.offset) break;
     const end = match.index + match[0].length;
@@ -36,40 +33,45 @@ function symbolAt(event: MouseEvent) {
       )
     )
       return;
-    return {
-      range,
-      position: {
-        line: Number(row.getAttribute("data-line")) - 1,
-        character: offset + match.index,
-      },
-    };
+    return { row, range };
   }
 }
 
 export function bindDefinitionLinks(
   element: HTMLElement,
   navigate: (position: DefinitionPosition, signal: AbortSignal) => Promise<void>,
+  prepare?: () => void,
 ) {
   const view = element.ownerDocument.defaultView!;
   const mac = isMacPlatform(view.navigator.platform);
   const modified = (event: MouseEvent) =>
     (mac ? event.metaKey : event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   let pending: AbortController | undefined;
-  let hovered: Element | undefined;
+  let hovered: Range | undefined;
+  let onIntent = prepare;
   const clear = () => {
     if (!hovered) return;
-    hovered.removeAttribute("data-definition-link");
+    hovered.startContainer.parentElement?.removeAttribute("data-definition-link");
     view.CSS.highlights?.delete("t3-definition");
     hovered = undefined;
   };
   const hover = (event: MouseEvent) => {
     if (!modified(event)) return clear();
     const symbol = symbolAt(event);
+    if (!symbol) return clear();
+    const { range } = symbol;
+    if (
+      hovered?.startContainer === range.startContainer &&
+      hovered.startOffset === range.startOffset &&
+      hovered.endOffset === range.endOffset
+    )
+      return;
     clear();
-    if (!symbol) return;
-    hovered = symbol.range.startContainer.parentElement ?? undefined;
-    hovered?.setAttribute("data-definition-link", "");
-    view.CSS.highlights?.set("t3-definition", new view.Highlight(symbol.range));
+    hovered = range;
+    hovered.startContainer.parentElement?.setAttribute("data-definition-link", "");
+    view.CSS.highlights?.set("t3-definition", new view.Highlight(range));
+    onIntent?.();
+    onIntent = undefined;
   };
   const follow = (event: MouseEvent) => {
     if (event.button !== 0 || !modified(event)) return;
@@ -79,9 +81,17 @@ export function bindDefinitionLinks(
     event.stopPropagation();
     if (event.type !== "click") return;
     clear();
+    onIntent = undefined;
     pending?.abort();
     pending = new AbortController();
-    void navigate(symbol.position, pending.signal);
+    const { row, range } = symbol;
+    const prefix = row.ownerDocument.createRange();
+    prefix.setStart(row, 0);
+    prefix.setEnd(range.startContainer, range.startOffset);
+    void navigate(
+      { line: Number(row.getAttribute("data-line")) - 1, character: prefix.toString().length },
+      pending.signal,
+    );
   };
   element.addEventListener("mousemove", hover);
   element.addEventListener("mouseleave", clear);

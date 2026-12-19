@@ -16,10 +16,10 @@ import { createPortal } from "react-dom";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import {
+  type SelectionToolbarPlacement,
   isSelectionRectVisible,
   observeSelectionActions,
-  resolveSelectionToolbarMaxWidth,
-  resolveSelectionToolbarPosition,
+  positionSelectionToolbar,
 } from "~/lib/selectionActions";
 
 import { Button } from "../ui/button";
@@ -30,10 +30,7 @@ export interface FileLineSelectionRange {
   readonly endLine: number;
 }
 
-export type FileSelectionPlacement = Pick<
-  Parameters<typeof resolveSelectionToolbarPosition>[0],
-  "bounds" | "selection" | "anchorLeft"
->;
+export type FileSelectionPlacement = SelectionToolbarPlacement;
 
 export interface ResolvedFileSelection<Range = FileLineSelectionRange> {
   readonly range: Range;
@@ -87,18 +84,19 @@ export function resolveVisibleSelectionPlacement(
   bounds: DOMRect,
   rects: ReadonlyArray<DOMRect>,
 ): FileSelectionPlacement | null {
-  const visible = rects.filter(
-    (rect) => (rect.width > 0 || rect.height > 0) && isSelectionRectVisible(rect, [bounds]),
-  );
-  if (visible.length === 0) return null;
-  return {
-    bounds,
-    selection: {
-      top: Math.min(...visible.map((rect) => rect.top)),
-      bottom: Math.max(...visible.map((rect) => rect.bottom)),
-    },
-    anchorLeft: Math.max(bounds.left, Math.min(...visible.map((rect) => rect.left))),
-  };
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  const clips = [bounds];
+  for (const rect of rects) {
+    if (!isSelectionRectVisible(rect, clips)) continue;
+    left = Math.min(left, rect.left);
+    top = Math.min(top, rect.top);
+    right = Math.max(right, rect.right);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  return left === Infinity ? null : { bounds, selection: { left, top, right, bottom } };
 }
 
 export function resolveMountedLineSelectionPlacement(
@@ -197,16 +195,7 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
     if (!toolbar || !selection) return;
-    const viewport = { width: view.innerWidth, height: view.innerHeight };
-    toolbar.style.left = "0px";
-    toolbar.style.maxWidth = `${resolveSelectionToolbarMaxWidth({ bounds: selection.placement.bounds, viewport })}px`;
-    const position = resolveSelectionToolbarPosition({
-      ...selection.placement,
-      size: { width: toolbar.offsetWidth, height: toolbar.offsetHeight },
-      viewport,
-    });
-    toolbar.style.left = `${position.x}px`;
-    toolbar.style.top = `${position.y}px`;
+    positionSelectionToolbar(toolbar, selection.placement, view);
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes pointer, scroll, keyboard, and selection events on the file surface DOM
@@ -243,10 +232,8 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
       container.addEventListener("keyup", onKeySelection);
     }
     view.document.addEventListener("keydown", onShortcut, true);
-    view.document.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
       view.document.removeEventListener("keydown", onShortcut, true);
-      view.document.removeEventListener("selectionchange", actions.selectionChanged);
       if (watchKeyboard) {
         container.removeEventListener("keydown", onKeySelection);
         container.removeEventListener("keyup", onKeySelection);
@@ -268,19 +255,12 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
     if (toolbarElementRef) toolbarElementRef.current = node;
   };
 
-  const handleQuote = () => {
+  const applySelection = (action: (range: Range) => void) => {
     // A keystroke can change the selection before the pending refresh replaces this snapshot.
     const resolved = resolveSelection();
     const range = resolved?.tooLong ? undefined : resolved?.range;
     dismiss();
-    if (range) onQuote(range);
-  };
-
-  const handleComment = () => {
-    const resolved = resolveSelection();
-    const range = resolved?.tooLong ? undefined : resolved?.range;
-    dismiss();
-    if (range) onComment?.(range);
+    if (range) action(range);
   };
 
   return createPortal(
@@ -289,7 +269,7 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
       role="toolbar"
       aria-label={gt`Selection actions`}
       data-file-selection-toolbar=""
-      className="fixed z-50 flex flex-wrap gap-0.5 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      className="fixed z-50 flex w-max flex-wrap rounded-md border border-border bg-popover p-px text-popover-foreground shadow-md"
       onPointerDown={(event) => {
         event.preventDefault();
         event.stopPropagation();
@@ -304,7 +284,7 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
     >
       <Button
         type="button"
-        size="sm"
+        size="xs"
         variant="ghost"
         ref={quoteButton}
         disabled={selection.tooLong}
@@ -312,7 +292,7 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
         aria-label={
           selection.tooLong ? gt`Selection is too long to cite` : gt`Quote selection in composer`
         }
-        onClick={handleQuote}
+        onClick={() => applySelection(onQuote)}
       >
         <QuoteIcon aria-hidden="true" />
         {selection.tooLong
@@ -322,11 +302,11 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
       {onComment ? (
         <Button
           type="button"
-          size="sm"
+          size="xs"
           variant="ghost"
           disabled={selection.tooLong}
           aria-label={gt`Comment on selection`}
-          onClick={handleComment}
+          onClick={() => applySelection(onComment)}
         >
           <MessageCircleIcon aria-hidden="true" />
           {gt({ context: "verb, adds a comment on selected code" })`Comment`}

@@ -2,6 +2,7 @@ node_modules
 .bun
 .turbo
 .DS_Store
+/.metadata_never_index
 *.log
 *.tsbuildinfo
 apps/*/dist

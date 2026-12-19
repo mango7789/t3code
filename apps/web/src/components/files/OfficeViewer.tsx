@@ -1,3 +1,4 @@
+import OpenXmlOfficeViewer from "./OpenXmlOfficeViewer";
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 /* oxlint-disable react/no-array-index-key -- Spreadsheet rows and columns retain their source positions. */
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
@@ -8,8 +9,6 @@ import { useEffectEvent, lazy, Suspense, useContext, useEffect, useRef, useState
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { TableToggle } from "./TableHeader";
-import LargeTextViewer from "./LargeTextViewer";
-import VirtualTablePreview from "./VirtualTablePreview";
 import { PreviewPositionKey } from "./previewPosition";
 
 import {
@@ -41,10 +40,16 @@ const EpubViewer = lazy(() => import("./EpubViewer"));
 const DocumentPages = lazy(() => import("./DocumentPages"));
 const NotebookPreview = lazy(() => import("./NotebookPreview"));
 
-type Workbook = Extract<OfficeWorkerResult, { type: "ods" }>;
+type OfficeContent = Exclude<
+  OfficeWorkerResult,
+  {
+    type: "password" | "error" | "sheet-page" | "sheet-copy" | "epub-page";
+  }
+>;
+const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
+const VirtualTablePreview = lazy(() => import("./VirtualTablePreview"));
 
 const LegacyOfficeViewer = lazy(() => import("./LegacyOfficeViewer"));
-const OpenXmlOfficeViewer = lazy(() => import("./OpenXmlOfficeViewer"));
 
 export default function OfficeViewer(
   props: OfficeFileSource & {
@@ -53,21 +58,15 @@ export default function OfficeViewer(
 ) {
   if (props.kind === "doc" || props.kind === "xls" || props.kind === "ppt")
     return <LegacyOfficeViewer {...props} kind={props.kind} />;
-  if (props.kind === "docx" || props.kind === "xlsx" || props.kind === "pptx")
-    return (
-      <Suspense fallback={<FileSurfaceLoading />}>
-        <OpenXmlOfficeViewer {...props} kind={props.kind} />
-      </Suspense>
-    );
-  return <ExtendedOfficeViewer {...props} kind={props.kind} />;
+  return <OfficeDocument {...props} kind={props.kind} />;
 }
 
-function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeWorkerKind }) {
+function OfficeDocument(props: OfficeFileSource & { readonly kind: OfficeWorkerKind }) {
   const gt = useGT();
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
   const [table, setTable] = useState(false);
-  const [epub, setEpub] = useState<Extract<OfficeWorkerResult, { type: "epub" }> | null>(null);
+  const [content, setContent] = useState<OfficeContent>();
   const [epubPage, setEpubPage] = useState<Extract<
     OfficeWorkerResult,
     { type: "epub-page" }
@@ -77,27 +76,24 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeW
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [sheetPages, setSheetPages] = useState(new Map<string, string[][]>());
   const pendingPages = useRef(new Set<string>());
-  const [previewDocument, setDocument] = useState<Extract<
-    OfficeWorkerResult,
-    { type: "document" }
-  > | null>(null);
-  const [notebook, setNotebook] = useState<Extract<
-    OfficeWorkerResult,
-    { type: "notebook" }
-  > | null>(null);
   const [sheetCopy, setSheetCopy] = useState<Extract<
     OfficeWorkerResult,
     { type: "sheet-copy" }
   > | null>(null);
-  const [workbook, setWorkbook] = useState<Workbook | null>(null);
-  const [count, setCount] = useState(0);
+  const workbook = content?.type === "ods" ? content : null;
+  const previewDocument = content?.type === "document" ? content : null;
+  const count = workbook?.sheets.length ?? previewDocument?.pages.length ?? 0;
+  const renderFailed = useStableCallback((cause: unknown) =>
+    setError(
+      previewErrorText(cause, messages(msg("Could not render this Office document.")), messages),
+    ),
+  );
   const [fileSize, setFileSize] = useState(props.sizeBytes);
   const [page, setPage] = useState(0);
   const filePositionKey = useContext(PreviewPositionKey);
   const workerRef = useRef<Worker | null>(null);
   const selectedSheet = useRef(0);
   const submitPassword = useRef<((password: string) => void) | null>(null);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the Office fetch, preparation worker, and timeout for this source and release them on cleanup.
   useEffect(() => {
     const controller = new AbortController();
@@ -105,11 +101,18 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeW
       type: "module",
     });
     workerRef.current = worker;
-    const fail = (message: string) => {
-      if (!controller.signal.aborted) setError(message);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const dispose = () => {
+      clearTimeout(timer);
+      submitPassword.current = null;
+      workerRef.current = null;
       controller.abort();
       worker.terminate();
-      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+    const fail = (message: string) => {
+      if (controller.signal.aborted) return;
+      setError(message);
+      dispose();
     };
     const startTimeout = () =>
       setTimeout(
@@ -119,39 +122,31 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeW
           ),
         30_000,
       );
-    if (!props.allowLargeFile) timerRef.current = startTimeout();
+    if (!props.allowLargeFile) timer = startTimeout();
     submitPassword.current = (password) => {
-      timerRef.current = startTimeout();
+      timer = startTimeout();
       worker.postMessage({ type: "unlock", password }, []);
     };
+    const openXml = props.kind === "docx" || props.kind === "pptx" || props.kind === "xlsx";
     worker.addEventListener("error", () =>
-      fail(readMessages()(msg("Could not load the Office viewer. Close the file and try again."))),
+      fail(
+        readMessages()(
+          openXml
+            ? msg("Could not load the Office viewer.")
+            : msg("Could not load the Office viewer. Close the file and try again."),
+        ),
+      ),
     );
-    worker.addEventListener("message", (event: MessageEvent<OfficeWorkerResult>) => {
+    worker.addEventListener("messageerror", () =>
+      fail(readMessages()(msg("Could not read the Office viewer response."))),
+    );
+    worker.addEventListener("message", ({ data: result }: MessageEvent<OfficeWorkerResult>) => {
       if (controller.signal.aborted) return;
-      const result = event.data;
-      if (result.type === "password") {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        setIncorrectPassword(result.incorrect);
-      } else if (result.type === "error") fail(previewFailureText(result, readMessages()));
-      else if (result.type === "epub") {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        setEpub(result);
-      } else if (result.type === "epub-page") {
-        setEpubPage(result);
-      } else if (result.type === "document") {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        setDocument(result);
-        setCount(result.pages.length > 1 ? result.pages.length : 0);
-      } else if (result.type === "notebook") {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        setNotebook(result);
-      } else if (result.type === "ods") {
-        if (timerRef.current) clearTimeout(timerRef.current);
-        setWorkbook(result);
-        setCount(result.sheets.length);
-        worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current }, []);
-      } else if (result.type === "sheet-copy") {
+      clearTimeout(timer);
+      if (result.type === "password") setIncorrectPassword(result.incorrect);
+      else if (result.type === "error") fail(previewFailureText(result, readMessages()));
+      else if (result.type === "epub-page") setEpubPage(result);
+      else if (result.type === "sheet-copy") {
         setSheetCopy(result);
       } else if (result.type === "sheet-page") {
         const key = `${result.sheet}:${result.index}`;
@@ -162,6 +157,12 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeW
           if (next.size > 12) next.delete(next.keys().next().value!);
           return next;
         });
+      } else {
+        setContent(result);
+        if (result.type === "ods")
+          worker.postMessage({ type: "sheet-copy", sheet: selectedSheet.current }, []);
+        // Only workbooks and e-books fetch more pages from the preparation worker.
+        else if (result.type !== "epub") dispose();
       }
     });
     void readBoundedDocument(
@@ -172,8 +173,8 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeW
     )
       .then((bytes) => {
         if (!controller.signal.aborted) {
-          if (props.allowLargeFile) timerRef.current = startTimeout();
-          setFileSize(bytes.byteLength);
+          if (props.allowLargeFile) timer = startTimeout();
+          if (props.kind === "epub") setFileSize(bytes.byteLength);
           worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
         }
       })
@@ -181,16 +182,18 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeW
         if (controller.signal.aborted) return;
         setDownloadTooLarge(previewDownloadFailure(cause));
         fail(
-          previewErrorText(cause, readMessages()(msg("Could not read this file.")), readMessages()),
+          previewErrorText(
+            cause,
+            readMessages()(
+              openXml
+                ? msg("Could not render this Office document.")
+                : msg("Could not read this file."),
+            ),
+            readMessages(),
+          ),
         );
       });
-    return () => {
-      submitPassword.current = null;
-      controller.abort();
-      worker.terminate();
-      workerRef.current = null;
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
+    return dispose;
   }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile]);
   const selectPage = (index: number) => {
     if (workbook && index !== selectedSheet.current) {
@@ -234,18 +237,20 @@ function ExtendedOfficeViewer(props: OfficeFileSource & { readonly kind: OfficeW
         }}
       />
     );
-  if (notebook)
+  if (!content) return <FileSurfaceLoading />;
+  if ("bytes" in content) return <OpenXmlOfficeViewer prepared={content} onError={renderFailed} />;
+  if (content.type === "notebook")
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
-        <NotebookPreview notebook={notebook} />
+        <NotebookPreview notebook={content} />
       </Suspense>
     );
-  if (epub)
+  if (content.type === "epub")
     return (
       <Suspense fallback={<FileSurfaceLoading />}>
         <EpubViewer
           name={props.name}
-          book={epub}
+          book={content}
           response={epubPage}
           sizeBytes={fileSize}
           loadPage={loadEpubPage}

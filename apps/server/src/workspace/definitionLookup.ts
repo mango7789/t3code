@@ -239,8 +239,9 @@ export const makeDefinitionLookup = Effect.gen(function* () {
             return "notFound";
           } finally {
             signal.removeEventListener("abort", dispose);
+            const idleMs = input.prepareOnly ? 20_000 : 90_000;
             // oxlint-disable-next-line effecttsgo/global-timers-in-effect -- an unrefed idle timer must not keep the CLI process alive
-            if (!signal.aborted) idle = setTimeout(dispose, 90_000).unref();
+            if (!signal.aborted) idle = setTimeout(dispose, idleMs).unref();
           }
         },
         catch: () => "unavailable" as const,

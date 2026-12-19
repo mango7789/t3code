@@ -15,9 +15,19 @@ export interface BrowserSurfacePresentation {
   readonly fittedSourceContent: BrowserSurfaceContentPresentation | null;
   readonly fitSourceContent: boolean;
   readonly cornerRadius: number;
-  readonly updatedAt: number;
   readonly owner: symbol | null;
 }
+
+export const EMPTY_BROWSER_SURFACE: BrowserSurfacePresentation = {
+  rect: null,
+  visible: false,
+  zIndex: 30,
+  content: null,
+  fittedSourceContent: null,
+  fitSourceContent: false,
+  cornerRadius: 0,
+  owner: null,
+};
 
 export interface BrowserSurfaceContentPresentation {
   readonly x: number;
@@ -44,6 +54,7 @@ interface BrowserSurfaceStoreState {
   ) => void;
   readonly presentContent: (tabId: string, content: BrowserSurfaceContentPresentation) => void;
   readonly release: (tabId: string, owner: symbol) => void;
+  readonly clear: (tabId: string) => void;
 }
 
 export interface BrowserSurfaceLease {
@@ -59,14 +70,6 @@ export interface BrowserSurfaceLease {
 /** DOM id of a tab's fixed webview layer, so a slot can claim it with aria-owns. */
 export const browserSurfaceElementId = (tabId: string): string =>
   `browser-surface-${encodeURIComponent(tabId)}`;
-
-export function resolveBrowserSurfacePanelRect(
-  byTabId: Readonly<Record<string, BrowserSurfacePresentation>>,
-  tabId: string,
-): BrowserSurfaceRect | null {
-  const current = byTabId[tabId];
-  return current?.rect ?? null;
-}
 
 const rectEquals = (left: BrowserSurfaceRect | null, right: BrowserSurfaceRect): boolean =>
   left !== null &&
@@ -100,20 +103,16 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
   },
   claim: (tabId, owner, fitSourceContent) =>
     set((state) => {
-      const current = state.byTabId[tabId];
-      if (current?.owner === owner) return state;
+      const current = state.byTabId[tabId] ?? EMPTY_BROWSER_SURFACE;
+      if (current.owner === owner) return state;
       return {
         byTabId: {
           ...state.byTabId,
           [tabId]: {
-            rect: current?.rect ?? null,
+            ...current,
             visible: false,
-            zIndex: current?.zIndex ?? 30,
-            content: current?.content ?? null,
-            fittedSourceContent: fitSourceContent ? (current?.content ?? null) : null,
+            fittedSourceContent: fitSourceContent ? current.content : null,
             fitSourceContent,
-            cornerRadius: current?.cornerRadius ?? 0,
-            updatedAt: Date.now(),
             owner,
           },
         },
@@ -124,7 +123,6 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
       const current = state.byTabId[tabId];
       if (current?.owner !== owner) return state;
       if (
-        current &&
         current.visible === visible &&
         current.cornerRadius === cornerRadius &&
         current.zIndex === zIndex &&
@@ -135,31 +133,13 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
       return {
         byTabId: {
           ...state.byTabId,
-          [tabId]: { ...current, rect, visible, cornerRadius, zIndex, updatedAt: Date.now() },
+          [tabId]: { ...current, rect, visible, cornerRadius, zIndex },
         },
       };
     }),
   presentContent: (tabId, content) =>
     set((state) => {
-      const current = state.byTabId[tabId];
-      if (!current) {
-        return {
-          byTabId: {
-            ...state.byTabId,
-            [tabId]: {
-              rect: null,
-              visible: false,
-              zIndex: 30,
-              content,
-              fittedSourceContent: null,
-              fitSourceContent: false,
-              cornerRadius: 0,
-              updatedAt: Date.now(),
-              owner: null,
-            },
-          },
-        };
-      }
+      const current = state.byTabId[tabId] ?? EMPTY_BROWSER_SURFACE;
       const previous = current.content;
       if (
         previous &&
@@ -183,7 +163,6 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
               current.fitSourceContent && current.fittedSourceContent === null
                 ? content
                 : current.fittedSourceContent,
-            updatedAt: Date.now(),
           },
         },
       };
@@ -200,11 +179,16 @@ export const useBrowserSurfaceStore = create<BrowserSurfaceStoreState>()((set) =
             visible: false,
             fittedSourceContent: null,
             fitSourceContent: false,
-            updatedAt: Date.now(),
             owner: null,
           },
         },
       };
+    }),
+  clear: (tabId) =>
+    set((state) => {
+      if (!state.byTabId[tabId]) return state;
+      const { [tabId]: _removed, ...byTabId } = state.byTabId;
+      return { byTabId };
     }),
 }));
 

@@ -152,7 +152,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import {
   draftFanoutSelectionsAtom,
-  draftSendState,
+  draftSendInFlight,
   type MultipleModelTarget,
   resolveMultipleModelTargets,
   prepareTurnAttachments,
@@ -241,7 +241,7 @@ interface ComposerSendInput {
   readonly activeProject: EnvironmentProject | null;
   readonly activeProjectIsScratch: boolean;
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
-  readonly activeMessageCount: number;
+  readonly hasThreadMessages: boolean;
   readonly isServerThread: boolean;
   readonly isLocalDraftThread: boolean;
   readonly isGitRepo: boolean;
@@ -347,7 +347,7 @@ export function useComposerSend(input: ComposerSendInput) {
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,
-    activeMessageCount,
+    hasThreadMessages,
     isServerThread,
     isLocalDraftThread,
     isGitRepo,
@@ -443,7 +443,7 @@ export function useComposerSend(input: ComposerSendInput) {
     resetLocalDispatch,
     setThreadError,
   });
-  const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+  const sendInFlightRef = draftSendInFlight(routeThreadKey);
   const composerSendGenerationRef = useRef(0);
   const environmentUnavailableSendToastSlotRef = useRef(0);
   // A send awaits uploads before it declines, so it reads the approvals pending by then.
@@ -1094,8 +1094,7 @@ export function useComposerSend(input: ComposerSendInput) {
     } = planComposerTurn({
       messageText: messageTextForSend,
       sendQueuesBehindSetup,
-      isServerThread,
-      activeMessageCount,
+      hasThreadMessages,
       sendEnvMode,
       worktreePath: activeThread.worktreePath,
       activeThreadBranch,

@@ -2978,12 +2978,6 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
   if (popoutWindow === null) throw new Error("expected pop-out window to open");
   using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
-  const items = Array.from({ length: 4 }, (_, index) => ({
-    id: `turn-${index}`,
-    rowIndex: index,
-    userText: `Prompt ${index + 1}`,
-    assistantText: `Reply ${index + 1}`,
-  }));
   await using _screen = await render(
     createPortal(
       <OwnerWindowContext value={popoutWindow}>
@@ -2993,8 +2987,8 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               ref={createRef()}
               hasPersistentGutter
               hitStrip={{ left: 0, width: 24 }}
-              items={items}
-              stripMap={new Map()}
+              rowIndices={[0, 1, 2, 3]}
+              previewAt={() => null}
               onWheel={vi.fn()}
               onSelect={vi.fn()}
             />

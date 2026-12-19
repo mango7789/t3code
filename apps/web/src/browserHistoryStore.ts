@@ -11,12 +11,10 @@ import { create } from "zustand";
 import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import {
-  previewStateAtom,
-  previewThreadRefsAtom,
+  subscribePreviewSessionChanges,
   readThreadPreviewState,
   type ThreadPreviewState,
 } from "~/previewStateStore";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject, readProjects, readThreadShell } from "~/state/entities";
 import { readPrimaryEnvironmentId } from "~/state/environments";
 import { readPreparedConnection } from "~/state/session";
@@ -90,12 +88,12 @@ export function upsertHistoryEntry(
   options?: { insertOrdered?: boolean; environmentHostname?: string | null },
 ): BrowserHistoryEntry[] {
   const key = visitLookupKey(url, options?.environmentHostname);
-  const existing = entries.find(
-    (candidate) => visitLookupKey(candidate.url, options?.environmentHostname) === key,
-  );
-  const rest = entries.filter(
-    (candidate) => visitLookupKey(candidate.url, options?.environmentHostname) !== key,
-  );
+  let existing: BrowserHistoryEntry | undefined;
+  const rest: BrowserHistoryEntry[] = [];
+  for (const candidate of entries) {
+    if (visitLookupKey(candidate.url, options?.environmentHostname) === key) existing ??= candidate;
+    else rest.push(candidate);
+  }
   const visitedAt =
     options?.insertOrdered && existing && existing.lastVisitedAt > at ? existing.lastVisitedAt : at;
   const storedUrl =
@@ -216,10 +214,9 @@ type PersistedBrowserHistory = Pick<
 
 type UpdateHistory = (state: PersistedBrowserHistory) => PersistedBrowserHistory;
 
-function boundThreadMappings(
-  previous: PersistedBrowserHistory,
-  next: PersistedBrowserHistory,
-): PersistedBrowserHistory {
+function applyHistoryUpdate(previous: PersistedBrowserHistory, update: UpdateHistory) {
+  const next = update(previous);
+  if (next === previous) return previous;
   return {
     ...next,
     projectKeyByThreadKey: Object.fromEntries(
@@ -284,9 +281,8 @@ function mergeLegacyHistory(
 // Without IndexedDB, merge into the freshest localStorage snapshot so a reload keeps new visits.
 function transactLegacyHistory(update: UpdateHistory, current: PersistedBrowserHistory) {
   const previous = readLegacyHistory(current);
-  const next = update(previous);
-  if (next === previous) return previous;
-  const history = boundThreadMappings(previous, next);
+  const history = update(previous);
+  if (history === previous) return previous;
   try {
     window.localStorage.setItem(
       BROWSER_HISTORY_STORAGE_KEY,
@@ -349,8 +345,7 @@ async function transactIndexedHistory(update?: UpdateHistory, retry = true) {
         saved && legacy
           ? mergeLegacyHistory(saved, legacy)
           : (saved ?? legacy ?? EMPTY_PERSISTED_HISTORY);
-      const next = update?.(previous) ?? previous;
-      history = next === previous ? previous : boundThreadMappings(previous, next);
+      history = update?.(previous) ?? previous;
       changed = history !== saved;
       if (update && changed) store.put(history, BROWSER_HISTORY_STORAGE_KEY);
     };
@@ -367,11 +362,11 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
   const publish = ({ byProjectKey }: PersistedBrowserHistory) => {
     if (byProjectKey !== get().byProjectKey) set({ byProjectKey });
   };
-  const updateHistory = (update: UpdateHistory) => {
-    if (typeof window === "undefined") {
-      publish(update(get()));
-      return;
-    }
+  // Registration, visits and settled titles from one event share one atomic snapshot.
+  const pending: UpdateHistory[] = [];
+  const flush = () => {
+    const batch = pending.splice(0);
+    const update: UpdateHistory = (history) => batch.reduce(applyHistoryUpdate, history);
     void transactIndexedHistory(update).then(
       ({ history, changed }) => {
         publish(history);
@@ -383,6 +378,15 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
         publish(transactLegacyHistory(update, { byProjectKey, projectKeyByThreadKey }));
       },
     );
+  };
+
+  const updateHistory = (update: UpdateHistory) => {
+    if (typeof window === "undefined") {
+      publish(update(get()));
+      return;
+    }
+    pending.push(update);
+    if (pending.length === 1) queueMicrotask(flush);
   };
 
   return mergeBrowserHistoryState(undefined, {
@@ -410,26 +414,16 @@ export const useBrowserHistoryStore = create<BrowserHistoryStoreState>()((set, g
       const normalized = normalizeHistoryUrl(url);
       const trimmed = title.trim().slice(0, BROWSER_HISTORY_MAX_TITLE_LENGTH);
       if (!normalized || trimmed.length === 0) return;
-      const exactKey = visitLookupKey(normalized, options?.environmentHostname);
-      const fallbackKey = titleLookupKey(normalized, options?.environmentHostname);
       updateHistory((state) => {
         const entries = state.byProjectKey[projectKey];
         if (!entries) return state;
-        const literalIndex = entries.findIndex((candidate) => candidate.url === normalized);
-        const exactIndex =
-          literalIndex !== -1
-            ? literalIndex
-            : entries.findIndex(
-                (candidate) =>
-                  visitLookupKey(candidate.url, options?.environmentHostname) === exactKey,
-              );
-        const index =
-          exactIndex !== -1
-            ? exactIndex
-            : entries.findIndex(
-                (candidate) =>
-                  titleLookupKey(candidate.url, options?.environmentHostname) === fallbackKey,
-              );
+        const host = options?.environmentHostname;
+        let index = entries.findIndex((entry) => entry.url === normalized);
+        for (const key of [visitLookupKey, titleLookupKey]) {
+          if (index !== -1) break;
+          const target = key(normalized, host);
+          index = entries.findIndex((entry) => key(entry.url, host) === target);
+        }
         const entry = entries[index];
         if (!entry || entry.title === trimmed || (entry.title && options?.onlyIfUntitled))
           return state;
@@ -662,15 +656,24 @@ function recordPreviewTitles(
       ? !settledAgain(session, only.changedSince[session.tabId])
       : (visitKeys?.has(titleKey(url)) ?? false);
   // A fill uses the newest eligible title first because it only sets an untitled entry.
-  const sessions = Object.values(preview.sessions).toSorted((a, b) =>
-    "urls" in only
-      ? b.updatedAt.localeCompare(a.updatedAt)
-      : a.updatedAt.localeCompare(b.updatedAt),
-  );
+  const sessions = Object.values(preview.sessions)
+    .filter((session) => {
+      const status = session.navStatus;
+      return (
+        session.profileId !== INCOGNITO_BROWSER_PROFILE_ID &&
+        status._tag === "Success" &&
+        status.title &&
+        include(session, status.url)
+      );
+    })
+    .sort((a, b) =>
+      "urls" in only
+        ? b.updatedAt.localeCompare(a.updatedAt)
+        : a.updatedAt.localeCompare(b.updatedAt),
+    );
   for (const session of sessions) {
     const status = session.navStatus;
-    if (session.profileId === INCOGNITO_BROWSER_PROFILE_ID) continue;
-    if (status._tag !== "Success" || !status.title || !include(session, status.url)) continue;
+    if (status._tag !== "Success") continue;
     state.setTitleForUrl(projectKey, status.url, status.title, {
       environmentHostname,
       onlyIfUntitled: "urls" in only,
@@ -680,47 +683,41 @@ function recordPreviewTitles(
 
 /** Records settled page titles for every thread with previews, for the life of the page. */
 export function startPreviewTitleRecording(): () => void {
-  const followed = new Map<string, () => void>();
-  const followNewThreads = (refs: ReadonlyMap<string, ScopedThreadRef>) => {
-    for (const [threadKey, threadRef] of refs) {
-      if (followed.has(threadKey)) continue;
-      const atom = previewStateAtom(threadKey);
-      let previousSessions = appAtomRegistry.get(atom).sessions;
-      followed.set(
-        threadKey,
-        appAtomRegistry.subscribe(atom, (next) => {
-          if (next.sessions === previousSessions) return;
-          const changedSince = previousSessions;
-          previousSessions = next.sessions;
-          recordPreviewTitles(threadRef, next, { changedSince });
-        }),
-      );
+  return subscribePreviewSessionChanges((ref, next, previous) => {
+    if (next.sessions !== previous.sessions) {
+      recordPreviewTitles(ref, next, { changedSince: previous.sessions });
     }
-  };
-  const stopIndex = appAtomRegistry.subscribe(previewThreadRefsAtom, followNewThreads, {
-    immediate: true,
   });
-  return () => {
-    stopIndex();
-    for (const stop of followed.values()) stop();
-  };
 }
 
 // Keep the project buckets for writes and local-server aliases. Reads span all projects.
 export function recentBrowserHistory(byProjectKey: BrowserHistoryStoreState["byProjectKey"]) {
   const entries = new Map<string, BrowserHistoryEntry>();
-  for (const visit of Object.values(byProjectKey).flat()) {
-    const previous = entries.get(visit.url);
-    const latest = previous && previous.lastVisitedAt >= visit.lastVisitedAt ? previous : visit;
-    const title = latest.title ?? previous?.title ?? visit.title;
-    entries.set(visit.url, title && !latest.title ? { ...latest, title } : latest);
+  for (const visits of Object.values(byProjectKey)) {
+    for (const visit of visits) {
+      const previous = entries.get(visit.url);
+      const latest = previous && previous.lastVisitedAt >= visit.lastVisitedAt ? previous : visit;
+      const title = latest.title ?? previous?.title ?? visit.title;
+      entries.set(visit.url, title && !latest.title ? { ...latest, title } : latest);
+    }
   }
   return Array.from(entries.values()).sort((a, b) => b.lastVisitedAt - a.lastVisitedAt);
 }
 
+const historyBySnapshot = new WeakMap<
+  BrowserHistoryStoreState["byProjectKey"],
+  BrowserHistoryEntry[]
+>();
+const NO_HISTORY: readonly BrowserHistoryEntry[] = [];
+
 export function useRecentBrowserHistory(enabled: boolean) {
   const byProjectKey = useBrowserHistoryStore((state) => (enabled ? state.byProjectKey : null));
-  return byProjectKey ? recentBrowserHistory(byProjectKey) : [];
+  if (!byProjectKey) return NO_HISTORY;
+  const cached = historyBySnapshot.get(byProjectKey);
+  if (cached) return cached;
+  const recent = recentBrowserHistory(byProjectKey);
+  historyBySnapshot.set(byProjectKey, recent);
+  return recent;
 }
 
 export function resetBrowserHistoryForTests(): void {

@@ -796,7 +796,7 @@ function BrowserSearchEngineSetting() {
           status={
             isValidSearchUrlTemplate(customUrl)
               ? undefined
-              : gt`Enter an http or https URL containing %s. Searches use DuckDuckGo until then.`
+              : gt`Enter an HTTP or HTTPS URL with %s. Until then, searches use Google.`
           }
           control={
             <DraftInput

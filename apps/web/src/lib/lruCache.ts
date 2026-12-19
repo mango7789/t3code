@@ -18,7 +18,8 @@ export class LRUCache<T> {
       return null;
     }
 
-    this.promote(key, entry);
+    this.cache.delete(key);
+    this.cache.set(key, entry);
     return entry.value;
   }
 
@@ -27,42 +28,28 @@ export class LRUCache<T> {
       return;
     }
 
-    const existing = this.cache.get(key);
-    if (existing) {
-      this.totalSize -= existing.approximateSize;
-      this.cache.delete(key);
+    this.delete(key);
+    const oldest = this.cache.keys();
+    while (
+      this.cache.size >= this.maxEntries ||
+      this.totalSize + approximateSize > this.maxMemoryBytes
+    ) {
+      const next = oldest.next();
+      if (next.done) break;
+      this.delete(next.value);
     }
-
-    this.evictIfNeeded(approximateSize);
     this.cache.set(key, { value, approximateSize });
     this.totalSize += approximateSize;
   }
 
-  clear(): void {
-    this.cache.clear();
-    this.totalSize = 0;
+  peek(key: string): T | null {
+    return this.cache.get(key)?.value ?? null;
   }
 
-  private promote(key: string, entry: CacheEntry<T>): void {
+  delete(key: string): void {
+    const entry = this.cache.get(key);
+    if (!entry) return;
+    this.totalSize -= entry.approximateSize;
     this.cache.delete(key);
-    this.cache.set(key, entry);
-  }
-
-  private evictIfNeeded(incomingSize: number): void {
-    while (
-      (this.cache.size >= this.maxEntries || this.totalSize + incomingSize > this.maxMemoryBytes) &&
-      this.cache.size > 0
-    ) {
-      const oldestKey = this.cache.keys().next().value;
-      if (oldestKey === undefined) {
-        break;
-      }
-
-      const oldestEntry = this.cache.get(oldestKey);
-      if (oldestEntry) {
-        this.totalSize -= oldestEntry.approximateSize;
-      }
-      this.cache.delete(oldestKey);
-    }
   }
 }

@@ -2,8 +2,7 @@ import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   decodeMarkdownString,
-  extractInlineCodeSpans,
-  extractMarkdownLinkHrefs,
+  extractMarkdownLinkSources,
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
@@ -179,14 +178,10 @@ function multilineFileLinks(markdown: string, fileLink: RegExp): string {
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */
 function linkUrls(markdown: string): ReadonlySet<string> {
-  const prepared = markdownWithMultilineFileLinks(markdown);
-  const urls = new Set<string>();
-  if (prepared.includes("]("))
-    for (const href of extractMarkdownLinkHrefs(prepared)) urls.add(href);
-  if (prepared.includes("`")) {
-    for (const span of extractInlineCodeSpans(prepared)) {
-      if (isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX)) urls.add(span);
-    }
+  const { hrefs, spans } = extractMarkdownLinkSources(markdownWithMultilineFileLinks(markdown));
+  const urls = new Set(hrefs);
+  for (const span of spans) {
+    if (isInlineCodeFileLink(span, INLINE_CODE_FILE_LINK_REGEX)) urls.add(span);
   }
   return urls;
 }

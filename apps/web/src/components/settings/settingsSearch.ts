@@ -542,6 +542,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "project-thread-limit",
+    title: msg("Threads per project"),
+    to: "/settings/general",
+    searchTerms: [msg("sidebar thread count collapse")],
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",

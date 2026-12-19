@@ -96,10 +96,13 @@ interface SpdxLicenseDetails {
   readonly licenseText: string;
 }
 
-interface CollectedPackage {
-  readonly bundles: Set<string>;
+interface ResolvedPackage {
   readonly packageJson: PackageJson;
   readonly packageRoot: string;
+}
+
+interface CollectedPackage extends ResolvedPackage {
+  readonly bundles: Set<string>;
 }
 
 interface PackageCollection {
@@ -445,7 +448,7 @@ function packageIdentity(packageJson: PackageJson, packageRoot: string): string 
 async function findPackageRoot(
   resolvedPath: string,
   expectedName?: string,
-): Promise<{ readonly packageJson: PackageJson; readonly packageRoot: string } | null> {
+): Promise<ResolvedPackage | null> {
   let current = NodePath.dirname(resolvedPath);
   const root = NodePath.parse(current).root;
 
@@ -472,7 +475,7 @@ async function findPackageRoot(
 async function resolveDependencyPackage(
   dependencyName: string,
   fromPackageJsonPath: string,
-): Promise<{ readonly packageJson: PackageJson; readonly packageRoot: string } | null> {
+): Promise<ResolvedPackage | null> {
   const requireFromPackage = NodeModule.createRequire(fromPackageJsonPath);
   const candidates = [`${dependencyName}/package.json`, dependencyName];
   for (const candidate of candidates) {
@@ -579,6 +582,13 @@ async function isTypeOnlyPackage(packageJson: PackageJson, packageRoot: string):
   return true;
 }
 
+function collectPackage(collection: PackageCollection, resolved: ResolvedPackage, bundle: string) {
+  const identity = packageIdentity(resolved.packageJson, resolved.packageRoot);
+  const existing = collection.byIdentity.get(identity);
+  if (existing) existing.bundles.add(bundle);
+  else collection.byIdentity.set(identity, { ...resolved, bundles: new Set([bundle]) });
+}
+
 async function collectProductionDependencyPackages(
   packageManifests: ReadonlyArray<ThirdPartyLicensePackageManifest>,
 ): Promise<PackageCollection> {
@@ -587,8 +597,11 @@ async function collectProductionDependencyPackages(
   };
   const visited = new Set<string>();
 
-  const visitManifest = async (packageJsonPath: string, bundle: string): Promise<void> => {
-    const packageJson = await readPackageJson(packageJsonPath);
+  const visitManifest = async (
+    packageJsonPath: string,
+    packageJson: PackageJson,
+    bundle: string,
+  ): Promise<void> => {
     for (const dependencyName of dependencyNames(packageJson)) {
       const resolved = await resolveDependencyPackage(dependencyName, packageJsonPath);
       if (!resolved) continue;
@@ -604,25 +617,16 @@ async function collectProductionDependencyPackages(
         !name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) &&
         !(await isTypeOnlyPackage(resolved.packageJson, resolved.packageRoot))
       ) {
-        const identity = packageIdentity(resolved.packageJson, resolved.packageRoot);
-        const existing = collection.byIdentity.get(identity);
-        if (existing) {
-          existing.bundles.add(bundle);
-        } else {
-          collection.byIdentity.set(identity, {
-            bundles: new Set([bundle]),
-            packageJson: resolved.packageJson,
-            packageRoot: resolved.packageRoot,
-          });
-        }
+        collectPackage(collection, resolved, bundle);
       }
 
-      await visitManifest(dependencyPackageJsonPath, bundle);
+      await visitManifest(dependencyPackageJsonPath, resolved.packageJson, bundle);
     }
   };
 
   for (const manifest of packageManifests) {
-    await visitManifest(asPath(manifest.path), manifest.bundle);
+    const path = asPath(manifest.path);
+    await visitManifest(path, await readPackageJson(path), manifest.bundle);
   }
   return collection;
 }
@@ -647,12 +651,17 @@ async function addBundledModulePackages(
   moduleIds: ReadonlyArray<string>,
   bundle: string,
 ): Promise<void> {
+  const seenDirectories = new Set<string>();
   for (const moduleId of moduleIds) {
     const filePath = moduleFilePath(moduleId);
     if (!filePath) continue;
-    let found: Awaited<ReturnType<typeof findPackageRoot>>;
+    let found: ResolvedPackage | null;
     try {
-      found = await findPackageRoot(await NodeFSP.realpath(filePath));
+      const resolved = await NodeFSP.realpath(filePath);
+      const directory = NodePath.dirname(resolved);
+      if (seenDirectories.has(directory)) continue;
+      seenDirectories.add(directory);
+      found = await findPackageRoot(resolved);
     } catch (error) {
       const code = isRecord(error) && typeof error.code === "string" ? error.code : null;
       if (code === "ENOENT" || code === "ENOTDIR") continue;
@@ -660,17 +669,7 @@ async function addBundledModulePackages(
     }
     if (!found || typeof found.packageJson.name !== "string") continue;
     if (found.packageJson.name.startsWith(FIRST_PARTY_PACKAGE_PREFIX)) continue;
-    const identity = packageIdentity(found.packageJson, found.packageRoot);
-    const existing = collection.byIdentity.get(identity);
-    if (existing) {
-      existing.bundles.add(bundle);
-    } else {
-      collection.byIdentity.set(identity, {
-        bundles: new Set([bundle]),
-        packageJson: found.packageJson,
-        packageRoot: found.packageRoot,
-      });
-    }
+    collectPackage(collection, found, bundle);
   }
 }
 
@@ -1006,16 +1005,6 @@ export async function generateThirdPartyLicenseManifest(input: {
   };
 }
 
-function moduleIdsFromBundle(bundle: unknown): ReadonlyArray<string> {
-  const ids = new Set<string>();
-  if (!isRecord(bundle)) return [];
-  for (const output of Object.values(bundle)) {
-    if (!isRecord(output) || output.type !== "chunk" || !isRecord(output.modules)) continue;
-    for (const id of Object.keys(output.modules)) ids.add(id);
-  }
-  return [...ids];
-}
-
 function serializeManifest(manifest: ThirdPartyLicenseManifest): string {
   return `${JSON.stringify(manifest)}\n`;
 }
@@ -1052,9 +1041,14 @@ export function thirdPartyLicensesPlugin(options: ThirdPartyLicensesPluginOption
       });
     },
     async generateBundle(_outputOptions, bundle) {
+      const ids = new Set<string>();
+      for (const output of Object.values(bundle)) {
+        if (output.type !== "chunk") continue;
+        for (const id of output.moduleIds) ids.add(id);
+      }
       const manifest = await generateThirdPartyLicenseManifest({
         packageManifests: options.packageManifests,
-        bundledModuleIds: moduleIdsFromBundle(bundle),
+        bundledModuleIds: [...ids],
         bundleName: options.bundleName,
         ...(options.configFile !== undefined ? { configFile: options.configFile } : {}),
       });

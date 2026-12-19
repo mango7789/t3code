@@ -22,6 +22,7 @@ import {
 } from "~/rightPanelStore";
 import {
   applyPreviewServerSnapshot,
+  markPreviewSessionClosing,
   readThreadPreviewState,
   resetPreviewStateForTests,
 } from "~/previewStateStore";
@@ -138,7 +139,6 @@ describe("openPreviewSession", () => {
       }
       expect(openPreview).not.toHaveBeenCalled();
       expect(readThreadPreviewState(threadRef).snapshot).toBeNull();
-      expect(readThreadPreviewState(threadRef).recentlySeenUrls).toEqual([]);
 
       await expect(open(input)).resolves.toMatchObject({ _tag: "Success" });
       expect(openPreview).toHaveBeenCalledExactlyOnceWith({
@@ -195,6 +195,39 @@ describe("openUrlInPreview from a link", () => {
       ).toBe("preview");
     },
   );
+
+  it("reuses a loading page across rapid clicks and reopens the panel without navigation", async () => {
+    const openPreview = vi.fn(async () => AsyncResult.success(snapshot));
+    const open = () => openUrlInPreview({ threadRef, openPreview, url: "https://t3.chat" });
+    await Promise.all([open(), open()]);
+    const panels = useRightPanelStore.getState();
+    applyPreviewServerSnapshot(threadRef, {
+      ...snapshot,
+      tabId: "other",
+      navStatus: { _tag: "Idle" },
+    });
+    panels.openBrowser(threadRef, "other");
+    panels.close(threadRef);
+    await open();
+    expect(openPreview).toHaveBeenCalledTimes(1);
+    expect(readThreadPreviewState(threadRef).activeTabId).toBe(snapshot.tabId);
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
+    ).toMatchObject({ kind: "preview", resourceId: snapshot.tabId });
+  });
+
+  it("keeps browser profiles, fragments and closing pages distinct", async () => {
+    applyPreviewServerSnapshot(threadRef, snapshot);
+    const openPreview = vi.fn(async () =>
+      AsyncResult.success({ ...snapshot, tabId: "new", navStatus: { _tag: "Idle" as const } }),
+    );
+    const input = { threadRef, openPreview, url: "https://t3.chat/" };
+    await openUrlInPreview({ ...input, profileId: "work" });
+    await openUrlInPreview({ ...input, url: "https://t3.chat/#details" });
+    markPreviewSessionClosing(threadRef, snapshot.tabId);
+    await openUrlInPreview(input);
+    expect(openPreview).toHaveBeenCalledTimes(3);
+  });
 
   // regression: #16961 a background link open switched the active preview tab
   it("keeps the current tab active for a background open", async () => {

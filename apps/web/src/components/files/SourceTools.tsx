@@ -7,6 +7,7 @@ import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { HighlightedTokens } from "../chat/HighlightedTokens";
 import { SourceDecorations, sourceStructure } from "./sourceDecorations";
 import type { FileFolding } from "./fileFolding";
+import type { ChangeBlock } from "./useGitGutter";
 
 function visibleScope(folding: FileFolding, top: number) {
   const { rows, source } = folding;
@@ -25,7 +26,12 @@ function visibleScope(folding: FileFolding, top: number) {
 }
 
 // Bound paint work by the height of the map, even for a file with millions of lines.
-function paintMap(canvas: HTMLCanvasElement, folding: FileFolding) {
+function paintMap(
+  canvas: HTMLCanvasElement,
+  folding: FileFolding,
+  changes: readonly ChangeBlock[] | undefined,
+  theme: "light" | "dark",
+) {
   const { lines } = folding.source;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -39,7 +45,7 @@ function paintMap(canvas: HTMLCanvasElement, folding: FileFolding) {
   ctx.fillStyle = getComputedStyle(canvas).color;
 
   let offset = 0;
-  const iterator = folding.hiddenBlocks.values();
+  const iterator = folding.hidden.blocks.values();
   let next = iterator.next();
   for (let i = 0; i < samples; i++) {
     let index = Math.floor((i * visible) / samples) + offset;
@@ -57,16 +63,51 @@ function paintMap(canvas: HTMLCanvasElement, folding: FileFolding) {
       ctx.fillRect(8 + word.index * column, Math.round(i * step), word[0].length * column, 2);
     }
   }
+  if (!changes?.length) return;
+  const targets = new Uint32Array(height);
+  const colors =
+    theme === "dark"
+      ? { added: "#73c991", modified: "#55adf3", deleted: "#ff7468" }
+      : { added: "#248345", modified: "#087ac2", deleted: "#c92f26" };
+  // Changes and folds are ordered. Project hidden edits onto the fold header.
+  let foldIndex = 0;
+  let skipped = 0;
+  const row = (line: number) => {
+    while (foldIndex < folding.hidden.blocks.length) {
+      const fold = folding.hidden.blocks[foldIndex]!;
+      if (line <= fold.end) return Math.min(line, fold.start) - skipped;
+      skipped += fold.end - fold.start;
+      foldIndex++;
+    }
+    return line - skipped;
+  };
+  for (const change of changes) {
+    const top = Math.max(
+      0,
+      Math.min(height - 8, Math.floor(((row(change.start) - 1) * height) / visible)),
+    );
+    const bottom = Math.ceil((row(change.end) * height) / visible);
+    const size = Math.max(8, bottom - top);
+    targets.fill(change.start, top, top + size);
+    ctx.fillStyle = colors[change.kind];
+    ctx.globalAlpha = 0.34;
+    ctx.fillRect(0, top, width, size);
+    ctx.globalAlpha = 1;
+    ctx.fillRect(0, top, 10, size);
+  }
+  return targets;
 }
 
 export function SourceTools({
   fileName,
+  changes,
   theme,
   container,
   folding,
   focusEditor,
 }: {
   fileName: string;
+  changes?: readonly ChangeBlock[];
   theme: "light" | "dark";
   container: HTMLElement | null;
   folding: FileFolding;
@@ -75,6 +116,7 @@ export function SourceTools({
   const gt = useGT();
   const canvas = useRef<HTMLCanvasElement>(null);
   const thumb = useRef<HTMLDivElement>(null);
+  const targets = useRef<Uint32Array | undefined>(undefined);
   const drag = useRef<number | null>(null);
   const [scope, setScope] = useState<ReturnType<typeof visibleScope>>(null);
   const header = scope?.header.trim().slice(0, 4096) ?? "";
@@ -113,7 +155,7 @@ export function SourceTools({
         previousHidden !== folding.hidden
       ) {
         map.height = height;
-        paintMap(map, folding);
+        targets.current = paintMap(map, folding, changes, theme);
         previousSource = folding.source;
         previousHidden = folding.hidden;
       }
@@ -169,11 +211,11 @@ export function SourceTools({
       container.removeEventListener("keydown", keydown, true);
       container.removeEventListener("pointerdown", clearTarget, true);
     };
-  }, [container, folding]);
+  }, [container, folding, changes, theme]);
 
   const navigate = (line?: number) => {
     setJump(null);
-    if (line !== undefined) folding.scrollTo?.(line);
+    if (line !== undefined && container) folding.scrollTo?.(line, container);
     if (focusEditor) focusEditor(line);
     else container?.focus({ preventScroll: true });
   };
@@ -203,6 +245,15 @@ export function SourceTools({
           onPointerDown={(event) => {
             if (!thumb.current || event.button !== 0) return;
             event.preventDefault();
+            const map = event.currentTarget;
+            const target =
+              targets.current?.[
+                Math.floor((event.nativeEvent.offsetY * map.height) / map.clientHeight)
+              ];
+            if (target && event.nativeEvent.offsetX < 8) {
+              navigate(target);
+              return;
+            }
             const { top, bottom, height } = thumb.current.getBoundingClientRect();
             const onThumb = event.clientY >= top && event.clientY <= bottom;
             drag.current = onThumb ? event.clientY - top : height / 2;

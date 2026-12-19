@@ -226,7 +226,7 @@ export function useFilePreviewReveal(environmentId: EnvironmentId | null, path: 
     if (path && label) void activatePath("reveal-in-folder", path);
   };
   const onContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
-    if (!label || !window.desktopBridge || event.defaultPrevented) return;
+    if (!label || event.defaultPrevented) return;
     const nodes = event.nativeEvent.composedPath();
     if (
       !nodes.includes(event.currentTarget) ||
@@ -238,6 +238,15 @@ export function useFilePreviewReveal(environmentId: EnvironmentId | null, path: 
       )
     )
       return;
+    if (path) onPathContextMenu(event, path, false);
+  };
+  const onPathContextMenu = (
+    event: ReactMouseEvent<HTMLElement>,
+    target: string,
+    directory: boolean,
+  ) => {
+    const label = capabilities.revealLabel;
+    if (!label || !window.desktopBridge || event.defaultPrevented || !isHostPath(target)) return;
     const api = readLocalApi();
     if (!api) return;
     event.preventDefault();
@@ -277,10 +286,10 @@ export function useFilePreviewReveal(environmentId: EnvironmentId | null, path: 
         position,
         source,
       );
-      if (action === "reveal-in-folder") reveal();
+      if (action === "reveal-in-folder") await activatePath(action, target, directory);
     });
   };
-  return { label, reveal, onContextMenu };
+  return { label, reveal, onContextMenu, onPathContextMenu };
 }
 
 export function useFileContextMenu(environmentId: EnvironmentId | null) {

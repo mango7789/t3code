@@ -64,7 +64,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 ### 发布、构建、签名与清理
 
-- **验收与截图**：功能修改完成后统一检查、打包、签名、安装并验收（推送与上游同步仍需各自授权）。差异验收必须看真实会话末尾的原生卡片（含重启中断轮次）；界面改动附改动区域真实渲染截图（注明测试数据或安装版实拍），放入对应发布批次的 `screenshots/` 或仓库外（不堆在 `release/` 顶层、不提交源码），并检查窄窗口与控件对齐。
+- **验收与截图**：功能修改完成后统一检查、打包并验签，通过后直接安装并重启本机 T3，再核验运行状态。重启前告知即可，无需逐次确认。用户明确要求暂不安装时例外，推送与上游同步仍需各自授权。差异验收必须看真实会话末尾的原生卡片（含重启中断轮次）；界面改动附改动区域真实渲染截图（注明测试数据或安装版实拍），放入对应发布批次的 `screenshots/` 或仓库外（不堆在 `release/` 顶层、不提交源码），并检查窄窗口与控件对齐。
 - **仅发布核对**：不合入上游。打包前确认本机未跟踪的 `.env.local` 包含 `.env.example` 四项公开配置（Clerk 发布密钥、JWT 模板、CLI OAuth 客户端 ID、Relay 地址），避免重打包后丢失 T3 Connect；保留现有手机绑定，不重置凭据。
 - **串行检查与打包**：本机检查与打包必须串行，禁止重复启动。先用仓库指定 Node 跑 `vp run check:changed`（设置 `CHECK_CHANGED_CONCURRENCY=1 GOMAXPROCS=3 RAYON_NUM_THREADS=3 VITEST_MAX_WORKERS=2`），通过后切 Node 24 打包（未提交改动加 `-local-<时间>` 后缀；分发 DMG 改用 `pnpm run dist:desktop:dmg:arm64` 并跑 `hdiutil verify`）：
   ```sh

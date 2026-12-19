@@ -1,5 +1,4 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-grouping";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { ChevronDownIcon, PinIcon, PlusIcon } from "lucide-react";
@@ -10,8 +9,8 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { useUiStateStore } from "../../uiStateStore";
-import { resolveSidebarFolderDot, resolveThreadLastVisitedAt } from "../Sidebar.logic";
+import { useThreadsWithLocalVisits } from "../../uiStateStore";
+import { resolveSidebarFolderDot } from "../Sidebar.logic";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -74,21 +73,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
     folderSection(props.draggedProject) === folderSection(group);
   if (dragOver && !canDrop) setDragOver(false);
   const rowId = sidebarFolderRowId(group.projectKey);
-  const localLastVisitedAtById = useUiStateStore((state) => state.threadLastVisitedAtById);
-  const hasHiddenThreads = hiddenThreads.length > 0;
-  const dot = hasHiddenThreads
-    ? resolveSidebarFolderDot(
-        hiddenThreads.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[
-              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
-            ],
-          ),
-        })),
-      )
-    : null;
+  const dot = resolveSidebarFolderDot(useThreadsWithLocalVisits(hiddenThreads));
   const hasCount = collapsed && hiddenThreads.length > 0;
   return (
     <li
@@ -150,7 +135,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
         />
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <span
-            className="truncate sidebar-title font-medium text-sidebar-foreground/90"
+            className="truncate sidebar-title font-semibold text-sidebar-foreground/90"
             dir={textDirection(group.displayName)}
           >
             {group.displayName}

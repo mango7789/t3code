@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildDiffFileTreeUpdates, diffFileTreeModel } from "./diffFileTree.logic";
+import { diffFileTreeAdditions, diffFileTreeModel } from "./diffFileTree.logic";
 
-describe("buildDiffFileTreeUpdates", () => {
+describe("diffFileTreeAdditions", () => {
   it("adds a new file's directories before the file", () => {
-    expect(buildDiffFileTreeUpdates(["README.md"], ["README.md", "src/lib/a.ts"])).toEqual([
+    const first = diffFileTreeModel(["README.md"]);
+    const next = diffFileTreeModel(["README.md", "src/lib/a.ts"]);
+    expect(diffFileTreeAdditions(first, next)).toEqual([
       { type: "add", path: "src/" },
       { type: "add", path: "src/lib/" },
       { type: "add", path: "src/lib/a.ts" },

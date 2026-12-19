@@ -21,7 +21,8 @@ interface Mounted {
 /** Lines break where the renderer breaks them: at `\n`, `\r\n`, and a lone `\r`. */
 function lineStarts(text: string) {
   const starts = [0];
-  for (const match of text.matchAll(/\r\n|\r|\n/g)) starts.push(match.index + match[0].length);
+  const breaks = /\r\n?|\n/g;
+  while (breaks.test(text)) starts.push(breaks.lastIndex);
   return starts;
 }
 
@@ -179,13 +180,16 @@ export class SourceSelection {
       this.#ends = undefined;
       return undefined;
     }
+    if (!afterRender && this.#parked && sameRange(range, this.#parked.range)) {
+      return this.#mounted(root);
+    }
+    if (!selection || !range) {
+      if (afterRender) return this.#mounted(root);
+      this.#ends = undefined;
+      return undefined;
+    }
     const mounted = this.#mounted(root);
     if (!mounted) return undefined;
-    if (!afterRender && this.#parked && sameRange(range, this.#parked.range)) return mounted;
-    if (!selection || !range) {
-      if (!afterRender) this.#ends = undefined;
-      return mounted;
-    }
     const start = this.#offsetOf(
       { node: range.startContainer, offset: range.startOffset },
       "start",

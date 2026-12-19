@@ -3,7 +3,7 @@ interface LineGeometry {
   readonly height: number;
 }
 
-interface CenteredFileLineScrollInput {
+interface FileLineScrollInput {
   readonly scrollTop: number;
   readonly scrollHeight: number;
   readonly viewportTop: number;
@@ -13,12 +13,16 @@ interface CenteredFileLineScrollInput {
   readonly renderedLine?: LineGeometry;
 }
 
-export function resolveCenteredFileLineScrollTop(input: CenteredFileLineScrollInput): number {
+export function fileLineInset(viewportHeight: number, lineHeight: number) {
+  return Math.max(0, (viewportHeight - lineHeight) / 4);
+}
+
+export function resolveFileLineScrollTop(input: FileLineScrollInput): number {
   const lineTop =
     input.renderedLine === undefined
       ? input.fileTop + input.estimatedLine.top
       : input.scrollTop + input.renderedLine.top - input.viewportTop;
   const lineHeight = input.renderedLine?.height ?? input.estimatedLine.height;
-  const centeredTop = Math.max(0, lineTop - Math.max(0, (input.viewportHeight - lineHeight) / 2));
-  return Math.min(centeredTop, Math.max(0, input.scrollHeight - input.viewportHeight));
+  const targetTop = Math.max(0, lineTop - fileLineInset(input.viewportHeight, lineHeight));
+  return Math.min(targetTop, Math.max(0, input.scrollHeight - input.viewportHeight));
 }

@@ -1,4 +1,4 @@
-import type { BrowserSearchEngine } from "@t3tools/contracts";
+import { type BrowserSearchEngine, DEFAULT_BROWSER_SEARCH_ENGINE } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { isLocalLoopbackHost, isWildcardHost, normalizeHostname } from "./hostClassification.ts";
@@ -140,7 +140,7 @@ export function isValidSearchUrlTemplate(template: string): boolean {
 
 /**
  * The search URL template for the chosen engine. An unusable custom template
- * falls back to DuckDuckGo so a query typed in the address bar always searches.
+ * falls back to the default engine so a query typed in the address bar always searches.
  */
 export function resolveSearchUrlTemplate(settings: {
   readonly browserSearchEngine: BrowserSearchEngine;
@@ -150,13 +150,20 @@ export function resolveSearchUrlTemplate(settings: {
     return BROWSER_SEARCH_URL_TEMPLATES[settings.browserSearchEngine];
   }
   const custom = settings.browserCustomSearchUrl.trim();
-  return isValidSearchUrlTemplate(custom) ? custom : BROWSER_SEARCH_URL_TEMPLATES.duckduckgo;
+  return isValidSearchUrlTemplate(custom)
+    ? custom
+    : BROWSER_SEARCH_URL_TEMPLATES[DEFAULT_BROWSER_SEARCH_ENGINE];
 }
 
 export function resolveAddressBarInput(
   rawInput: string,
-  searchUrlTemplate: string = BROWSER_SEARCH_URL_TEMPLATES.duckduckgo,
+  searchUrlTemplate: string = BROWSER_SEARCH_URL_TEMPLATES[DEFAULT_BROWSER_SEARCH_ENGINE],
 ): string {
+  return parseAddressBarUrl(rawInput) ?? fillSearchUrlTemplate(searchUrlTemplate, rawInput.trim());
+}
+
+/** A null result means search terms. Unsupported schemes still fail instead of being sent to search. */
+export function parseAddressBarUrl(rawInput: string): string | null {
   const trimmed = rawInput.trim();
   if (URL_SCHEME_WITH_AUTHORITY_PATTERN.test(trimmed) || trimmed.length === 0)
     return normalizePreviewUrl(trimmed);
@@ -189,7 +196,7 @@ export function resolveAddressBarInput(
         });
       }
       // An unknown prefix such as "std::vector" or "re:invent" is text, not a scheme.
-      return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+      return null;
     }
     const authority = address.split(/[/?#]/, 1)[0] ?? "";
     const host = authority.replace(/^[^@]*@/, "").replace(/:\d+$/, "");
@@ -200,7 +207,7 @@ export function resolveAddressBarInput(
       } catch {}
     }
   }
-  return fillSearchUrlTemplate(searchUrlTemplate, trimmed);
+  return null;
 }
 
 export function normalizePreviewUrl(rawUrl: string): string {

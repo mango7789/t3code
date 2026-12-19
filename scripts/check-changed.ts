@@ -445,6 +445,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
 
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
+  // Isolated workers can reuse Node bytecode. Leave coverage and explicit cache settings alone.
+  const nodeSettings = yield* Effect.forEach(
+    ["NODE_COMPILE_CACHE", "NODE_DISABLE_COMPILE_CACHE", "NODE_V8_COVERAGE"],
+    (name) => Config.option(Config.String(name)),
+  );
+  const testEnv =
+    !ci && nodeSettings.every(Option.isNone)
+      ? { ...env, NODE_COMPILE_CACHE: inRoot("node_modules/.cache/node-compile") }
+      : env;
   const vp = (args: ReadonlyArray<string>, cwd = root) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -452,7 +461,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         const handle = yield* spawner.spawn(
           ChildProcess.make(command, commandArgs, {
             cwd,
-            env,
+            env: args[0] === "test" ? testEnv : env,
             extendEnv: true,
             forceKillAfter: "5 seconds",
           }),
@@ -496,18 +505,35 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
   const code = present.filter((file) => CODE.test(file));
   const packages = readWorkspace();
-  const { affected, outputs } = decide(files, packages, false);
+  // Spotlight's root marker cannot affect any package. Keep all other ignore
+  // edits conservative and include the unfiltered diff in both cache snapshots.
+  const onlySpotlightRule =
+    files.includes(".gitignore") &&
+    (yield* git(root, [
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "-I^/\\.metadata_never_index$",
+      base,
+      "--",
+      ".gitignore",
+    ])).length === 0 &&
+    !(yield* untrackedFiles).includes(".gitignore");
+  const { affected, outputs } = decide(
+    onlySpotlightRule ? files.filter((file) => file !== ".gitignore") : files,
+    packages,
+    false,
+  );
 
   // Changed test files, and the test files beside a changed source file
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
   const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of code) {
-    const dir = path.dirname(file);
-    const prefix = `${path.basename(file).replace(CODE, "")}.`;
+  for (const [dir, sources] of Map.groupBy(code, (file) => path.dirname(file))) {
+    const prefixes = sources.map((file) => path.basename(file).replace(CODE, "."));
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
-      if (entry.startsWith(prefix) && TEST.test(entry)) {
+      if (TEST.test(entry) && prefixes.some((prefix) => entry.startsWith(prefix))) {
         tests.add(path.join(dir, entry).replaceAll("\\", "/"));
       }
     }
@@ -595,7 +621,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
-      const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
+      const result = yield* vp(
+        ["install", "--lockfile-only", "--ignore-scripts", "--prefer-offline"],
+        temp,
+      );
       if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
       return {
         ok: false,

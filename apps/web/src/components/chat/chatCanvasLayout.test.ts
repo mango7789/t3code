@@ -18,6 +18,10 @@ const expectClear = (result: ReturnType<typeof resolve>) => {
 };
 
 describe("chat canvas layout", () => {
+  it.each([460, 1080])("opens at the top right at %ipx", (width) => {
+    expect(resolve(width).frame).toEqual({ x: width - 332, y: 12, width: 320, height: 200 });
+  });
+
   it.each([{ canvasWidth: 744, previewWidth: 240 }])(
     "keeps chat fixed with a $previewWidth preview in a compact $canvasWidth pixel canvas",
     ({ canvasWidth, previewWidth }) => {

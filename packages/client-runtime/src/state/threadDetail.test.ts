@@ -185,21 +185,41 @@ describe("quietThreadAtom", () => {
   }
 
   it("keeps the same value through streamed text", () => {
-    const thread = setup(withItem(assistant));
+    using thread = setup(withItem(assistant));
     const first = thread.read();
     thread.push(withItem({ ...assistant, text: "Hello", updatedAt: later }, later));
     thread.push(withItem({ ...assistant, text: "Hello there", updatedAt: later }, later));
     expect(thread.read()).toBe(first);
   });
 
-  it("passes a structure change on", () => {
-    const thread = setup(withItem(assistant));
+  it("retains the timeline through a rename mid-stream and publishes the completed row", () => {
+    using thread = setup(withItem(assistant));
     const first = thread.read();
-    thread.push(withItem({ ...assistant, text: "Hello", updatedAt: later }, later));
-    thread.push(withItem({ ...assistant, text: "Hello", status: "completed", streaming: false }));
+    const streaming = withItem({ ...assistant, text: "Hello", updatedAt: later }, later);
+    thread.push(streaming);
+    expect(thread.read()).toBe(first);
+    const renamed = { ...streaming, thread: { ...streaming.thread, title: "New title" } };
+    thread.push(renamed);
+    const updated = thread.read();
+    expect(updated?.projection.thread.title).toBe("New title");
+    expect(updated?.projection.turnItems).toBe(first?.projection.turnItems);
+    expect(updated?.projection.visibleTurnItems).toBe(first?.projection.visibleTurnItems);
+
+    thread.push(
+      applyOrchestrationV2ProjectionEvent(renamed, {
+        id: EventId.make("completed"),
+        type: "turn-item.updated",
+        threadId: v2ThreadId,
+        occurredAt: later,
+        payload: { ...assistant, text: "Hello", status: "completed", streaming: false },
+      }),
+    );
     const next = thread.read();
-    expect(next).not.toBe(first);
+    expect(next).not.toBe(updated);
+    expect(next?.projection.thread).toBe(updated?.projection.thread);
     expect(next?.projection.turnItems[0]).toMatchObject({ status: "completed", streaming: false });
+    expect(next?.projection.visibleTurnItems[0]?.item).toBe(next?.projection.turnItems[0]);
+    expect(next?.projection.turnItems[0]).not.toHaveProperty("text");
   });
 });
 

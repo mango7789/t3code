@@ -56,8 +56,13 @@ import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
 } from "~/hooks/useSettings";
-import { reconcilePreviewServerSessions, resetPreviewStateForTests } from "~/previewStateStore";
+import {
+  applyPreviewServerEvent,
+  reconcilePreviewServerSessions,
+  resetPreviewStateForTests,
+} from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { acquireBrowserSurface } from "./browserSurfaceStore";
 import { ElectronBrowserHost } from "./ElectronBrowserHost";
 
 const threadRef = scopeThreadRef(
@@ -115,6 +120,65 @@ async function renderHost() {
 }
 
 describe("ElectronBrowserHost", () => {
+  it("releases only idle guests after ten minutes and restores them without closing tabs", async () => {
+    using _state = setup();
+    const time = "2026-01-01T00:00:01.000Z";
+    const sessions = ["visible", "edited", "playing", "idle", "requested"].map((id) =>
+      snapshot(id, time),
+    );
+    reconcilePreviewServerSessions(threadRef, { sessions, serverEpoch: "server-a", revision: 1 });
+    using _timers = fakeTimers();
+    await using screen = await renderHost();
+    const guest = (id: string) =>
+      screen.container.querySelector(`webview[data-preview-server-tab="${id}"]`);
+    const visible = acquireBrowserSurface(guest("visible")!.getAttribute("data-preview-tab")!);
+    const hidden = acquireBrowserSurface(guest("idle")!.getAttribute("data-preview-tab")!);
+    const rect = { x: 0, y: 0, width: 800, height: 600 };
+    try {
+      await act(async () => {
+        visible.present(rect, true);
+        guest("edited")!.dispatchEvent(
+          Object.assign(new Event("ipc-message"), { channel: "preview:edited" }),
+        );
+        guest("playing")!.dispatchEvent(new Event("media-started-playing"));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(599_999));
+      expect(guest("idle")).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(guest("idle")).toBeNull();
+      expect(guest("requested")).toBeNull();
+      for (const id of ["visible", "edited", "playing"]) expect(guest(id)).not.toBeNull();
+      expect(mocks.closeTab).not.toHaveBeenCalled();
+      await act(async () => {
+        hidden.present(rect, true);
+        applyPreviewServerEvent(threadRef, {
+          type: "resized",
+          threadId: threadRef.threadId,
+          tabId: "requested",
+          createdAt: time,
+          snapshot: snapshot("requested", time),
+          serverEpoch: "server-a",
+          revision: 2,
+        });
+      });
+      expect(guest("idle")?.getAttribute("src")).toBe("https://example.com/idle");
+      expect(guest("idle")?.getAttribute("partition")).toBe("persist:t3-preview-default");
+      expect(guest("requested")).not.toBeNull();
+      expect(mocks.createTab).toHaveBeenCalledTimes(5);
+      await act(async () => {
+        guest("playing")!.dispatchEvent(new Event("media-paused"));
+        hidden.present(rect, false);
+      });
+      await act(() => vi.advanceTimersByTimeAsync(600_000));
+      expect(guest("playing")).toBeNull();
+      expect(guest("idle")).toBeNull();
+      expect(guest("visible")).not.toBeNull();
+    } finally {
+      visible.release();
+      hidden.release();
+    }
+  });
+
   it("never moves a tab's webview when the server reorders tabs by last update", async () => {
     using _state = setup();
     reconcilePreviewServerSessions(threadRef, {

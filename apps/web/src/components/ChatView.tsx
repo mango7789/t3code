@@ -421,7 +421,6 @@ import {
 } from "./chat/draftHeroTransition";
 import {
   buildLocalDraftThread,
-  deriveCommittedServerUserMessageIds,
   deriveTimelineWorking,
   dismissBranchMismatchForSession,
   shouldRenderPreviewMiniPlayer,
@@ -466,7 +465,7 @@ import {
 } from "./chat/useSystemComposerBanners";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
-import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
+import { draftFanoutSelectionsAtom, draftSendInFlight } from "./chat/chatViewSend";
 import {
   isCompactCommandMessage,
   type LocalThreadErrorEntry,
@@ -487,6 +486,7 @@ const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
+const EMPTY_MESSAGE_IDS: ReadonlySet<MessageId> = new Set();
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
@@ -781,16 +781,6 @@ export default function ChatView(props: ChatViewProps) {
         }),
     };
   })() as MessagesTimelineHistoryControls | undefined;
-  const committedServerMessageIds = deriveCommittedServerUserMessageIds(serverVisibleTurnItems);
-  // Queued messages have no turn item until starting, so cancellation must retire their optimistic rows
-  // separately.
-  const serverAcknowledgedUserMessageIds = (() => {
-    const ids = new Set(committedServerMessageIds);
-    for (const message of serverProjection?.messages ?? []) {
-      if (message.role === "user") ids.add(message.id);
-    }
-    return ids;
-  })();
   const settings = useEnvironmentSettings(environmentId);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
@@ -892,6 +882,18 @@ export default function ChatView(props: ChatViewProps) {
   const [heldOptimisticUserMessages, setHeldOptimisticUserMessages] = useState(() =>
     emptyOptimisticUserMessages(threadId),
   );
+  const serverAcknowledgedUserMessageIds = (() => {
+    if (heldOptimisticUserMessages.messages.length === 0) return EMPTY_MESSAGE_IDS;
+    const ids = new Set<MessageId>();
+    for (const { item } of serverVisibleTurnItems) {
+      if (item.type === "user_message") ids.add(item.messageId);
+    }
+    // Queued messages may be cancelled before they have a visible turn item.
+    for (const message of serverProjection?.messages ?? []) {
+      if (message.role === "user") ids.add(message.id);
+    }
+    return ids;
+  })();
   // Acknowledged messages leave the timeline in the same render the server's copy enters it.
   const optimisticState = reconcileOptimisticUserMessages(
     heldOptimisticUserMessages,
@@ -972,7 +974,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerExpandedHeightRef = useRef(0);
   const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
-  const { sendInFlight: sendInFlightRef } = draftSendState(routeThreadKey);
+  const sendInFlightRef = draftSendInFlight(routeThreadKey);
   const multipleModelSelections = useAtomValue(fanoutSelectionsAtom);
   const setMultipleModelSelections = (
     selections: SetStateAction<ReadonlyArray<ModelSelection> | null>,
@@ -1266,10 +1268,13 @@ export default function ChatView(props: ChatViewProps) {
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
+  const latestServerUserItem = serverVisibleTurnItems.findLast(
+    (row) => row.item.type === "user_message",
+  )?.item;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
-  const activeMessageCount = isServerThread
-    ? Math.max(committedServerMessageIds.size, serverProjection?.messages.length ?? 0)
-    : 0;
+  const hasThreadMessages =
+    isServerThread &&
+    (latestServerUserItem !== undefined || Boolean(serverProjection?.messages.length));
   const runningTerminalIds = useThreadRunningTerminalIds({
     environmentId: activeThread?.environmentId ?? null,
     threadId: activeThreadId,
@@ -1620,7 +1625,7 @@ export default function ChatView(props: ChatViewProps) {
   const envLocked =
     Boolean(activeThread) &&
     isThreadEnvironmentLocked({
-      messageCount: activeMessageCount,
+      hasMessages: hasThreadMessages,
       hasRuntime: activeRuntime !== null,
       activeProviderThreadId: serverThread?.activeProviderThreadId ?? null,
     });
@@ -1786,9 +1791,6 @@ export default function ChatView(props: ChatViewProps) {
     threadError,
   });
   const optimisticCompactionMessage = optimisticUserMessages.at(-1);
-  const latestServerUserItem = serverVisibleTurnItems.findLast(
-    (row) => row.item.type === "user_message",
-  )?.item;
   const compactRequestIsActive =
     (isSendBusy &&
       optimisticCompactionMessage !== undefined &&
@@ -1798,22 +1800,25 @@ export default function ChatView(props: ChatViewProps) {
       latestServerUserItem.attachments.length === 0 &&
       latestServerUserItem.runId === activeActivityRun?.runId &&
       !isLatestRunSettled(activeActivityRun, activeRuntime));
-  const compactionSettled = serverVisibleTurnItems.some(
-    ({ item }) =>
-      item.type === "compaction" &&
-      item.runId === activeActivityRun?.runId &&
-      (item.status === "completed" ||
-        item.status === "failed" ||
-        item.status === "interrupted" ||
-        item.status === "cancelled"),
-  );
-  const compactionRunning = serverVisibleTurnItems.some(
-    ({ item }) =>
-      item.type === "compaction" &&
-      item.runId !== null &&
-      item.runId === activeRuntime?.activeRunId &&
-      item.status === "running",
-  );
+  const compactionSettled =
+    compactRequestIsActive &&
+    serverVisibleTurnItems.some(
+      ({ item }) =>
+        item.type === "compaction" &&
+        item.runId === activeActivityRun?.runId &&
+        (item.status === "completed" ||
+          item.status === "failed" ||
+          item.status === "interrupted" ||
+          item.status === "cancelled"),
+    );
+  const compactionRunning =
+    activeRuntime?.activeRunId != null &&
+    serverVisibleTurnItems.some(
+      ({ item }) =>
+        item.type === "compaction" &&
+        item.runId === activeRuntime.activeRunId &&
+        item.status === "running",
+    );
   const compactCommandIsActive = compactRequestIsActive && !compactionSettled;
   const isCompacting =
     (isSendBusy || phase === "connecting" || phase === "running") &&
@@ -2657,7 +2662,7 @@ export default function ChatView(props: ChatViewProps) {
   const canOverrideServerThreadEnvMode = Boolean(
     isServerThread &&
     activeThread &&
-    activeMessageCount === 0 &&
+    !hasThreadMessages &&
     activeThread.worktreePath === null &&
     !envLocked,
   );
@@ -2945,7 +2950,7 @@ export default function ChatView(props: ChatViewProps) {
     latestUserMessageAt: serverThread?.latestUserMessageAt ?? null,
   });
   const freshSessionAvailable =
-    activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
+    hasThreadMessages && serverConfig?.environment.capabilities.freshContext === true;
   const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
   const freshSessionPending = freshSessionAvailable && freshSessionArmed;
   const pendingHandoffSelection =
@@ -3507,7 +3512,7 @@ export default function ChatView(props: ChatViewProps) {
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,
-    activeMessageCount,
+    hasThreadMessages,
     isServerThread,
     isLocalDraftThread,
     isGitRepo,
@@ -4705,6 +4710,7 @@ export default function ChatView(props: ChatViewProps) {
               </div>
             ) : null
           }
+          workspaceRoot={activeWorkspaceRoot}
           surfaces={renderedRightPanelSurfaces}
           groupHistory={renderedRightPanelState?.groupHistory}
           bottomPanel={

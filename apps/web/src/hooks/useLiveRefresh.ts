@@ -1,47 +1,23 @@
 import { useEffect, useEffectEvent, useId } from "react";
 
+import { LRUCache } from "../lib/lruCache";
+
 export const LIVE_REFRESH_MIN_INTERVAL_MS = 10_000;
 
 const LIVE_REFRESH_INTERVAL_MS = 5 * 60_000;
 
 const LIVE_REFRESH_IDLE_AFTER_MS = 6 * 60_000;
 
-function shouldLiveRefresh(input: {
-  readonly visible: boolean;
-  readonly now: number;
-  readonly lastRefreshedAt: number;
-}): boolean {
-  return input.visible && input.now - input.lastRefreshedAt >= LIVE_REFRESH_MIN_INTERVAL_MS;
-}
+// Mounted views keep their clock even if a long session evicts their cache entry.
+const clocks = new LRUCache<{ lastRead: number | null }>(256, 256 * 1024);
 
-/**
- * A view nobody has read this session is left alone: mounting it starts its own read, and
- * refreshing on top of that cancels the request in flight and pays for the same answer twice.
- */
-function shouldRefreshOnArrival(input: {
-  readonly visible: boolean;
-  readonly now: number;
-  readonly lastRefreshedAt: number | undefined;
-}): boolean {
-  return (
-    input.lastRefreshedAt !== undefined &&
-    shouldLiveRefresh({ ...input, lastRefreshedAt: input.lastRefreshedAt })
-  );
+function clockFor(viewId: string) {
+  const existing = clocks.get(viewId);
+  if (existing) return existing;
+  const clock = { lastRead: null };
+  clocks.set(viewId, clock, viewId.length * 2 + 8);
+  return clock;
 }
-
-function shouldRefreshOnInterval(input: {
-  readonly visible: boolean;
-  readonly now: number;
-  readonly lastRefreshedAt: number;
-  readonly lastInteractedAt: number;
-}): boolean {
-  return (
-    input.now - input.lastInteractedAt < LIVE_REFRESH_IDLE_AFTER_MS && shouldLiveRefresh(input)
-  );
-}
-
-// Survive remounts so returning to a view does not make fresh reads look overdue.
-const lastRefreshedAtByView = new Map<string, number>();
 
 let lastInteractedAt = 0;
 const interactionWatchers = new Set<() => void>();
@@ -92,66 +68,58 @@ export function useLiveRefresh(
     intervalMs = LIVE_REFRESH_INTERVAL_MS,
     refreshOnShow = false,
   } = options;
-  const runRefresh = useEffectEvent((viewId: string, now: number) => {
-    if (refresh !== null && refresh() !== false) lastRefreshedAtByView.set(viewId, now);
-  });
+  const runRefresh = useEffectEvent(() => refresh !== null && refresh() !== false);
   const fallbackViewId = useId();
   const viewId = key ?? fallbackViewId;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refresh interval tied to page visibility and user interaction listeners
   useEffect(() => {
     if (!enabled) return;
-    const read = (now: number) => runRefresh(viewId, now);
+    const clock = clockFor(viewId);
     const visible = () => document.visibilityState === "visible";
+    const idle = (now: number) => now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
+    const readIfDue = (now: number) => {
+      if (clock.lastRead !== null && now - clock.lastRead < LIVE_REFRESH_MIN_INTERVAL_MS) return;
+      if (runRefresh()) clock.lastRead = now;
+    };
     const onArrival = () => {
       const now = Date.now();
-      if (now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS) return;
-      const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
-      if (lastRefreshedAt === undefined) {
-        // A refreshOnShow view's first read may have been skipped; seeding here would fake one.
-        if (refreshOnShow) {
-          if (visible()) read(now);
-        } else lastRefreshedAtByView.set(viewId, now);
-        return;
-      }
-      if (shouldRefreshOnArrival({ visible: visible(), now, lastRefreshedAt })) read(now);
-    };
-    const onInterval = () => {
-      const now = Date.now();
-      const lastRefreshedAt = lastRefreshedAtByView.get(viewId) ?? now;
-      if (shouldRefreshOnInterval({ visible: visible(), now, lastRefreshedAt, lastInteractedAt })) {
-        read(now);
-      }
+      if (idle(now)) return;
+      // Ordinary views already start a read on first mount. A skipped refreshOnShow does not.
+      if (clock.lastRead === null && !refreshOnShow) clock.lastRead = now;
+      else if (visible()) readIfDue(now);
     };
 
     let timer: ReturnType<typeof setInterval> | undefined;
+    const onInterval = () => {
+      const now = Date.now();
+      if (idle(now) || !visible()) {
+        clearInterval(timer);
+        return;
+      }
+      if (clock.lastRead !== null) readIfDue(now);
+    };
     const syncTimer = () => {
       clearInterval(timer);
-      timer = visible() && intervalMs !== null ? setInterval(onInterval, intervalMs) : undefined;
+      if (intervalMs !== null && visible() && !idle(Date.now())) {
+        timer = setInterval(onInterval, intervalMs);
+      }
     };
-    const onVisibilityChange = () => {
+    const resume = () => {
       onArrival();
       syncTimer();
     };
 
-    const stopWatchingInteraction = watchInteraction(() => {
-      onArrival();
-      syncTimer();
-    });
-    if (refreshOnShow) {
-      const now = Date.now();
-      const lastRefreshedAt = lastRefreshedAtByView.get(viewId);
-      if (lastRefreshedAt === undefined || now - lastRefreshedAt >= LIVE_REFRESH_MIN_INTERVAL_MS) {
-        read(now);
-      }
-    } else onArrival();
+    const stopWatchingInteraction = watchInteraction(resume);
+    if (refreshOnShow) readIfDue(Date.now());
+    else onArrival();
     syncTimer();
     window.addEventListener("focus", onArrival);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    document.addEventListener("visibilitychange", resume);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", onArrival);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.removeEventListener("visibilitychange", resume);
       stopWatchingInteraction();
     };
   }, [enabled, viewId, intervalMs, refreshOnShow]);

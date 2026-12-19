@@ -61,7 +61,6 @@ export function resolveChatCanvasLayout({
       container.width <= padding + minChatWidth + frame.width + GAP * 2
         ? GAP
         : padding + minChatWidth + GAP;
-    if (preview.position === null) frame = { ...frame, y: container.height - frame.height - GAP };
     if (explicitlySized && composerHeight > 0) {
       const laneWidth = Math.min(normalWidth, minChatWidth);
       const transitionWidth = Math.max(GAP, normalWidth - laneWidth);
@@ -127,7 +126,7 @@ export function resolveChatCanvasLayout({
       frame = {
         ...frame,
         ...clampPreviewMiniPlayerPosition(
-          preview.position ?? { x: frame.x, y: container.height - frame.height - GAP },
+          preview.position ?? { x: container.width - frame.width - GAP, y: GAP },
           container,
           frame,
           obstacles,

@@ -8,7 +8,6 @@ const container = { width: 1_440, height: 900 };
 const frame = { x: 996, y: 433, width: 268, height: 179 };
 const gesture: PreviewMiniPlayerGesture = {
   pointerId: 1,
-  pointerType: "mouse",
   pointerX: 996,
   pointerY: 433,
   frame,

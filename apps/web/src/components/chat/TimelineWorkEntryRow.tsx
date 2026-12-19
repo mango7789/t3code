@@ -216,7 +216,7 @@ export function threadReadLabel(
   };
 }
 
-export function ThreadReadLabel({
+function ThreadReadLabel({
   label,
   linked,
 }: {

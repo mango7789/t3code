@@ -2,10 +2,22 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   resizeBrowserViewportFromRail,
+  resolveFittedBrowserViewport,
   resolveHiddenBrowserViewportFitScale,
 } from "./browserViewportLayout";
 
 describe("resolveBrowserViewportLayout", () => {
+  it("floats a tall fill panel in landscape without overriding an explicit size", () => {
+    const content = { width: 480, height: 800, scale: 1 };
+    expect(resolveFittedBrowserViewport({ _tag: "fill" }, content)).toEqual({
+      _tag: "freeform",
+      width: 480,
+      height: 300,
+    });
+    const portrait = { _tag: "freeform", width: 390, height: 844 } as const;
+    expect(resolveFittedBrowserViewport(portrait, content)).toEqual(portrait);
+  });
+
   it("keeps the grabbed rail under the pointer across centered layout boundaries", () => {
     const available = { width: 1120, height: 818 };
     expect(

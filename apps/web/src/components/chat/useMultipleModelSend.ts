@@ -38,7 +38,7 @@ import {
 } from "../ChatView.logic";
 import {
   draftFanoutSelectionsAtom,
-  draftSendState,
+  draftSendInFlight,
   type MultipleModelTarget,
   type prepareTurnAttachments,
   restoreComposerDraft,
@@ -88,8 +88,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
   });
   const clearComposerDraftContent = useComposerDraftStore((store) => store.clearComposerContent);
   const fanoutSelectionsAtom = draftFanoutSelectionsAtom(routeThreadKey);
-  const { sendInFlight: sendInFlightRef, uncertainSubmissions: uncertainSubmissionsRef } =
-    draftSendState(routeThreadKey);
+  const sendInFlightRef = draftSendInFlight(routeThreadKey);
 
   return async ({
     threadId,
@@ -177,7 +176,6 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
               context?.records.map((record) => record.contextId) ?? [],
             ]),
             model: target.selection.model,
-            uncertainSubmissions: uncertainSubmissionsRef.current,
             start: (targetThreadId) => {
               return startThreadTurn({
                 environmentId,

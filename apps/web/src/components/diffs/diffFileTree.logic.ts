@@ -1,3 +1,4 @@
+import { diffFileTreePositions } from "@t3tools/client-runtime/diff-file-order";
 import type { FileDiffMetadata } from "@pierre/diffs";
 import type {
   FileTreeBatchOperation,
@@ -46,14 +47,18 @@ export function diffFileTreeEntries(
 // Pierre cannot store a file and a directory at the same path. Give only those
 // files an invisible suffix, keeping real paths at the diff/viewer boundary.
 export function diffFileTreeModel(paths: ReadonlyArray<string>, theme: "light" | "dark" = "dark") {
-  const directories = new Set(collectDirectoryPaths(paths));
-  const icons = materialTreeIcons(theme, [...paths, ...directories]);
+  const positions = diffFileTreePositions(paths);
+  const directoryPaths: string[] = [];
+  for (const path of positions.keys()) {
+    if (path.endsWith("/")) directoryPaths.push(path);
+  }
+  const icons = materialTreeIcons(theme, [...paths, ...directoryPaths]);
   let occupiedNames: Set<string> | undefined;
   const selectionByModelPath = new Map<string, string>();
   const modelBySelectionPath = new Map<string, string>();
   const byFileName: FileTreeIconConfig["byFileName"] = {};
   const modelPaths = paths.map((path) => {
-    if (!directories.has(`${path}/`)) return path;
+    if (!positions.has(`${path}/`)) return path;
     // Icon overrides match basenames case-insensitively, so aliases must also avoid
     // real names in other directories, including names that already contain the suffix.
     occupiedNames ??= new Set(paths.flatMap((part) => part.toLowerCase().split("/")));
@@ -69,6 +74,8 @@ export function diffFileTreeModel(paths: ReadonlyArray<string>, theme: "light" |
   });
   return {
     paths: modelBySelectionPath.size === 0 ? paths : modelPaths,
+    positions: modelBySelectionPath.size === 0 ? positions : diffFileTreePositions(modelPaths),
+    directoryPaths,
     selectionPath: (modelPath: string) => selectionByModelPath.get(modelPath) ?? modelPath,
     modelPath: (path: string) => modelBySelectionPath.get(path) ?? path,
     icons:
@@ -76,19 +83,6 @@ export function diffFileTreeModel(paths: ReadonlyArray<string>, theme: "light" |
         ? icons
         : { ...icons, byFileName: { ...icons.byFileName, ...byFileName } },
   };
-}
-
-export function collectDirectoryPaths(paths: ReadonlyArray<string>): ReadonlyArray<string> {
-  const directories = new Set<string>();
-  for (const path of paths) {
-    const segments = path.split("/");
-    let directory = "";
-    for (const segment of segments.slice(0, -1)) {
-      directory += `${segment}/`;
-      directories.add(directory);
-    }
-  }
-  return [...directories];
 }
 
 export function compareDiffFileTreeEntries(
@@ -105,37 +99,19 @@ export function compareDiffFileTreeEntries(
   };
 }
 
-function pathDepth(path: string): number {
-  return path.split("/").filter(Boolean).length;
-}
-
-export function buildDiffFileTreeUpdates(
-  previousPaths: ReadonlyArray<string>,
-  nextPaths: ReadonlyArray<string>,
-): FileTreeBatchOperation[] {
-  const previousDirectories = new Set(collectDirectoryPaths(previousPaths));
-  const nextDirectories = new Set(collectDirectoryPaths(nextPaths));
-  const previous = new Set(previousPaths);
-  const next = new Set(nextPaths);
+// A reordered or shortened list needs a reset. Appended pages keep the old
+// directory prefix, with each new parent already listed before its children.
+export function diffFileTreeAdditions(
+  previous: ReturnType<typeof diffFileTreeModel>,
+  next: ReturnType<typeof diffFileTreeModel>,
+): FileTreeBatchOperation[] | null {
+  if (!previous.paths.every((path, index) => next.paths[index] === path)) return null;
   const updates: FileTreeBatchOperation[] = [];
-
-  for (const path of previousPaths) {
-    if (!next.has(path)) updates.push({ type: "remove", path });
+  for (const path of next.directoryPaths.slice(previous.directoryPaths.length)) {
+    updates.push({ type: "add", path });
   }
-  const removedDirectories = [...previousDirectories]
-    .filter((directory) => !nextDirectories.has(directory))
-    .toSorted((left, right) => pathDepth(right) - pathDepth(left));
-  for (const directory of removedDirectories) {
-    updates.push({ type: "remove", path: directory, recursive: true });
+  for (const path of next.paths.slice(previous.paths.length)) {
+    if (!previous.positions.has(path)) updates.push({ type: "add", path });
   }
-
-  const addedDirectories = [...nextDirectories]
-    .filter((directory) => !previousDirectories.has(directory))
-    .toSorted((left, right) => pathDepth(left) - pathDepth(right));
-  for (const directory of addedDirectories) updates.push({ type: "add", path: directory });
-  for (const path of nextPaths) {
-    if (!previous.has(path)) updates.push({ type: "add", path });
-  }
-
   return updates;
 }

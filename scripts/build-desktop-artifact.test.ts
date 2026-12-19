@@ -30,6 +30,7 @@ import {
   resolveMacPasskeySigningConfiguration,
   resolveMergedStageDependencies,
   StagePackageMutationOutsideStageError,
+  stageLocalShell,
   stageWslRuntimeArchive,
   validateLinuxPackagedPayload,
   validateMacPackagedPayload,
@@ -820,6 +821,45 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         }
       }),
     ),
+  );
+
+  it.effect(
+    "keeps native files and executables but drops replaced bundles from a local Mac repack",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          if (path.sep !== "/") return;
+          const temp = yield* fs.makeTempDirectoryScoped();
+          const source = path.join(temp, "source");
+          const archive = path.join(temp, "app.asar");
+          const tree = path.join(temp, "tree");
+          const replaced = [
+            "package.json",
+            "apps/server/dist/client/old.js",
+            "apps/desktop/dist-electron/old.js",
+          ];
+          const binary = "node_modules/native/addon.node";
+          const helper = "apps/server/dist/client-helper";
+          for (const name of [...replaced, binary, helper]) {
+            const file = path.join(source, name);
+            yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+            yield* fs.writeFileString(file, name);
+          }
+          yield* fs.chmod(path.join(source, helper), 0o755);
+          yield* fs.chmod(path.join(source, binary), 0o755);
+          yield* Effect.promise(() =>
+            createPackageWithOptions(source, archive, { unpack: "*.node" }),
+          );
+          assert.deepEqual(yield* stageLocalShell(archive, tree), [binary]);
+          for (const name of replaced) assert.isFalse(yield* fs.exists(path.join(tree, name)));
+          assert.equal(yield* fs.readFileString(path.join(tree, binary)), binary);
+          assert.equal((yield* fs.stat(path.join(tree, binary))).mode & 0o777, 0o755);
+          assert.equal(yield* fs.readFileString(path.join(tree, helper)), helper);
+          assert.equal((yield* fs.stat(path.join(tree, helper))).mode & 0o777, 0o755);
+        }),
+      ),
   );
 
   it.effect("rejects a macOS app whose packaged server bundle cannot resolve", () =>

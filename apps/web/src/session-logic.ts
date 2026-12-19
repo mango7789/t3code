@@ -1,4 +1,5 @@
-import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
+import { getProjectionArrayReplacementIndex } from "@t3tools/client-runtime/state/orchestration-v2-projection";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
@@ -15,7 +16,6 @@ import {
   type ToolActivitySource,
   type ThreadId,
   type TurnItemId,
-  type OrchestrationV2RunStatus,
 } from "@t3tools/contracts";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
@@ -80,20 +80,17 @@ export interface WorkLogEntry {
   readonly changedFiles?: ReadonlyArray<string>;
   readonly tone: "thinking" | "tool" | "info" | "error";
   readonly toolTitle?: string;
-  readonly toolCallId?: string;
   readonly viewedImagePath?: string;
   readonly toolSurface?: ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
   readonly toolSource?: ToolActivitySource;
   readonly sourceActivityKind?: string;
   readonly taskId?: string;
-  readonly agentRole?: string;
   readonly toolData?: unknown;
   readonly requestKind?: string;
   readonly itemType?: OrchestrationV2TurnItem["type"];
   readonly toolLifecycleStatus?: WorkLogToolLifecycleStatus;
   readonly structuredPayload?: OrchestrationV2TurnItem;
-  readonly sourceItemType?: OrchestrationV2TurnItem["type"];
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -238,50 +235,6 @@ export function derivePendingUserInputs(
   inputs: ReadonlyArray<ThreadPendingUserInput>,
 ): ThreadPendingUserInput[] {
   return [...inputs].toSorted((left, right) => left.createdAt.localeCompare(right.createdAt));
-}
-
-export type TaskListPlan = Extract<OrchestrationV2PlanArtifact, { readonly kind: "todo_list" }>;
-
-const TASK_LIST_LIVE_RUN_STATUSES = new Set<OrchestrationV2RunStatus>([
-  "preparing",
-  "queued",
-  "starting",
-  "running",
-  "waiting",
-]);
-
-// Snapshots do not load plans in run order, so the run ordinal decides which list is newest.
-// The server never closes a todo list when its run ends, so a step of an ended run that was
-// still running is shown as not started. A later turn can update a list an earlier run wrote;
-// lists from older servers do not name that run, so they count as live while any run is.
-export function findLatestTaskList(projection: ThreadStructure | null): TaskListPlan | null {
-  if (projection === null) return null;
-  const runOrdinals = new Map<RunId | null, number>(
-    projection.runs.map((run) => [run.id, run.ordinal]),
-  );
-  let latest: TaskListPlan | null = null;
-  for (const plan of projection.plans) {
-    if (plan.kind !== "todo_list" || plan.status === "superseded") continue;
-    if (
-      latest === null ||
-      (runOrdinals.get(plan.runId) ?? -1) >= (runOrdinals.get(latest.runId) ?? -1)
-    ) {
-      latest = plan;
-    }
-  }
-  if (latest === null || latest.steps.length === 0) return null;
-  const isLive = (run: { readonly status: OrchestrationV2RunStatus }) =>
-    TASK_LIST_LIVE_RUN_STATUSES.has(run.status);
-  const reporterId = latest.reportedByRunId ?? latest.runId;
-  const reporter = projection.runs.find((run) => run.id === reporterId);
-  if (reporter === undefined || isLive(reporter)) return latest;
-  if (latest.reportedByRunId === undefined && projection.runs.some(isLive)) return latest;
-  return {
-    ...latest,
-    steps: latest.steps.map((step) =>
-      step.status === "running" ? { ...step, status: "pending" } : step,
-    ),
-  };
 }
 
 const STANDALONE_V2_ITEM_TYPES = new Set<OrchestrationV2ProjectedTurnItem["item"]["type"]>([
@@ -612,28 +565,38 @@ export interface TimelineEntriesProjection {
   readonly entries: TimelineEntry[];
 }
 
+// Incremental updates often project a single item with the entire thread's metadata.
+function lookupBy<T, K extends keyof T>(items: readonly T[] | undefined, key: K) {
+  let index: Map<T[K], T> | undefined;
+  return (id: T[K]) => {
+    if (!items?.length) return undefined;
+    if (!index) {
+      index = new Map();
+      for (const item of items) index.set(item[key], item);
+    }
+    return index.get(id);
+  };
+}
+
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
 ): TimelineEntry[] {
-  const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
-  const attemptByRootNodeId = new Map(
-    (input.attempts ?? []).map((attempt) => [attempt.rootNodeId, attempt] as const),
-  );
-  const nodeById = new Map((input.nodes ?? []).map((node) => [node.id, node] as const));
-  const planById = new Map((input.plans ?? []).map((plan) => [plan.id, plan] as const));
+  const attemptByRootNodeId = lookupBy(input.attempts, "rootNodeId");
+  const nodeById = lookupBy(input.nodes, "id");
+  const planById = lookupBy(input.plans, "id");
 
   const resolveAttempt = (item: OrchestrationV2TurnItem): TimelineAttempt | undefined => {
-    if (item.nodeId === null || item.runId === null) return undefined;
+    if (!input.attempts?.length || item.nodeId === null || item.runId === null) return undefined;
     let nodeId: OrchestrationV2ExecutionNode["id"] | null = item.nodeId;
     const visited = new Set<OrchestrationV2ExecutionNode["id"]>();
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
-      const directAttempt = attemptByRootNodeId.get(nodeId);
+      const directAttempt = attemptByRootNodeId(nodeId);
       if (directAttempt?.runId === item.runId) return directAttempt;
-      const node = nodeById.get(nodeId);
+      const node = nodeById(nodeId);
       if (node === undefined) return undefined;
-      const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
+      const rootAttempt = attemptByRootNodeId(node.rootNodeId);
       if (rootAttempt?.runId === item.runId) return rootAttempt;
       nodeId = node.parentNodeId;
     }
@@ -641,13 +604,14 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   };
 
   // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
-    input.visibleTurnItems.flatMap(({ item }) =>
-      item.type === "user_input_request" && item.questionAnswer
-        ? [[`async-answer:${item.questionAnswer.requestId}`, item.runId] as const]
-        : [],
-    ),
-  );
+  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>();
+  for (const { item } of input.visibleTurnItems) {
+    if (item.type === "user_input_request" && item.questionAnswer) {
+      foldedAnswerRunIdByMessageId.set(`async-answer:${item.questionAnswer.requestId}`, item.runId);
+    }
+  }
+  const needsMessageIds = input.optimisticMessages.length > 0 || !!input.anchoredMessages?.length;
+  const retainedMessageIds = new Set(foldedAnswerRunIdByMessageId.keys());
   for (const row of input.visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
@@ -721,7 +685,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         updatedAt: DateTime.formatIso(item.updatedAt),
         ...(item.type === "user_message" ? { inputIntent: item.inputIntent } : {}),
       };
-      committedMessageIds.add(message.id);
+      if (needsMessageIds) retainedMessageIds.add(message.id);
       entries.push({
         id: message.id,
         kind: "message",
@@ -734,7 +698,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
 
     if (item.type === "proposed_plan") {
-      const plan = planById.get(item.planId);
+      const plan = planById(item.planId);
       const proposedPlan = {
         id: item.planId,
         runId: item.runId,
@@ -824,10 +788,6 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     }
   }
 
-  const retainedMessageIds = new Set([
-    ...committedMessageIds,
-    ...foldedAnswerRunIdByMessageId.keys(),
-  ]);
   for (const message of input.anchoredMessages ?? []) {
     if (retainedMessageIds.has(message.id)) continue;
     retainedMessageIds.add(message.id);
@@ -1027,6 +987,16 @@ function samePlanStatuses(
   });
 }
 
+// Zustand's shallow comparison builds two Maps for arrays, even on a length mismatch.
+function sameReferences<T>(left: readonly T[] | undefined, right: readonly T[] | undefined) {
+  return (
+    left === right ||
+    (left !== undefined &&
+      left.length === right?.length &&
+      left.every((item, index) => item === right[index]))
+  );
+}
+
 function reuseTimelineEntries(
   input: TimelineEntriesInput,
   previous: TimelineEntriesProjection,
@@ -1034,17 +1004,20 @@ function reuseTimelineEntries(
   const before = previous.input;
   if (
     input.visibleTurnItems.length < before.visibleTurnItems.length ||
-    !shallow(input.optimisticMessages, before.optimisticMessages) ||
-    !shallow(input.anchoredMessages, before.anchoredMessages) ||
+    !sameReferences(input.optimisticMessages, before.optimisticMessages) ||
+    !sameReferences(input.anchoredMessages, before.anchoredMessages) ||
     !shallow(input.attachmentUrlById, before.attachmentUrlById) ||
-    !shallow(input.attempts, before.attempts) ||
-    !shallow(input.nodes, before.nodes) ||
+    !sameReferences(input.attempts, before.attempts) ||
+    !sameReferences(input.nodes, before.nodes) ||
     !samePlanStatuses(input.plans, before.plans) ||
     input.resolve !== before.resolve
   ) {
     return null;
   }
-  const appended = input.visibleTurnItems.length > before.visibleTurnItems.length;
+  const appended =
+    input.visibleTurnItems.length > before.visibleTurnItems.length
+      ? input.visibleTurnItems.slice(before.visibleTurnItems.length)
+      : null;
   // Keep full projection until committed items interleave and deduplicate anchored/optimistic messages.
   if (
     appended &&
@@ -1055,13 +1028,11 @@ function reuseTimelineEntries(
   // Answer rows can replace a message already present in the retained prefix.
   if (
     appended &&
-    input.visibleTurnItems
-      .slice(before.visibleTurnItems.length)
-      .some(
-        ({ item }) =>
-          (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
-          (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
-      )
+    appended.some(
+      ({ item }) =>
+        (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
+        (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
+    )
   )
     return null;
   const replacements = new Map<
@@ -1069,7 +1040,12 @@ function reuseTimelineEntries(
     OrchestrationV2ProjectedTurnItem
   >();
   const changedItems: OrchestrationV2ProjectedTurnItem[] = [];
-  for (let index = 0; index < before.visibleTurnItems.length; index += 1) {
+  const changedIndex = getProjectionArrayReplacementIndex(
+    before.visibleTurnItems,
+    input.visibleTurnItems,
+  );
+  const end = changedIndex === undefined ? before.visibleTurnItems.length : changedIndex + 1;
+  for (let index = changedIndex ?? 0; index < end; index += 1) {
     const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
     if (item === previousItem) continue;
@@ -1084,6 +1060,14 @@ function reuseTimelineEntries(
     if (!canRederiveInPlace(input, previousItem, item)) return null;
     changedItems.push(item);
   }
+  const changed = replacements.size > 0 || changedItems.length > 0;
+  if (!changed && !appended) return previous.entries;
+  const entries = appended
+    ? previous.entries.concat(
+        deriveTimelineEntriesFromVisibleTurnItems({ ...input, visibleTurnItems: appended }),
+      )
+    : previous.entries.slice();
+  if (!changed) return entries;
   // One batch keeps the attempt/node/plan lookups to a single build.
   const rederived =
     changedItems.length === 0
@@ -1100,23 +1084,22 @@ function reuseTimelineEntries(
   ) {
     return null;
   }
-  const rederivedEntries = new Map(rederived.map((entry) => [entry.id, entry]));
-  if (replacements.size === 0 && rederivedEntries.size === 0 && !appended) {
-    return previous.entries;
-  }
+  const single = rederived.length === 1 ? rederived[0] : undefined;
+  const rederivedEntries =
+    rederived.length > 1 ? new Map(rederived.map((entry) => [entry.id, entry])) : undefined;
   let rederivedCount = 0;
-  const entries = previous.entries.map((entry): TimelineEntry => {
-    const rederivedEntry = rederivedEntries.get(entry.id);
+  for (let index = 0; index < previous.entries.length; index++) {
+    const entry = entries[index]!;
+    const rederivedEntry = single?.id === entry.id ? single : rederivedEntries?.get(entry.id);
     if (rederivedEntry !== undefined) {
       rederivedCount += 1;
-      return rederivedEntry;
+      entries[index] = rederivedEntry;
+      continue;
     }
-    const row =
-      entry.kind === "message" && entry.projectedItem !== undefined
-        ? replacements.get(entry.projectedItem)
-        : undefined;
-    if (entry.kind !== "message" || row?.item.type !== "assistant_message") return entry;
-    return {
+    if (replacements.size === 0 || entry.kind !== "message" || !entry.projectedItem) continue;
+    const row = replacements.get(entry.projectedItem);
+    if (row?.item.type !== "assistant_message") continue;
+    entries[index] = {
       ...entry,
       projectedItem: row,
       message: {
@@ -1125,16 +1108,8 @@ function reuseTimelineEntries(
         updatedAt: DateTime.formatIso(row.item.updatedAt),
       },
     };
-  });
-  if (rederivedCount !== rederivedEntries.size) return null;
-  if (appended) {
-    entries.push(
-      ...deriveTimelineEntriesFromVisibleTurnItems({
-        ...input,
-        visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
-      }),
-    );
   }
+  if (rederivedCount !== (rederivedEntries?.size ?? rederived.length)) return null;
   return entries;
 }
 
@@ -1148,11 +1123,10 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
   if (previous === null || !shallow(input.attachmentUrlById, previous.input.attachmentUrlById)) {
     return { input, entries };
   }
-  const previousMessages = new Map(
-    previous.entries.flatMap((entry) =>
-      entry.kind === "message" ? [[entry.id, entry] as const] : [],
-    ),
-  );
+  const previousMessages = new Map<string, Extract<TimelineEntry, { kind: "message" }>>();
+  for (const entry of previous.entries) {
+    if (entry.kind === "message") previousMessages.set(entry.id, entry);
+  }
   return {
     input,
     entries: entries.map((entry) => {

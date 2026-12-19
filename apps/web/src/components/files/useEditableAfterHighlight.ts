@@ -11,15 +11,15 @@ import { useEffect, useState } from "react";
 function needsWorkerHighlight(workerPool: WorkerPoolManager | undefined, file: FileContents) {
   if (workerPool?.isWorkingPool() !== true) return false;
   if ((file.lang ?? getFiletypeFromFileName(file.name)) === "text") return false;
-  let lines = 1;
-  for (
-    let index = file.contents.indexOf("\n");
-    index !== -1;
-    index = file.contents.indexOf("\n", index + 1)
-  ) {
-    lines += 1;
+  const { contents } = file;
+  if (contents.length < DEFAULT_TOKENIZE_MAX_LENGTH) return true;
+  let offset = 0;
+  for (let lines = 1; lines <= DEFAULT_TOKENIZE_MAX_LENGTH; lines++) {
+    const newline = contents.indexOf("\n", offset);
+    if (newline === -1) return true;
+    offset = newline + 1;
   }
-  return lines <= DEFAULT_TOKENIZE_MAX_LENGTH;
+  return false;
 }
 
 /** Enable editing only after worker highlighting renders; active edit sessions highlight on the main
@@ -27,8 +27,7 @@ function needsWorkerHighlight(workerPool: WorkerPoolManager | undefined, file: F
 export function useEditableAfterHighlight(file: FileContents) {
   const workerPool = useWorkerPool();
   const [highlightedFile, setHighlightedFile] = useState<FileContents | null>(null);
-  const needsHighlight = needsWorkerHighlight(workerPool, file);
-  const ready = !needsHighlight || highlightedFile === file;
+  const ready = highlightedFile === file || !needsWorkerHighlight(workerPool, file);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- primes the worker pool's highlight cache for this file and falls back to plain text if it fails
   useEffect(() => {

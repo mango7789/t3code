@@ -157,6 +157,30 @@ it("resolves names in a worker process, which is started again after it ends", a
   }
 });
 
+it("starts a second Mac resolver only when all 16 initial slots are busy", async () => {
+  const exited = Promise.withResolvers<void>();
+  const pids = new Set<number | undefined>();
+  const resolver = PeerNameLookup.makeWorkerResolver({
+    executable: process.execPath,
+    isExecutable: false,
+    environment: process.env,
+    platform: "darwin",
+    onWorkerExit(pid) {
+      pids.add(pid);
+      if (pids.size === 2) exited.resolve();
+    },
+  });
+  try {
+    const results = await Promise.all(
+      Array.from({ length: 17 }, () => resolver.lookup("localhost", { all: true })),
+    );
+    expect(results.every((addresses) => addresses.length > 0)).toBe(true);
+  } finally {
+    resolver.close();
+  }
+  await exited.promise;
+});
+
 it("stops the worker process when idle and starts a new one on the next lookup", async () => {
   const exited = Promise.withResolvers<number | undefined>();
   const resolver = PeerNameLookup.makeWorkerResolver({

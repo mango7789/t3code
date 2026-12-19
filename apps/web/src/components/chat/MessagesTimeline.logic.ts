@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { type M, mSource, msg, plural, part } from "gt-react";
+import { mSource, msg, plural, part } from "gt-react";
 import {
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
@@ -22,7 +22,6 @@ import {
   IDLE_COMPACTING_LABELS,
   IDLE_COMPACTION_TITLES,
 } from "@t3tools/client-runtime/user-message";
-import type { HandoffTimelineRun } from "@t3tools/client-runtime/handoff";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import {
   commandDisplayText,
@@ -365,7 +364,6 @@ export function shouldFollowWorkGroupAppend(
 
 interface TimelineEndState {
   readonly isAtEnd?: boolean;
-  readonly isNearEnd?: boolean;
   readonly contentLength?: number;
   readonly scroll?: number;
   readonly scrollLength?: number;
@@ -404,7 +402,7 @@ const TIMELINE_MINIMAP_MIN_MARK_SPACING = 5;
 
 /** Strips that fit the measured rail; past that, neighbouring items share one. */
 export function resolveTimelineMinimapMarkCount(itemCount: number, railHeight: number): number {
-  if (railHeight <= 0) return itemCount;
+  if (railHeight <= 0) return 0;
   const capacity = Math.floor(railHeight / TIMELINE_MINIMAP_MIN_MARK_SPACING) + 1;
   return Math.min(itemCount, Math.max(2, capacity));
 }
@@ -436,69 +434,66 @@ export function resolveTimelineMinimapIndexFromPointer(input: {
   return Math.max(0, Math.min(input.itemCount - 1, Math.round(progress * (input.itemCount - 1))));
 }
 
+// A long reply belongs to the preceding user message, even when that message is offscreen.
+function turnAtRow(rowIndices: ReadonlyArray<number>, row: number) {
+  let low = 0;
+  let high = rowIndices.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (rowIndices[mid]! <= row) low = mid + 1;
+    else high = mid;
+  }
+  return low - 1;
+}
+
 /** Recheck the rendered buffer: LegendList's unbuffered range can lag during scrolling. */
-export function resolveTimelineMinimapVisibleRange(state: {
-  readonly startBuffered: number | null | undefined;
-  readonly endBuffered: number | null | undefined;
-  readonly scroll: number;
-  readonly scrollLength: number;
-  readonly positionAtIndex: (index: number) => number | undefined;
-  readonly sizeAtIndex: (index: number) => number | undefined;
-}) {
-  let start: number | null = null;
-  let end: number | null = null;
-  if (state.startBuffered == null || state.endBuffered == null || state.startBuffered < 0) {
-    return { start, end };
-  }
-  const bottom = state.scroll + state.scrollLength;
-  for (let index = state.startBuffered; index <= state.endBuffered; index += 1) {
-    const top = state.positionAtIndex(index);
-    const height = state.sizeAtIndex(index);
-    if (
-      top != null &&
-      Number.isFinite(top) &&
-      top < bottom &&
-      top + Math.max(1, height != null && Number.isFinite(height) ? height : 1) > state.scroll
-    ) {
-      start ??= index;
-      end = index;
+export function resolveTimelineMinimapWindow(
+  state: {
+    readonly startBuffered: number | null | undefined;
+    readonly endBuffered: number | null | undefined;
+    readonly scrollLength: number;
+    readonly positionAtIndex: (index: number) => number | undefined;
+    readonly sizeAtIndex: (index: number) => number | undefined;
+  },
+  scroll: number,
+  rowIndices: ReadonlyArray<number>,
+  atEnd: boolean,
+) {
+  const bottom = scroll + state.scrollLength;
+  // Ignore the navigation offset plus 1px of scroll rounding so Next keeps advancing.
+  const inset = TIMELINE_MINIMAP_TARGET_OFFSET + 1;
+  const currentTop = scroll + inset;
+  let firstRow: number | undefined;
+  let lastRow: number | undefined;
+  let currentRow: number | undefined;
+  let currentEnd: number | undefined;
+  const { startBuffered, endBuffered } = state;
+  if (startBuffered != null && startBuffered >= 0 && endBuffered != null) {
+    for (let index = startBuffered; index <= endBuffered; index++) {
+      const top = state.positionAtIndex(index);
+      if (top == null || !Number.isFinite(top) || top >= bottom) continue;
+      const height = state.sizeAtIndex(index);
+      const end = top + Math.max(1, height != null && Number.isFinite(height) ? height : 1);
+      if (end <= scroll) continue;
+      firstRow ??= index;
+      lastRow = index;
+      if (end > currentTop) {
+        currentRow ??= index;
+        currentEnd = index;
+      }
     }
   }
-  return { start, end };
-}
-
-/** A turn spans its user message up to the next one, so a long reply keeps its strip lit. */
-export function isTimelineMinimapTurnVisible(
-  turnStartRowIndex: number,
-  nextTurnStartRowIndex: number | undefined,
-  visibleStart: number | null | undefined,
-  visibleEnd: number | null | undefined,
-): boolean {
-  return (
-    visibleStart != null &&
-    visibleEnd != null &&
-    turnStartRowIndex <= visibleEnd &&
-    (nextTurnStartRowIndex === undefined || nextTurnStartRowIndex > visibleStart)
-  );
-}
-
-export function resolveTimelineMinimapCurrentIndex(input: {
-  readonly visibleStart: number | null | undefined;
-  readonly visibleEnd: number | null | undefined;
-  readonly rowIndices: ReadonlyArray<number>;
-}): number | null {
-  if (input.visibleStart == null || input.visibleEnd == null) {
-    return null;
+  const first = firstRow === undefined ? 0 : Math.max(0, turnAtRow(rowIndices, firstRow));
+  const last = lastRow === undefined ? -1 : turnAtRow(rowIndices, lastRow);
+  // Prefer the first visible user message, otherwise the turn being read.
+  let currentIndex: number | null = null;
+  if (currentRow !== undefined && currentEnd !== undefined) {
+    const preceding = turnAtRow(rowIndices, currentRow - 1);
+    const next = rowIndices[preceding + 1];
+    if (next !== undefined && next <= currentEnd) currentIndex = preceding + 1;
+    else if (preceding >= 0) currentIndex = preceding;
   }
-  let precedingIndex: number | null = null;
-  for (const [index, rowIndex] of input.rowIndices.entries()) {
-    if (rowIndex >= input.visibleStart) {
-      // Prefer the first visible user message, otherwise the turn being read.
-      return rowIndex <= input.visibleEnd ? index : precedingIndex;
-    }
-    precedingIndex = index;
-  }
-  return precedingIndex;
+  return { first, last, currentIndex, atEnd };
 }
 
 export function resolveTimelineMinimapHasPersistentGutter(sideGutter: number): boolean {
@@ -770,11 +765,6 @@ type MessagesTimelineRowContent =
       mcpApp: McpAppReference;
     };
 
-export interface StableMessagesTimelineRowsState {
-  byId: Map<string, MessagesTimelineRow>;
-  result: MessagesTimelineRow[];
-}
-
 function workGroupId(timelineEntryId: string): string {
   return `work-group:${timelineEntryId}`;
 }
@@ -853,21 +843,45 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
 
 interface TurnFold {
   runId: RunId;
-  anchorEntryId: string;
   createdAt: string;
-  hiddenEntryIds: ReadonlySet<string>;
-  /** Every entry in the segment, including the cards a fold never hides. */
-  entryIds: ReadonlySet<string>;
-  label: string;
+  hiddenEntries: ReadonlyArray<TimelineEntry>;
+  /** Includes the cards a fold never hides. */
+  entries: ReadonlyArray<TimelineEntry>;
+  timing: "worked" | "stopped" | "continued";
+  elapsedMs: number | null;
+}
+
+function turnFoldLabel({ timing, elapsedMs }: TurnFold, resolve: MessageResolver) {
+  const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
+  if (timing === "continued") {
+    return duration !== null
+      ? resolve(msg`Continued for ${{ duration }}`)
+      : resolve(msg("Continued"));
+  }
+  if (timing === "stopped") {
+    return duration
+      ? resolve(msg`You stopped after ${{ duration }}`)
+      : resolve(msg("You stopped this response"));
+  }
+  return duration ? resolve(msg`Worked for ${{ duration }}`) : resolve(msg("Worked"));
+}
+
+function deferredWorkIds(entries: ReadonlyArray<TimelineEntry>, exclude?: ReadonlySet<string>) {
+  const ids: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind !== "work" || !entry.entry.projectedItem?.item.deferredWork) continue;
+    const id = String(entry.entry.projectedItem.sourceItemId);
+    if (!exclude?.has(id)) ids.push(id);
+  }
+  return ids;
 }
 
 interface SupersededAttemptFold {
   readonly deferredWorkItemIds: ReadonlyArray<string>;
   readonly runId: RunId;
   readonly attemptId: RunAttemptId;
-  readonly anchorEntryId: string;
   readonly createdAt: string;
-  readonly hiddenEntryIds: ReadonlySet<string>;
+  readonly hiddenEntries: ReadonlyArray<TimelineEntry>;
 }
 
 // Only an explicit final phase proves a reply cut short by steering was an answer.
@@ -932,11 +946,13 @@ function deriveSupersededAttemptFolds(
   liveSubagentEntryIds: ReadonlySet<string>,
   retainedReplyEntryIds: ReadonlySet<string>,
 ): ReadonlyMap<string, SupersededAttemptFold> {
-  const retainedAttemptIds = new Set(
-    timelineEntries.flatMap((entry) =>
-      entry.attempt !== undefined && retainedReplyEntryIds.has(entry.id) ? [entry.attempt.id] : [],
-    ),
-  );
+  const retainedAttemptIds = new Set<RunAttemptId>();
+  if (retainedReplyEntryIds.size > 0) {
+    for (const entry of timelineEntries) {
+      if (entry.attempt && retainedReplyEntryIds.has(entry.id))
+        retainedAttemptIds.add(entry.attempt.id);
+    }
+  }
   const entriesByAttemptId = new Map<RunAttemptId, TimelineEntry[]>();
   for (const entry of timelineEntries) {
     if (
@@ -965,16 +981,11 @@ function deriveSupersededAttemptFolds(
     const attempt = firstEntry?.attempt;
     if (firstEntry === undefined || attempt === undefined) continue;
     foldsByAnchorEntryId.set(firstEntry.id, {
-      deferredWorkItemIds: entries.flatMap((entry) =>
-        entry.kind === "work" && entry.entry.projectedItem?.item.deferredWork
-          ? [String(entry.entry.projectedItem.sourceItemId)]
-          : [],
-      ),
+      deferredWorkItemIds: deferredWorkIds(entries),
       runId: attempt.runId,
       attemptId: attempt.id,
-      anchorEntryId: firstEntry.id,
       createdAt: firstEntry.createdAt,
-      hiddenEntryIds: new Set(entries.map((entry) => entry.id)),
+      hiddenEntries: entries,
     });
   }
   return foldsByAnchorEntryId;
@@ -1404,7 +1415,6 @@ function deriveTurnFolds(input: {
   runlessWorkActive: boolean;
   liveSubagentEntryIds: ReadonlySet<string>;
   retainedAssistantReplyEntryIds: ReadonlySet<string>;
-  resolve: MessageResolver;
 }): ReadonlyMap<string, TurnFold> {
   const interruptedRunIds = new Set<RunId>();
   // Interrupt events stay out of turn groups, but a stopped turn ran until its stop landed.
@@ -1508,17 +1518,11 @@ function deriveTurnFolds(input: {
     // A turn cut short by a steer leaves trailing work entries behind its
     // terminal message — take whichever ended last. A subagent card after it was
     // spawned by background work once the turn settled, so it adds no turn time.
-    const lateSubagentIds = new Set(
-      group.entries.flatMap((entry, index) =>
-        index > terminalEntryIndex &&
-        entry.kind === "event" &&
-        entry.projectedItem.item.type === "subagent"
-          ? [entry.id]
-          : [],
-      ),
-    );
-    const lastTurnEntry =
-      group.entries.findLast((entry) => !lateSubagentIds.has(entry.id)) ?? lastEntry;
+    const countsTowardDuration = (entry: TimelineEntry, index: number) =>
+      index <= terminalEntryIndex ||
+      entry.kind !== "event" ||
+      entry.projectedItem.item.type !== "subagent";
+    const lastTurnEntry = group.entries.findLast(countsTowardDuration) ?? lastEntry;
     const stoppedAt = stoppedAtByRunId.get(runId) ?? null;
     const lastWorkEnd = timelineEntryEnd(lastTurnEntry);
     const lastEntryEnd = maxIsoTimestamp(lastWorkEnd, stoppedAt) ?? lastWorkEnd;
@@ -1529,54 +1533,38 @@ function deriveTurnFolds(input: {
             group.startBoundary ?? firstEntry.createdAt,
             maxIsoTimestamp(terminalEntry?.message.updatedAt ?? null, lastEntryEnd) ?? lastEntryEnd,
           );
-    const { resolve } = input;
-    const duration = elapsedMs !== null ? formatDuration(elapsedMs, resolve) : null;
-    const label = isStoppedTurn
-      ? duration
-        ? resolve(msg`You stopped after ${{ duration }}`)
-        : resolve(msg("You stopped this response"))
-      : duration
-        ? resolve(msg`Worked for ${{ duration }}`)
-        : resolve(msg("Worked"));
-
     // The top row keeps the whole turn's time, steers included. Work after a
     // steer folds under its own row below that steer, keyed apart from the run
     // so each segment opens on its own.
-    const segmentHiddenIds = (entries: ReadonlyArray<TimelineEntry>) =>
-      new Set(entries.flatMap((entry) => (hiddenEntryIds.has(entry.id) ? [entry.id] : [])));
-    const firstSegment = group.entries.slice(0, group.steerSegments[0]?.startIndex);
+    const isHidden = (entry: TimelineEntry) => hiddenEntryIds.has(entry.id);
+    const firstSegment =
+      group.steerSegments.length === 0
+        ? group.entries
+        : group.entries.slice(0, group.steerSegments[0]!.startIndex);
     foldsByAnchorEntryId.set(group.anchorEntryId, {
       runId,
-      anchorEntryId: group.anchorEntryId,
       createdAt: group.startBoundary ?? firstEntry.createdAt,
-      hiddenEntryIds: segmentHiddenIds(firstSegment),
-      entryIds: new Set(firstSegment.map((entry) => entry.id)),
-      label,
+      hiddenEntries: firstSegment.filter(isHidden),
+      entries: firstSegment,
+      timing: isStoppedTurn ? "stopped" : "worked",
+      elapsedMs,
     });
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
       if (anchorEntry === undefined || !hidesNonCompactionWork(entries)) continue;
-      const segmentMs = computeElapsedMs(
-        steer.createdAt,
-        entries
-          .filter((entry) => !lateSubagentIds.has(entry.id))
-          .map(timelineEntryEnd)
-          .reduce<string | null>(
-            maxIsoTimestamp,
-            index === group.steerSegments.length - 1 ? stoppedAt : null,
-          ) ?? steer.createdAt,
-      );
+      let end = index === group.steerSegments.length - 1 ? stoppedAt : null;
+      for (const [offset, entry] of entries.entries()) {
+        if (countsTowardDuration(entry, startIndex + offset))
+          end = maxIsoTimestamp(end, timelineEntryEnd(entry));
+      }
       foldsByAnchorEntryId.set(anchorEntry.id, {
         runId: RunId.make(`${runId}:steer:${steer.id}`),
-        anchorEntryId: anchorEntry.id,
         createdAt: steer.createdAt,
-        hiddenEntryIds: segmentHiddenIds(entries),
-        entryIds: new Set(entries.map((entry) => entry.id)),
-        label:
-          segmentMs !== null
-            ? resolve(msg`Continued for ${{ duration: formatDuration(segmentMs, resolve) }}`)
-            : resolve(msg("Continued")),
+        hiddenEntries: entries.filter(isHidden),
+        entries,
+        timing: "continued",
+        elapsedMs: computeElapsedMs(steer.createdAt, end ?? steer.createdAt),
       });
     }
   }
@@ -1869,19 +1857,18 @@ function timelineRowEntries(
   return withoutSubagentDelegationRows(settleSupersededReasoning(shown));
 }
 
-function deriveTimelineTurnFolds(
-  input: Pick<
-    MessagesTimelineRowsInput,
-    | "timelineEntries"
-    | "latestRun"
-    | "isWorking"
-    | "runlessWorkActive"
-    | "runningRunId"
-    | "toolCallVisibility"
-    | "revealedMessageId"
-  >,
-  m: M,
-) {
+export type TimelineTurnFoldInput = Pick<
+  MessagesTimelineRowsInput,
+  | "timelineEntries"
+  | "latestRun"
+  | "isWorking"
+  | "runlessWorkActive"
+  | "runningRunId"
+  | "toolCallVisibility"
+  | "revealedMessageId"
+>;
+
+function deriveTimelineTurnFolds(input: TimelineTurnFoldInput) {
   if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
   const timelineEntries = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
@@ -1904,7 +1891,6 @@ function deriveTimelineTurnFolds(
         separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
       ),
     ]),
-    resolve: m,
   });
 }
 
@@ -2003,7 +1989,6 @@ export function deriveMessagesTimelineRows(
             ...retainedAssistantReplyIds,
             ...deriveFoldRetainedAssistantEntryIds(input.timelineEntries, separateWakeRunIds),
           ]),
-          resolve,
         });
   const standaloneTrailingWorkEntryIds =
     turnGroups === null
@@ -2014,28 +1999,18 @@ export function deriveMessagesTimelineRows(
           unfoldedRunIds: activeVisualResponseRunIds,
           runlessWorkActive,
         });
-  const timelineEntryById = new Map<string, TimelineEntry>();
-  if (foldsByAnchorEntryId.size > 0 || supersededFoldsByAnchorEntryId.size > 0) {
-    for (const entry of timelineEntries) timelineEntryById.set(entry.id, entry);
-  }
   const collapsedEntryIds = new Set(turnGroups?.completedWakeIds);
   const collapsedFoldMemberIds = new Set<string>();
   for (const fold of foldsByAnchorEntryId.values()) {
     if (!input.expandedRunIds?.has(fold.runId)) {
-      for (const entryId of fold.hiddenEntryIds) {
-        collapsedEntryIds.add(entryId);
-      }
-      for (const entryId of fold.entryIds) {
-        collapsedFoldMemberIds.add(entryId);
-      }
+      for (const entry of fold.hiddenEntries) collapsedEntryIds.add(entry.id);
+      for (const entry of fold.entries) collapsedFoldMemberIds.add(entry.id);
     }
   }
   const collapsedSupersededEntryIds = new Set<string>();
   for (const fold of supersededFoldsByAnchorEntryId.values()) {
     if (!input.expandedAttemptIds?.has(fold.attemptId)) {
-      for (const entryId of fold.hiddenEntryIds) {
-        collapsedSupersededEntryIds.add(entryId);
-      }
+      for (const entry of fold.hiddenEntries) collapsedSupersededEntryIds.add(entry.id);
     }
   }
   if (input.pendingApprovalRequestIds?.size) {
@@ -2344,14 +2319,7 @@ export function deriveMessagesTimelineRows(
     const turnFold = foldsByAnchorEntryId.get(timelineEntry.id);
     if (turnFold) {
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
-      const deferredWorkItemIds = [...turnFold.entryIds].flatMap((entryId) => {
-        const entry = timelineEntryById.get(entryId);
-        return entry?.kind === "work" &&
-          entry.entry.projectedItem?.item.deferredWork &&
-          !supersededWorkItemIds.has(String(entry.entry.projectedItem.sourceItemId))
-          ? [String(entry.entry.projectedItem.sourceItemId)]
-          : [];
-      });
+      const deferredWorkItemIds = deferredWorkIds(turnFold.entries, supersededWorkItemIds);
       nextRows.push({
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
@@ -2359,11 +2327,9 @@ export function deriveMessagesTimelineRows(
         createdAt: turnFold.createdAt,
         historyEndOrdinal: expanded
           ? timelineEntryHistoryOrdinal(timelineEntry)
-          : timelineEntryHistoryOrdinal(
-              timelineEntryById.get([...turnFold.hiddenEntryIds].at(-1)!),
-            ),
+          : timelineEntryHistoryOrdinal(turnFold.hiddenEntries.at(-1)),
         runId: turnFold.runId,
-        label: turnFold.label,
+        label: turnFoldLabel(turnFold, resolve),
         agents: agentsByRun.get(turnFold.runId),
         expanded,
       });
@@ -2399,9 +2365,7 @@ export function deriveMessagesTimelineRows(
         createdAt: supersededFold.createdAt,
         historyEndOrdinal: expanded
           ? timelineEntryHistoryOrdinal(timelineEntry)
-          : timelineEntryHistoryOrdinal(
-              timelineEntryById.get([...supersededFold.hiddenEntryIds].at(-1)!),
-            ),
+          : timelineEntryHistoryOrdinal(supersededFold.hiddenEntries.at(-1)),
         runId: supersededFold.runId,
         attemptId: supersededFold.attemptId,
         label: resolve(msg("Superseded attempt")),
@@ -3032,21 +2996,11 @@ interface MessagesTimelineRowsProjection {
  * keys, so the entry's own run id is not enough to open them.
  */
 export function timelineTurnFoldRunIdsByEntryId(
-  input: Pick<
-    MessagesTimelineRowsInput,
-    | "timelineEntries"
-    | "latestRun"
-    | "isWorking"
-    | "runlessWorkActive"
-    | "runningRunId"
-    | "toolCallVisibility"
-    | "revealedMessageId"
-  >,
-  m: M,
+  input: TimelineTurnFoldInput,
 ): ReadonlyMap<string, RunId> {
   const byEntryId = new Map<string, RunId>();
-  for (const fold of deriveTimelineTurnFolds(input, m).values()) {
-    for (const entryId of fold.hiddenEntryIds) byEntryId.set(entryId, fold.runId);
+  for (const fold of deriveTimelineTurnFolds(input).values()) {
+    for (const entry of fold.hiddenEntries) byEntryId.set(entry.id, fold.runId);
   }
   return byEntryId;
 }
@@ -3057,8 +3011,16 @@ function sameCheckpointSummaries(
 ): boolean {
   if (previous === next) return true;
   if (previous.length !== next.length) return false;
-  for (const [index, summary] of previous.entries()) {
-    if (!shallow(summary, next[index])) return false;
+  // Check the newest turn first. These plain summaries don't need two temporary Maps per turn.
+  for (let index = next.length - 1; index >= 0; index--) {
+    const left = previous[index]!;
+    const right = next[index]!;
+    if (left === right) continue;
+    const keys = Object.keys(left) as Array<keyof TurnDiffSummary>;
+    if (keys.length !== Object.keys(right).length) return false;
+    for (const key of keys) {
+      if (!Object.hasOwn(right, key) || !Object.is(left[key], right[key])) return false;
+    }
   }
   return true;
 }
@@ -3173,38 +3135,39 @@ function replaceStreamingMessageRows(
     return patched;
   };
   const patchedLiveThoughtIds = new Set<string>();
-  const rows = previous.rows.map((row): MessagesTimelineRow => {
-    if (row.kind === "proposed-plan") {
+  const rows = previous.rows.slice();
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!;
+    if (plans.size && row.kind === "proposed-plan") {
       const proposedPlan = plans.get(row.id);
-      return proposedPlan ? { ...row, proposedPlan } : row;
-    }
-    if (row.kind === "work-live") {
+      if (proposedPlan) rows[index] = { ...row, proposedPlan };
+    } else if (thoughts.size && (row.kind === "work-live" || row.kind === "work")) {
       const groupedEntries = patchGroup(row.groupedEntries);
-      if (groupedEntries === row.groupedEntries) return row;
+      if (groupedEntries === row.groupedEntries) continue;
+      if (row.kind === "work") {
+        rows[index] = { ...row, groupedEntries };
+        continue;
+      }
       for (const entry of groupedEntries) {
         if (thoughts.has(entry.id)) patchedLiveThoughtIds.add(entry.id);
       }
-      return {
+      rows[index] = {
         ...row,
         entry: patchThought(row.entry),
         groupedEntries,
         ...(row.thought ? { thought: patchThought(row.thought) } : {}),
       };
-    }
-    if (row.kind === "work") {
-      const groupedEntries = patchGroup(row.groupedEntries);
-      return groupedEntries === row.groupedEntries ? row : { ...row, groupedEntries };
-    }
-    if (row.kind !== "message" && row.kind !== "assistant-meta") return row;
-    const entry = replacements.get(row.message);
-    return entry
-      ? {
+    } else if (replacements.size && (row.kind === "message" || row.kind === "assistant-meta")) {
+      const entry = replacements.get(row.message);
+      if (entry) {
+        rows[index] = {
           ...row,
           message: entry.message,
           ...(entry.projectedItem === undefined ? {} : { projectedItem: entry.projectedItem }),
-        }
-      : row;
-  });
+        };
+      }
+    }
+  }
   // Only a live row holds thinking without deriving a label from its text. Settled
   // groups, folded turns, and work toggles summarize it, so they need the full rebuild.
   for (const id of thoughts.keys()) if (!patchedLiveThoughtIds.has(id)) return null;
@@ -3255,22 +3218,30 @@ export function deriveMessagesTimelineRowsWithState(
 
 export function computeStableMessagesTimelineRows(
   rows: MessagesTimelineRow[],
-  previous: StableMessagesTimelineRowsState,
-): StableMessagesTimelineRowsState {
-  const next = new Map<string, MessagesTimelineRow>();
-  let anyChanged = rows.length !== previous.byId.size;
+  previous: MessagesTimelineRow[],
+): MessagesTimelineRow[] {
+  if (previous === rows) return rows;
 
-  const result = rows.map((row, index) => {
-    const prevRow = previous.byId.get(row.id);
-    const nextRow = prevRow && isRowUnchanged(prevRow, row) ? prevRow : row;
-    next.set(row.id, nextRow);
-    if (!anyChanged && previous.result[index] !== nextRow) {
-      anyChanged = true;
+  // Streaming keeps rows in place. Only index by ID when a fold, insertion or reorder moves them.
+  let byId: Map<string, MessagesTimelineRow> | undefined;
+  let result = rows;
+  let unchanged = rows.length === previous.length;
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index]!;
+    const sameSlot = previous[index];
+    if (sameSlot === row) continue;
+    if (sameSlot && sameSlot.id !== row.id && !byId) {
+      byId = new Map();
+      for (const old of previous) byId.set(old.id, old);
     }
-    return nextRow;
-  });
-
-  return anyChanged ? { byId: next, result } : previous;
+    const old = byId ? byId.get(row.id) : sameSlot;
+    if (old && old !== row && isRowUnchanged(old, row)) {
+      if (result === rows) result = rows.slice();
+      result[index] = old;
+    }
+    if (result[index] !== sameSlot) unchanged = false;
+  }
+  return unchanged ? previous : result;
 }
 
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
@@ -3436,15 +3407,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       );
     }
   }
-}
-
-export function handoffRunsSignature(runs: ReadonlyArray<HandoffTimelineRun>): string {
-  return runs
-    .map(
-      (run) =>
-        `${run.id}\0${run.providerInstanceId}\0${run.ordinal}\0${run.modelSelection.instanceId}\0${run.modelSelection.model}`,
-    )
-    .join("\n");
 }
 
 // Expanded-id sets can be rebuilt during render without changing which rows are visible.

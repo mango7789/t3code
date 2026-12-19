@@ -4,6 +4,7 @@ import { urlAttributes } from "html-url-attributes";
 import type { ReactElement } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
+import { LRUCache } from "../../lib/lruCache";
 import { wordsHast, type WordsHastOptions } from "../../markdown/wordsHast";
 import { rehypeSpeechOffsets } from "../../speech/rehypeSpeechOffsets";
 
@@ -18,32 +19,15 @@ interface MarkdownRendererOptions {
 // Elements are immutable, so a remount (a thread switch, a row scrolled back into view)
 // reuses one instead of parsing again. Parsing is most of the cost of rendering markdown.
 // An element and the hast it keeps hold about 20 bytes per source character, so ~10 MB.
-const MAX_CACHED_CHARS = 500_000;
+const MAX_CACHED_BYTES = 10_000_000;
 interface Rendered {
   readonly key: string;
   readonly tree: Root;
   element?: ReactElement;
 }
-const rendered = new Map<string, Rendered>();
-let cachedChars = 0;
+const rendered = new LRUCache<Rendered>(2500, MAX_CACHED_BYTES);
 let nextRendererId = 0;
 const addSpeechOffsets = rehypeSpeechOffsets();
-
-// A short block still holds a whole element tree.
-const ENTRY_OVERHEAD_CHARS = 200;
-const entrySize = (key: string) => key.length + ENTRY_OVERHEAD_CHARS;
-
-function remember(key: string, entry: Rendered) {
-  // One huge message would otherwise evict everything else.
-  if (entrySize(key) > MAX_CACHED_CHARS / 4) return;
-  rendered.set(key, entry);
-  cachedChars += entrySize(key);
-  for (const oldest of rendered.keys()) {
-    if (cachedChars <= MAX_CACHED_CHARS) break;
-    rendered.delete(oldest);
-    cachedChars -= entrySize(oldest);
-  }
-}
 
 /** Renders markdown with Words, keeping one parse cache per option set. */
 export function createMarkdownRenderer({
@@ -74,12 +58,7 @@ export function createMarkdownRenderer({
     // Read Aloud addresses the entire reply, even when this tree covers just one block.
     const key = keyPrefix + offset + "\u0000" + text;
     const cached = rendered.get(key);
-    if (cached !== undefined) {
-      // Refresh its place in the eviction order.
-      rendered.delete(key);
-      rendered.set(key, cached);
-      return cached;
-    }
+    if (cached) return cached;
     const tree = wordsHast(text, markdown);
     addSpeechOffsets(tree, offset);
     prepare(tree);
@@ -100,7 +79,11 @@ export function createMarkdownRenderer({
         passNode: true,
       })),
     remember(entry: Rendered) {
-      if (!rendered.has(entry.key)) remember(entry.key, entry);
+      // A short block still holds a tree. Don't let a huge message displace the rest.
+      const bytes = (entry.key.length + 200) * 20;
+      if (bytes <= MAX_CACHED_BYTES / 4 && !rendered.peek(entry.key)) {
+        rendered.set(entry.key, entry, bytes);
+      }
     },
   };
 }

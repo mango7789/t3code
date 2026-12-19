@@ -1,9 +1,10 @@
-import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
+import type { timelineMinimapPreviewAt } from "./timelineMinimapItems";
 import { useImperativeHandle, useRef, useState, type MouseEvent, type Ref } from "react";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import {
+  type resolveTimelineMinimapWindow,
   resolveTimelineMinimapHeightStyle,
   resolveTimelineMinimapIndexFromPointer,
   resolveTimelineMinimapMarkCount,
@@ -34,29 +35,51 @@ function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () 
   return stop;
 }
 
+type MinimapWindow = ReturnType<typeof resolveTimelineMinimapWindow>;
+
 export function TimelineMinimap({
   ref,
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
-  items,
-  stripMap,
+  rowIndices,
+  previewAt,
   onWheel,
   onSelect,
 }: {
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
-  ref: Ref<{ setCurrentIndex(index: number | null): void; setAtEnd(atEnd: boolean): void }>;
-  items: ReadonlyArray<TimelineMinimapItem>;
-  stripMap: Map<string, HTMLSpanElement>;
+  ref: Ref<{ update(next: MinimapWindow): void }>;
+  rowIndices: ReadonlyArray<number>;
+  previewAt: (rowIndex: number) => ReturnType<typeof timelineMinimapPreviewAt>;
   onWheel: (event: WheelEvent) => void;
-  onSelect: (item: TimelineMinimapItem) => void;
+  onSelect: (rowIndex: number) => void;
 }) {
   const gt = useGT();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
   // Owned here, not by the timeline, so scroll and streaming re-render only the minimap.
-  const [currentIndex, setCurrentIndex] = useState<number | null>(null);
-  const [atEnd, setAtEnd] = useState(false);
-  useImperativeHandle(ref, () => ({ setCurrentIndex, setAtEnd }));
+  const [position, setPosition] = useState<MinimapWindow>({
+    first: 0,
+    last: -1,
+    currentIndex: null,
+    atEnd: false,
+  });
+  const { first, last, currentIndex, atEnd } = position;
+  useImperativeHandle(
+    ref,
+    () => ({
+      update(next) {
+        setPosition((prev) =>
+          prev.first === next.first &&
+          prev.last === next.last &&
+          prev.currentIndex === next.currentIndex &&
+          prev.atEnd === next.atEnd
+            ? prev
+            : next,
+        );
+      },
+    }),
+    [],
+  );
   const wheelTargetRef = (node: HTMLDivElement | null) => {
     if (!node) return;
     node.addEventListener("wheel", onWheel, { passive: false });
@@ -76,39 +99,39 @@ export function TimelineMinimap({
   const [passThrough, setPassThrough] = useState(false);
 
   const resolvedActiveIndex =
-    activeIndex !== null && activeIndex < items.length ? activeIndex : null;
-  const activeItem = resolveTimelineMinimapPreview(
-    resolvedActiveIndex === null ? null : (items[resolvedActiveIndex] ?? null),
-  );
+    activeIndex !== null && activeIndex < rowIndices.length ? activeIndex : null;
+  const activeRow = resolvedActiveIndex === null ? undefined : rowIndices[resolvedActiveIndex];
+  const activeItem = activeRow === undefined ? null : previewAt(activeRow);
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
   const activeTopPercent =
     resolvedActiveIndex === null
       ? 0
-      : resolveTimelineMinimapTopPercent(resolvedActiveIndex, items.length);
+      : resolveTimelineMinimapTopPercent(resolvedActiveIndex, rowIndices.length);
   const resolvedCurrentIndex =
-    currentIndex !== null && currentIndex >= 0 && currentIndex < items.length ? currentIndex : null;
-  const previousItem =
-    resolvedCurrentIndex === null ? null : (items[resolvedCurrentIndex - 1] ?? null);
-  const nextItem =
-    resolvedCurrentIndex === null || atEnd ? null : (items[resolvedCurrentIndex + 1] ?? null);
+    currentIndex !== null && currentIndex >= 0 && currentIndex < rowIndices.length
+      ? currentIndex
+      : null;
+  const previousRow =
+    resolvedCurrentIndex === null ? null : (rowIndices[resolvedCurrentIndex - 1] ?? null);
+  const nextRow =
+    resolvedCurrentIndex === null || atEnd ? null : (rowIndices[resolvedCurrentIndex + 1] ?? null);
 
   // A rail too short for every item groups neighbours onto one strip; the pointer and
   // keyboard still resolve single items.
-  const markCount = resolveTimelineMinimapMarkCount(items.length, railHeight);
-  const marks: TimelineMinimapItem[][] = Array.from({ length: markCount }, () => []);
-  for (const [index, item] of items.entries()) {
-    marks[resolveTimelineMinimapMarkIndex(index, items.length, markCount)]?.push(item);
-  }
+  const markCount = resolveTimelineMinimapMarkCount(rowIndices.length, railHeight);
+  const firstMark = resolveTimelineMinimapMarkIndex(first, rowIndices.length, markCount);
+  const lastMark =
+    last < 0 ? -1 : resolveTimelineMinimapMarkIndex(last, rowIndices.length, markCount);
   const activeMarkIndex =
     resolvedActiveIndex === null
       ? null
-      : resolveTimelineMinimapMarkIndex(resolvedActiveIndex, items.length, markCount);
+      : resolveTimelineMinimapMarkIndex(resolvedActiveIndex, rowIndices.length, markCount);
 
   const resolveActiveIndexFromPointer = (event: MouseEvent<HTMLElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     return resolveTimelineMinimapIndexFromPointer({
-      itemCount: items.length,
+      itemCount: rowIndices.length,
       railTop: rect.top,
       railHeight: rect.height,
       pointerY: event.clientY,
@@ -123,11 +146,11 @@ export function TimelineMinimap({
   const moveActiveIndex = (delta: number) => {
     setActiveIndex((current) => {
       const base = current ?? resolvedCurrentIndex ?? 0;
-      return Math.max(0, Math.min(items.length - 1, base + delta));
+      return Math.max(0, Math.min(rowIndices.length - 1, base + delta));
     });
   };
 
-  if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) {
+  if (rowIndices.length < TIMELINE_MINIMAP_MIN_ITEMS) {
     return null;
   }
 
@@ -163,17 +186,17 @@ export function TimelineMinimap({
             onMouseButtonsReleased(event.currentTarget, () => setPassThrough(false));
           }}
           style={{
-            height: resolveTimelineMinimapHeightStyle(items.length),
+            height: resolveTimelineMinimapHeightStyle(rowIndices.length),
             left: hitStripLeft,
             width: hitStripWidth,
           }}
         >
           <TimelineMinimapNavigationButton
             direction="previous"
-            disabled={previousItem === null}
+            disabled={previousRow === null}
             interactive={navigationInteractive}
             onClick={() => {
-              if (previousItem) onSelect(previousItem);
+              if (previousRow !== null) onSelect(previousRow);
             }}
           />
           <button
@@ -182,9 +205,9 @@ export function TimelineMinimap({
             onBlur={() => setActiveIndex(null)}
             onClick={(event) => {
               const nextIndex = resolveActiveIndexFromPointer(event);
-              const selectedItem = nextIndex === null ? null : (items[nextIndex] ?? null);
-              if (selectedItem) {
-                onSelect(selectedItem);
+              const selectedRow = nextIndex === null ? null : (rowIndices[nextIndex] ?? null);
+              if (selectedRow !== null) {
+                onSelect(selectedRow);
               }
               event.currentTarget.blur();
             }}
@@ -209,11 +232,11 @@ export function TimelineMinimap({
                 setActiveIndex(0);
               } else if (event.key === "End") {
                 event.preventDefault();
-                setActiveIndex(items.length - 1);
+                setActiveIndex(rowIndices.length - 1);
               } else if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
-                if (activeItem) {
-                  onSelect(activeItem);
+                if (activeRow !== undefined) {
+                  onSelect(activeRow);
                 }
               }
             }}
@@ -225,7 +248,7 @@ export function TimelineMinimap({
             onMouseDown={(event) => event.preventDefault()}
             type="button"
           >
-            {marks.map((markItems, index) => {
+            {Array.from({ length: markCount }, (_, index) => {
               const top = `${resolveTimelineMinimapTopPercent(index, markCount)}%`;
               const activeDistance =
                 activeMarkIndex === null ? null : Math.abs(index - activeMarkIndex);
@@ -247,18 +270,9 @@ export function TimelineMinimap({
                           ? "scale-x-[0.417]"
                           : "scale-x-[0.333]",
                   )}
-                  data-in-view="false"
+                  data-in-view={index >= firstMark && index <= lastMark}
                   data-minimap-strip
-                  key={markItems[0]?.id ?? index}
-                  ref={(node) => {
-                    if (!node) return;
-                    for (const item of markItems) stripMap.set(item.id, node);
-                    return () => {
-                      for (const item of markItems) {
-                        if (stripMap.get(item.id) === node) stripMap.delete(item.id);
-                      }
-                    };
-                  }}
+                  key={index}
                   style={{ top }}
                 />
               );
@@ -291,10 +305,10 @@ export function TimelineMinimap({
           </button>
           <TimelineMinimapNavigationButton
             direction="next"
-            disabled={nextItem === null}
+            disabled={nextRow === null}
             interactive={navigationInteractive}
             onClick={() => {
-              if (nextItem) onSelect(nextItem);
+              if (nextRow !== null) onSelect(nextRow);
             }}
           />
         </div>

@@ -853,19 +853,17 @@ function PullRequestCodeTab({
       setSelectedLines(null);
     }
   }
-  const filePaths = files.map((file) => resolveFileDiffPath(file));
   const omittedFileStats = new Map(
     loadedSlices.flatMap((slice) =>
       slice.omittedFileStats.map((file) => [file.path, file] as const),
     ),
   );
-  const fileTreeEntries = diffFileTreeEntries(files);
   const threadsByPath = reviewThreadsByPath(detail.reviewThreads);
   // File membership does not guarantee a rendered hunk for the thread.
   const placedThreadIds = (() => {
     const placed = new Set<string>();
     // Commit diffs use different line coordinates; list conversations separately.
-    if (commit !== null) return placed;
+    if (commit !== null || threadsByPath.size === 0) return placed;
     for (const file of files) {
       for (const thread of threadsByPath.get(resolveFileDiffPath(file)) ?? []) {
         if (thread.line !== null && isLineInFileDiff(file, thread.side, thread.line)) {
@@ -1506,7 +1504,7 @@ function PullRequestCodeTab({
     filesViewed.viewedCount <= fileCount;
   const viewedCount = usePullRequestViewedCount
     ? filesViewed.viewedCount
-    : filePaths.filter(isFileViewed).length;
+    : files.reduce((count, file) => count + Number(isFileViewed(resolveFileDiffPath(file))), 0);
   const viewedCountSuffix =
     !usePullRequestViewedCount &&
     (nextCursor !== null || files.length < fileCount) &&
@@ -2182,7 +2180,7 @@ function PullRequestCodeTab({
                   other: "Pull request",
                 },
               )} #${{ number: detail.number }} files`}
-              entries={fileTreeEntries}
+              entries={diffFileTreeEntries(files)}
               expansionKey={scopeKey}
               onSelectFile={revealFile}
               footer={

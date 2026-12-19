@@ -46,7 +46,6 @@ import { ensureLocalApi } from "~/localApi";
 import { getClientSettings } from "~/hooks/useSettings";
 import {
   previewNavStatus,
-  rememberPreviewUrl,
   updatePreviewServerSnapshot,
   useThreadPreviewState,
 } from "~/previewStateStore";
@@ -86,7 +85,7 @@ import { lockedViewportAspectRatio } from "~/browser/browserDeviceToolbarState";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { useBrowserLayoutZoomFactor } from "~/browser/useBrowserLayoutZoomFactor";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
+import { activateOpenPage, isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
@@ -94,6 +93,7 @@ import { Badge } from "~/components/ui/badge";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   alternatePreviewRuntime,
+  previewRuntimeFor,
   useDesktopLoadsLoopback,
   useRendersServerTabNatively,
 } from "~/browser/previewRuntime";
@@ -281,10 +281,9 @@ export function PreviewView({
   const browserDefaults = useBrowserDefaults();
   // IPC interprets undefined profile ids as all profiles.
   const activeProfileId = snapshot?.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
-  const recentHistoryEntries = useRecentBrowserHistory(
-    visible &&
-      (snapshot ? activeProfileId : browserDefaults.profileId) !== INCOGNITO_BROWSER_PROFILE_ID,
-  );
+  const profileId = snapshot ? activeProfileId : browserDefaults.profileId;
+  const historyEnabled = visible && profileId !== INCOGNITO_BROWSER_PROFILE_ID;
+  const recentHistoryEntries = useRecentBrowserHistory(historyEnabled && showEmptyState);
   const removeHistoryUrl = useBrowserHistoryStore((state) => state.removeUrl);
   const activeProfileName = previewProfileName(browserDefaults.profiles, activeProfileId, messages);
   const panelRect = useBrowserSurfaceStore((state) =>
@@ -293,15 +292,22 @@ export function PreviewView({
 
   /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened. */
   const navigateToResolvedUrl = async (resolvedUrl: string) => {
+    if (
+      activateOpenPage(
+        threadRef,
+        resolvedUrl,
+        profileId,
+        snapshot ? snapshot.runtime : previewRuntimeFor(threadRef.environmentId),
+      )
+    )
+      return profileId;
     if (isServerTab && serverSurfaceRef.current) {
       if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
-      rememberPreviewUrl(threadRef, resolvedUrl);
       return activeProfileId;
     }
     if (runtimeTabId && previewBridge) {
       await previewBridge.navigate(runtimeTabId, resolvedUrl);
-      rememberPreviewUrl(threadRef, resolvedUrl);
       focusPreviewPage(runtimeTabId);
       return activeProfileId;
     }
@@ -327,31 +333,16 @@ export function PreviewView({
   const isHistoryProfile = (profileId: string | null) =>
     profileId !== null && profileId !== INCOGNITO_BROWSER_PROFILE_ID;
 
-  const handleSubmitUrl = async (next: string) => {
-    try {
-      const resolved = resolveAddressBarInput(next, resolveSearchUrlTemplate(getClientSettings()));
-      if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
-        recordVisitForThread(threadRef, resolved);
-      }
-    } catch (error) {
-      toastManager.add({
-        type: "error",
-        title: gt`Could not open this address`,
-        description: isPreviewUrlNormalizationError(error)
-          ? gt`Enter an http or https URL.`
-          : (thrownErrorMessage(error, messages) ?? gt`An error occurred.`),
-      });
-    }
-  };
-
-  const handleOpenServerUrl = async (next: string) => {
+  const openAddress = async (next: string, source: "address" | "recent") => {
     try {
       const resolved =
-        isServerTab || !previewBridge
-          ? normalizePreviewUrl(next)
-          : resolveDiscoveredServerUrl(threadRef.environmentId, next);
+        source === "address"
+          ? resolveAddressBarInput(next, resolveSearchUrlTemplate(getClientSettings()))
+          : isServerTab || !previewBridge
+            ? normalizePreviewUrl(next)
+            : resolveDiscoveredServerUrl(threadRef.environmentId, next);
       if (isHistoryProfile(await navigateToResolvedUrl(resolved))) {
-        recordVisitForThread(threadRef, next);
+        recordVisitForThread(threadRef, source === "address" ? resolved : next);
       }
     } catch (error) {
       toastManager.add({
@@ -925,6 +916,7 @@ export function PreviewView({
           return;
         case "focus-url":
           urlInputRef.current?.focus();
+          urlInputRef.current?.select();
           return;
         case "zoom-in":
           handleZoomIn();
@@ -993,9 +985,11 @@ export function PreviewView({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className="flex min-h-0 flex-1 flex-col bg-background outline-none"
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
+      tabIndex={-1}
+      data-workspace-focus-default
     >
       {pickActive && runtimeTabId && annotationVoice ? (
         <PreviewAnnotationSpeech
@@ -1008,7 +1002,7 @@ export function PreviewView({
       ) : null}
       <PreviewChromeRow
         key={runtimeTabId}
-        history={recentHistoryEntries}
+        historyEnabled={historyEnabled}
         threadRef={threadRef}
         onRemoveRecent={removeHistoryUrl}
         url={url}
@@ -1022,7 +1016,7 @@ export function PreviewView({
         onForward={handleForward}
         onRefresh={handleRefresh}
         onStopLoading={handleStopLoading}
-        onSubmit={(next) => void handleSubmitUrl(next)}
+        onSubmit={(next) => void openAddress(next, "address")}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
         onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
         captureDisabled={!desktopOverlay || isUnreachable}
@@ -1157,7 +1151,7 @@ export function PreviewView({
             configuredUrls={configuredUrls}
             recentEntries={recentHistoryEntries}
             onRemoveRecent={removeHistoryUrl}
-            onOpenUrl={(next) => void handleOpenServerUrl(next)}
+            onOpenUrl={(next) => void openAddress(next, "recent")}
           />
         ) : null}
         {snapshot && desktopOverlay ? (

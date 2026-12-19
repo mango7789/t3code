@@ -8,7 +8,9 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import * as Cause from "effect/Cause";
 import { useGT, useMessages } from "gt-react";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useEffect, useEffectEvent } from "react";
 
+import { pollWhileVisible } from "../lib/documentActivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -70,6 +72,23 @@ export function useCloudLinkState(environmentId: EnvironmentId | null) {
     refresh,
     target,
   };
+}
+
+export function useCloudLinkPolling(
+  state: ReturnType<typeof useCloudLinkState>,
+  {
+    intervalMs = 30_000,
+    refreshOnOpen = false,
+  }: { intervalMs?: number | null; refreshOnOpen?: boolean } = {},
+) {
+  const refresh = useEffectEvent(() => {
+    if (!state.isPending) state.refresh();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the server checks tunnel readiness every 30 s without pushing its status
+  useEffect(() => {
+    if (intervalMs === null) return;
+    return pollWhileVisible(() => refresh(), intervalMs, { immediate: refreshOnOpen });
+  }, [intervalMs, refreshOnOpen]);
 }
 
 export function usePrimaryCloudLinkState() {

@@ -55,7 +55,6 @@ import {
   useThreadReadTarget,
   renderWorkEntryLabel,
   threadReadLabel,
-  ThreadReadLabel,
   ReasoningTraceContent,
   SimpleWorkEntryRow,
 } from "./TimelineWorkEntryRow";
@@ -765,7 +764,7 @@ export function LiveWorkEntryTimelineRow({
               }
             />
           ) : threadLabel ? (
-            <ThreadReadLabel label={threadLabel} linked={false} />
+            threadLabel.text
           ) : (
             renderWorkEntryLabel(label, row.entry, ctx.workspaceRoot)
           )

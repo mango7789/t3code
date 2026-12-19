@@ -112,7 +112,10 @@ import {
   useHasSavedPullRequestSummary,
   useSharedPullRequestSummary,
 } from "~/state/pullRequests";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQuery, useEnvironmentQueryData } from "~/state/query";
+import { vcsEnvironment } from "~/state/vcs";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { fileStatusAt, worktreeStatuses } from "./files/fileTreeGitStatus";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
@@ -147,6 +150,7 @@ export interface RightPanelTabsProps {
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
   selectionScope?: string | null;
+  workspaceRoot?: string | undefined;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
   activeSurfaceId: string | null;
@@ -1005,6 +1009,21 @@ function preventTabMiddleButtonDefault(event: ReactMouseEvent) {
   event.preventDefault();
 }
 
+const fileBadges = {
+  modified: { code: "M", color: "light-dark(#895503, #e2c08d)" },
+  added: { code: "A", color: "light-dark(#007100, #73c991)" },
+  deleted: { code: "D", color: "light-dark(#ad0707, #ff8074)" },
+  renamed: { code: "R", color: "light-dark(#007100, #73c991)" },
+};
+
+function fileTabBadge(path: string, root: string, changes: ReturnType<typeof worktreeStatuses>) {
+  const relative = isHostPath(path) ? workspaceRelativeFilePath(path, root) : path;
+  if (!relative || relative.startsWith("ssh://")) return;
+  const status = fileStatusAt(relative, changes);
+  if (!status || status === "ignored") return;
+  return fileBadges[status === "untracked" ? "added" : status];
+}
+
 // Stable handlers and per-tab values let the compiler reuse tabs across parent renders.
 function RightPanelTab(
   props: RightPanelTabHandlers & {
@@ -1014,6 +1033,7 @@ function RightPanelTab(
     selected: boolean;
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
+    badge: ReturnType<typeof fileTabBadge>;
     title: string;
     audio: TabAudioState;
     audioRuntimeTabId: string | null;
@@ -1150,6 +1170,16 @@ function RightPanelTab(
             >
               {title}
             </span>
+            {props.badge && (
+              <span
+                data-file-status={props.badge.code}
+                className="inline-flex shrink-0 items-center gap-1 text-2xs font-semibold"
+                style={{ color: props.badge.color }}
+              >
+                <span className="size-1.5 rounded-full bg-current" />
+                {props.badge.code}
+              </span>
+            )}
           </button>
         }
         label={sideChatShell === null ? title : <div dir={textDirection(title)}>{title}</div>}
@@ -1191,7 +1221,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-40 @max-md/panel-tabs:max-w-28 shrink-0 items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 max-w-40 @max-md/panel-tabs:max-w-32 @max-xs/panel-tabs:max-w-24 @max-3xs/panel-tabs:max-w-22 shrink-0 items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
         props.selected &&
@@ -1235,6 +1265,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       surface.kind !== "diff" &&
       rightPanelGroup(surface.kind) === activeGroup,
   );
+  const cwd = props.workspaceRoot;
+  const git = useEnvironmentQueryData(
+    props.environmentId &&
+      cwd &&
+      props.open !== false &&
+      visibleTabs.some((tab) => tab.kind === "file" && !tab.relativePath.startsWith("ssh://"))
+      ? vcsEnvironment.status({
+          environmentId: props.environmentId,
+          input: { cwd, includeRemote: false, omitWorkingTreeFiles: false },
+        })
+      : null,
+  );
+  const changes = cwd && git ? worktreeStatuses(cwd, git.workingTree) : null;
   const switchGroup = (id: ReturnType<typeof rightPanelGroup>) => {
     if (id === activeGroup) {
       if (id === "files" && props.filesAvailable && focusedSurface?.kind !== "files")
@@ -1734,7 +1777,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       >
         {groups.length > 1 || props.filesAvailable || props.browserAvailable ? (
           <div
-            className="flex shrink-0 items-center gap-0.5 pr-1 [-webkit-app-region:no-drag]"
+            className="flex shrink-0 items-center gap-0.5 pr-1 @max-3xs/panel-tabs:gap-0 @max-3xs/panel-tabs:pr-0 [-webkit-app-region:no-drag]"
             data-panel-groups
           >
             {groups.map(({ id, label, Icon }) => (
@@ -1754,7 +1797,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 <Icon className="size-4" />
               </SharedTooltipTrigger>
             ))}
-            <span aria-hidden className="ml-1.5 h-4 w-px bg-border" />
+            <span aria-hidden className="ml-1.5 h-4 w-px bg-border @max-3xs/panel-tabs:hidden" />
           </div>
         ) : null}
         {showDiffTab ? (
@@ -1763,21 +1806,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             aria-pressed={focusedSurface?.kind === "diff"}
             data-active-tab={focusedSurface?.kind === "diff"}
             className={cn(
-              "relative flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs [-webkit-app-region:no-drag]",
+              "relative flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs @max-3xs/panel-tabs:px-0.5 [-webkit-app-region:no-drag]",
               focusedSurface?.kind === "diff" ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
             )}
             onClick={() => (diffTab ? props.onActivate(diffTab) : props.onAddDiff())}
           >
             <FileDiff className="size-3.5" />
-            {gt`Diff`}
+            <span className="@max-xs/panel-tabs:sr-only">{gt`Diff`}</span>
           </button>
         ) : null}
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-initial items-center gap-1">
           <ScrollArea
             radius="none"
             hideScrollbars
-            scrollFade
-            scrollFadePadding={false}
             className="min-w-0 flex-1"
             data-drag-region-clipped-no-drag={
               ownsDesktopTitleBar && tabScrollState.hasOverflow ? "" : undefined
@@ -1814,6 +1855,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       selected={selectedIds.includes(surface.id)}
                       tabListRef={tabListRef}
                       pending={props.pendingSurfaceIds.has(surface.id)}
+                      badge={
+                        surface.kind === "file" && changes && cwd
+                          ? fileTabBadge(surface.relativePath, cwd, changes)
+                          : undefined
+                      }
                       title={surfaceTitle(
                         surface,
                         props.previewSessions,

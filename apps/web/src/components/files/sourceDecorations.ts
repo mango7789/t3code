@@ -78,10 +78,16 @@ export function sourceStructure(text: string) {
 // Paint ranges without wrapping tokens. Pierre uses the original text nodes
 // and offsets to map clicks, selections and edits back to the document.
 const colors = ["t3-bracket-0", "t3-bracket-1", "t3-bracket-2"];
+const opening = "([{";
+const closing = ")]}";
+const syntax = new Uint8Array(128);
+for (const char of opening + closing + "\\`'\"/*#") syntax[char.charCodeAt(0)] = 1;
+const checkpointInterval = 128;
 type Mark = { column: number; level: number };
+type Checkpoint = { line: number; stack: string[]; quote: string };
 export class SourceDecorations {
   // Keep sparse lexer state, never a range for every bracket in a long file.
-  private checkpoints = new Map<number, { stack: string[]; quote: string }>();
+  private checkpoints: Checkpoint[] = [{ line: 0, stack: [], quote: "" }];
   private scanned = 0;
   private stack: string[] = [];
   private quote = "";
@@ -99,23 +105,27 @@ export class SourceDecorations {
 
   // Scan only as far as the viewport. Ignore common string literals and comments.
   private scan(lines: string[], through: number, hashComments: boolean) {
-    const open = "([{";
-    const close = ")]}";
-    if (through <= this.scanned) {
-      this.scanned = Math.floor((through - 1) / 128) * 128;
-      while (this.scanned > 0 && !this.checkpoints.has(this.scanned)) this.scanned -= 128;
-      const checkpoint = this.checkpoints.get(this.scanned);
-      this.stack = checkpoint?.stack.slice() ?? [];
-      this.quote = checkpoint?.quote ?? "";
+    const block = Math.floor((through - 1) / checkpointInterval);
+    const checkpoint = this.checkpoints[block] ?? this.checkpoints.at(-1)!;
+    if (through <= this.scanned || checkpoint.line > this.scanned) {
+      this.scanned = checkpoint.line;
+      this.stack = checkpoint.stack.slice();
+      this.quote = checkpoint.quote;
     }
     const marks: Mark[] = [];
     while (this.scanned < through && this.scanned < lines.length) {
-      if (this.scanned % 128 === 0 && this.stack.length <= 128) {
-        this.checkpoints.set(this.scanned, { stack: this.stack.slice(), quote: this.quote });
+      if (this.scanned === this.checkpoints.length * checkpointInterval) {
+        // Share the last checkpoint instead of copying a deeply nested stack.
+        this.checkpoints.push(
+          this.stack.length > 128
+            ? this.checkpoints.at(-1)!
+            : { line: this.scanned, stack: this.stack.slice(), quote: this.quote },
+        );
       }
       const text = lines[this.scanned++]!;
       const paint = this.scanned === through;
       for (let i = 0; i < text.length; i++) {
+        if (!syntax[text.charCodeAt(i)]) continue;
         const char = text[i]!;
         if (this.quote) {
           if (this.quote === "*/") {
@@ -132,10 +142,10 @@ export class SourceDecorations {
           this.quote = "*/";
           i++;
         } else if (char === '"' || char === "'" || char === "`") this.quote = char;
-        else if (open.includes(char)) {
+        else if (opening.includes(char)) {
           if (paint) marks.push({ column: i, level: this.stack.length % colors.length });
-          this.stack.push(close[open.indexOf(char)]!);
-        } else if (this.stack.at(-1) === char) {
+          this.stack.push(closing[opening.indexOf(char)]!);
+        } else if (this.stack[this.stack.length - 1] === char) {
           this.stack.pop();
           if (paint) marks.push({ column: i, level: this.stack.length % colors.length });
         }

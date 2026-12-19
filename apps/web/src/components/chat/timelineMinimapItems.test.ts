@@ -28,8 +28,6 @@ describe("resolveTimelineMinimapPreview", () => {
       label: "__init__.py",
     });
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText: `${quote}\nWhere do ${file} and [math.ts](src/math.ts) cover this **now**?`,
       assistantText: null,
     });
@@ -39,8 +37,6 @@ describe("resolveTimelineMinimapPreview", () => {
   });
   it("keeps single tildes as the user message bubble shows them", () => {
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText: "Deploy takes 2~3 days, review 4~5 days",
       assistantText: null,
     });
@@ -48,8 +44,6 @@ describe("resolveTimelineMinimapPreview", () => {
   });
   it("leaves out a GitHub alert marker the message shows as the callout's label", () => {
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText: "> [!NOTE]\n> Run the tests first.",
       assistantText: "Done.\n\n> [!warning]\n> The cache is cold.\n\n> [!TIP] Keep this.",
     });
@@ -58,8 +52,6 @@ describe("resolveTimelineMinimapPreview", () => {
   });
   it("runs the text inside inline HTML together, as the reply shows it", () => {
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText: null,
       assistantText: "Press <kbd><kbd>Ctrl</kbd>+<kbd>C</kbd></kbd>, then <b>`vp test`.</b>",
     });
@@ -67,8 +59,6 @@ describe("resolveTimelineMinimapPreview", () => {
   });
   it("previews Codex citations, follow-ups and templates as the chip and label they show", () => {
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText:
         'Is <div class="x"> in :codex-file-citation{path="/repo/src/app.ts" line_range_start="12"} or `:codex-file-citation{path="/a.ts"}`?',
       assistantText:
@@ -84,8 +74,6 @@ describe("resolveTimelineMinimapPreview", () => {
 
   it("runs the text inside u, mark and small together, as the reply shows it", () => {
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText: null,
       assistantText: "<mark>**Note**: run</mark> <u>`vp test`.</u> <small>See *docs*.</small>",
     });
@@ -94,8 +82,6 @@ describe("resolveTimelineMinimapPreview", () => {
 
   it("runs the text inside a details summary together, as the reply shows it", () => {
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText: null,
       assistantText:
         "<details>\n<summary>Test output (<code>vp test</code>)</summary>\n\nAll 12 tests passed.\n\n</details>",
@@ -105,8 +91,6 @@ describe("resolveTimelineMinimapPreview", () => {
 
   it("runs the text inside a definition list's terms and details together", () => {
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText: null,
       assistantText:
         "<dl>\n<dt><code>--force</code>:</dt>\n<dd>Skips the <b>check</b>.</dd>\n</dl>",
@@ -116,8 +100,6 @@ describe("resolveTimelineMinimapPreview", () => {
 
   it("keeps paragraphs inside a definition's details apart", () => {
     const preview = resolveTimelineMinimapPreview({
-      id: "turn-1",
-      rowIndex: 0,
       userText: null,
       assistantText: "<dl><dt>Term</dt><dd><p>One.</p><p>Two.</p></dd></dl>",
     });

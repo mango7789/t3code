@@ -314,13 +314,14 @@ vi.mock(import("../state/clientHostEnvironment"), async (original) => {
   return { ...(await original()), clientHostEnvironmentAtom: (() => host) as never };
 });
 
-it("routes an explicitly linked SSH file to the side panel only after a click", async () => {
+it("opens an explicitly linked SSH file in a kept tab only after a click", async () => {
   using stack = setup();
   const read = vi.fn().mockResolvedValue({ kind: "file", host: "30", text: "remote text" });
   vi.stubGlobal("desktopBridge", { previewSshFile: read });
   stack.defer(() => vi.unstubAllGlobals());
   await using screen = await renderMarkdown("[main.ts](ssh://30/srv/app/main.ts:12)");
   expect(read).not.toHaveBeenCalled();
+  expect(state.openFile).not.toHaveBeenCalled();
   await screen
     .getByText(/main\.ts/)
     .first()
@@ -330,7 +331,7 @@ it("routes an explicitly linked SSH file to the side panel only after a click", 
     threadRef,
     "ssh://30/srv/app/main.ts",
     12,
-    "preview",
+    "kept",
     "remote text",
   );
   expect(state.openEditor).not.toHaveBeenCalled();

@@ -87,45 +87,47 @@ describe("resolveAddressBarInput", () => {
     "16:9/4:3 ratio",
   ])("searches for text with spaces that only resembles an address: %s", (input) => {
     expect(resolveAddressBarInput(input)).toBe(
-      `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
+      `https://www.google.com/search?q=${encodeURIComponent(input)}`,
     );
   });
 
   it("searches for text that is not an address", () => {
-    expect(resolveAddressBarInput("weather")).toBe("https://duckduckgo.com/?q=weather");
+    expect(resolveAddressBarInput("weather")).toBe("https://www.google.com/search?q=weather");
     expect(resolveAddressBarInput("//eslint-disable-next-line")).toBe(
-      "https://duckduckgo.com/?q=%2F%2Feslint-disable-next-line",
+      "https://www.google.com/search?q=%2F%2Feslint-disable-next-line",
     );
     expect(resolveAddressBarInput("how to center a div")).toBe(
-      "https://duckduckgo.com/?q=how%20to%20center%20a%20div",
+      "https://www.google.com/search?q=how%20to%20center%20a%20div",
     );
     expect(resolveAddressBarInput("what is cnn.com")).toBe(
-      "https://duckduckgo.com/?q=what%20is%20cnn.com",
+      "https://www.google.com/search?q=what%20is%20cnn.com",
     );
     expect(resolveAddressBarInput("what is https://example.com")).toBe(
-      "https://duckduckgo.com/?q=what%20is%20https%3A%2F%2Fexample.com",
+      "https://www.google.com/search?q=what%20is%20https%3A%2F%2Fexample.com",
     );
     expect(resolveAddressBarInput("what is 10:30")).toBe(
-      "https://duckduckgo.com/?q=what%20is%2010%3A30",
+      "https://www.google.com/search?q=what%20is%2010%3A30",
     );
-    expect(resolveAddressBarInput("std::vector")).toBe("https://duckduckgo.com/?q=std%3A%3Avector");
+    expect(resolveAddressBarInput("std::vector")).toBe(
+      "https://www.google.com/search?q=std%3A%3Avector",
+    );
     expect(() => resolveAddressBarInput("mailto:alice@example.com")).toThrow(
       expect.objectContaining({ reason: "unsupported-protocol", protocol: "mailto:" }),
     );
     expect(resolveAddressBarInput("note: buy milk")).toBe(
-      "https://duckduckgo.com/?q=note%3A%20buy%20milk",
+      "https://www.google.com/search?q=note%3A%20buy%20milk",
     );
   });
 
   it("searches with the given template and still opens addresses directly", () => {
-    const google = resolveSearchUrlTemplate({
-      browserSearchEngine: "google",
+    const duckduckgo = resolveSearchUrlTemplate({
+      browserSearchEngine: "duckduckgo",
       browserCustomSearchUrl: "",
     });
-    expect(resolveAddressBarInput("how to center a div", google)).toBe(
-      "https://www.google.com/search?q=how%20to%20center%20a%20div",
+    expect(resolveAddressBarInput("how to center a div", duckduckgo)).toBe(
+      "https://duckduckgo.com/?q=how%20to%20center%20a%20div",
     );
-    expect(resolveAddressBarInput("cnn.com", google)).toBe("https://cnn.com/");
+    expect(resolveAddressBarInput("cnn.com", duckduckgo)).toBe("https://cnn.com/");
     expect(resolveAddressBarInput("a&b", "https://search.example/?q=%s&lang=en")).toBe(
       "https://search.example/?q=a%26b&lang=en",
     );
@@ -133,7 +135,7 @@ describe("resolveAddressBarInput", () => {
 });
 
 describe("resolveSearchUrlTemplate", () => {
-  it("uses a valid custom template and falls back to DuckDuckGo for an unusable one", () => {
+  it("uses a valid custom template and falls back to Google for an unusable one", () => {
     expect(
       resolveSearchUrlTemplate({
         browserSearchEngine: "custom",
@@ -148,7 +150,7 @@ describe("resolveSearchUrlTemplate", () => {
     ]) {
       expect(
         resolveSearchUrlTemplate({ browserSearchEngine: "custom", browserCustomSearchUrl }),
-      ).toBe("https://duckduckgo.com/?q=%s");
+      ).toBe("https://www.google.com/search?q=%s");
     }
   });
 });

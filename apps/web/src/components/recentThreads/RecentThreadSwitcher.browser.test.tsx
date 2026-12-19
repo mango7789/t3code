@@ -33,6 +33,7 @@ import { environmentThreadShells } from "~/state/threads";
 import { act, fakeTimers, render } from "../../../test/render";
 import { sidebarProviderEntriesAtom } from "../Sidebar";
 import { RecentThreadSwitcher } from "./RecentThreadSwitcher";
+import { ThreadPickerControl } from "./ThreadPicker";
 import { readThreadVisits } from "./recentThreadVisitsStore";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-render");
@@ -107,7 +108,7 @@ const pathOf = (thread: { readonly id: string }) => `/${ENVIRONMENT_ID}/${thread
 const threadKeyOf = (thread: { readonly id: ThreadId }) =>
   scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, thread.id));
 
-function createTestRouter(onStash: () => void) {
+function createTestRouter(onStash: () => void, withPicker: boolean) {
   const rootRoute = createRootRoute({
     component: function RootLayout() {
       return (
@@ -126,6 +127,12 @@ function createTestRouter(onStash: () => void) {
       const { threadId } = threadRoute.useParams();
       return (
         <div>
+          {withPicker ? (
+            <ThreadPickerControl
+              current={scopeThreadRef(ENVIRONMENT_ID, ThreadId.make(threadId))}
+              showBadge={false}
+            />
+          ) : null}
           <p>{`Answer 0 for ${threadId}.`}</p>
           <textarea
             data-testid="composer-editor"
@@ -174,6 +181,7 @@ function createTestRegistry() {
     initialValues: [
       seed(primaryServerKeybindingsAtom, TEST_KEYBINDINGS),
       seed(environmentThreadShells.visibleThreadShellsAtom, ALL_THREADS),
+      seed(environmentThreadShells.quietThreadShellsAtom, ALL_THREADS),
       seed(environmentThreadShells.liveNavigationThreadShellsAtom, ALL_THREADS),
       ...ALL_THREADS.map((thread) =>
         seed(
@@ -199,10 +207,10 @@ function createTestRegistry() {
 }
 
 /** Visits A, B and C in turn, then focuses C's composer. */
-async function renderAfterVisitingThreeThreads() {
+async function renderAfterVisitingThreeThreads({ withPicker = false } = {}) {
   const onStash = vi.fn();
   const registry = createTestRegistry();
-  const router = createTestRouter(onStash);
+  const router = createTestRouter(onStash, withPicker);
   await router.load();
   await using stack = new AsyncDisposableStack();
   stack.defer(() => registry.dispose());
@@ -350,4 +358,22 @@ it("returns to the starting thread on two taps before the first switch resolves"
 
   await vi.waitFor(() => expect(paths).toEqual([pathOf(threadB), pathOf(threadC)]));
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(pathOf(threadC)));
+});
+
+it("clears pointer highlights on leave and keeps the current thread marked", async () => {
+  const { app } = await renderAfterVisitingThreeThreads({ withPicker: true });
+  await using _app = app;
+  await userEvent.keyboard("{Control>}{Tab}{/Control}");
+  const search = page.getByRole("combobox", { name: "Search threads" });
+  const row = page.getByRole("option").nth(1);
+  await expect.element(search).toBeVisible();
+  await userEvent.hover(row);
+  await expect.element(row).toHaveAttribute("data-highlighted");
+  const hoverColor = getComputedStyle(row.element()).backgroundColor;
+  await userEvent.hover(search);
+  await expect.element(row).not.toHaveAttribute("data-highlighted");
+  expect(getComputedStyle(row.element()).backgroundColor).not.toBe(hoverColor);
+  expect(page.getByText("Thread thread-c").element().closest('[aria-current="true"]')).toBeTruthy();
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
 });

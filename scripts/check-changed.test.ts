@@ -304,6 +304,7 @@ it.each(["exec"])("reports a failing %s step with its output", (step) => {
     "install",
     "--lockfile-only",
     "--ignore-scripts",
+    "--prefer-offline",
   ]);
   expect(install?.cwd).not.toBe(project.root);
   expect(result.stdout + result.stderr).toContain(`fixture stdout: ${step}`);
@@ -423,6 +424,20 @@ it("--format rebuilds the check plan after formatting so concurrent edits are ch
     .calls()
     .find(({ args }) => args[0] === "fmt" && args.includes("--check"));
   expect(checkFmtCall?.args).toContain(added);
+});
+
+it("scopes checks for the Spotlight marker but retains full checks for other ignore edits", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  const marker = "node_modules/\nrecords/\n/.metadata_never_index\n";
+  project.write(".gitignore", marker);
+  const narrow = project.run("", ["--compact"]);
+  expect(narrow.status, narrow.stdout + narrow.stderr).toBe(0);
+  expect(narrow.stdout + narrow.stderr).not.toContain("Runs everything: .gitignore");
+  project.write(".gitignore", marker + "dist/\n");
+  const full = project.run("", ["--compact"]);
+  expect(full.status, full.stdout + full.stderr).toBe(0);
+  expect(full.stdout + full.stderr).toContain("Runs everything: .gitignore");
 });
 
 it("reports which input category changed when files mutate during a passing run", () => {

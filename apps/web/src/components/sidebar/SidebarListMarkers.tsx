@@ -10,7 +10,7 @@ import {
 } from "../Sidebar.logic";
 import { SIDEBAR_SORTABLE_DRAG_DISABLED } from "./SidebarThreadRow";
 
-function SortableSidebarMarker(props: {
+export function SortableSidebarMarker(props: {
   marker: SidebarListMarker;
   className?: string;
   children?: ReactNode;
@@ -128,47 +128,32 @@ export function SidebarSectionHeader(props: {
       "settled-header": "settled",
     } as const
   )[props.marker];
-  const plain = shelf === "working" || shelf === "pinned";
-  const dotClass = shelf === "snoozed" ? "bg-warning" : "bg-sidebar-muted-foreground/60";
-  const badgeClass =
-    shelf === "snoozed"
-      ? "bg-warning/15 text-warning-foreground"
-      : "bg-sidebar-foreground/10 text-sidebar-foreground/75";
+  const snoozed = shelf === "snoozed";
   return (
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className={cn(
-        "relative h-8",
-        (shelf === "snoozed" ||
-          (shelf === "settled" && (!props.toggle.expanded || !props.count))) &&
-          "mx-0.5 mb-1",
-        props.className,
-      )}
+      className={cn("relative h-8", snoozed && "mx-0.5 mb-1", props.className)}
     >
       <CollapsibleSectionHeader
         data-sidebar-row={`shelf:${shelf}`}
         onClick={props.toggle.onToggle}
         expanded={props.toggle.expanded}
         aria-current={props.toggle.containsCurrent ? "location" : undefined}
-        connected={shelf !== "snoozed" && props.count > 0}
-        variant={plain ? "plain" : "shelf"}
-        shelfTone={plain ? "neutral" : shelf}
+        variant={snoozed ? "shelf" : "plain"}
+        shelfTone={snoozed ? "snoozed" : "neutral"}
         tone={props.isDropTarget ? "accent" : props.dragging ? "emphasized" : "muted"}
         data-testid={`sidebar-${shelf}-shelf-toggle`}
-        leading={<span aria-hidden className={cn("size-2 shrink-0 rounded-full", dotClass)} />}
+        leading={
+          snoozed && <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
+        }
         accessory={
-          plain ? (
-            props.count
-          ) : (
-            <span
-              className={cn(
-                "rounded-full px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none",
-                badgeClass,
-              )}
-            >
+          snoozed ? (
+            <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-2xs font-semibold tabular-nums leading-none text-warning-foreground">
               {props.count}
             </span>
+          ) : (
+            props.count
           )
         }
       >

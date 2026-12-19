@@ -7,6 +7,7 @@ describe("LRUCache", () => {
     cache.set("a", "A", 10);
     cache.set("b", "B", 10);
     expect(cache.get("a")).toBe("A");
+    expect(cache.peek("b")).toBe("B");
 
     cache.set("c", "C", 10);
     expect(cache.get("a")).toBe("A");
@@ -23,5 +24,12 @@ describe("LRUCache", () => {
     expect(cache.get("a")).toBeNull();
     expect(cache.get("b")).toBe("B");
     expect(cache.get("c")).toBe("C");
+    cache.delete("c");
+    cache.delete("c");
+    cache.set("d", "D", 15);
+    expect(cache.peek("c")).toBeNull();
+    expect(cache.peek("b")).toBe("B");
+    cache.set("e", "E", 5);
+    expect(cache.peek("b")).toBeNull();
   });
 });

@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { serializeComposerFileLink } from "./composerTrigger.ts";
-import {
-  extractInlineCodeSpans,
-  extractMarkdownLinkHrefs,
-  resolveMarkdownFileLinkTarget,
-} from "./markdownLinks.ts";
+import { extractMarkdownLinkSources, resolveMarkdownFileLinkTarget } from "./markdownLinks.ts";
 
 import {
   INLINE_CODE_FILE_LINK_REGEX,
@@ -163,11 +159,18 @@ describe("parseMarkdownFileLink", () => {
   });
 });
 
-describe("extractInlineCodeSpans", () => {
+describe("extractMarkdownLinkSources", () => {
+  it("takes destinations from expanded directives but code spans from the original text", () => {
+    expect(extractMarkdownLinkSources("see `a.ts` [`hidden`](old)", "[file](new) `b.ts`")).toEqual({
+      hrefs: ["new"],
+      spans: ["a.ts"],
+    });
+  });
+
   it.each([["``./a/shared.ts`` and `./b/shared.ts`", ["./a/shared.ts", "./b/shared.ts"]]])(
     "matches complete backtick delimiter runs in %s",
     (markdown, spans) => {
-      expect(extractInlineCodeSpans(markdown)).toEqual(spans);
+      expect(extractMarkdownLinkSources(markdown).spans).toEqual(spans);
     },
   );
 
@@ -175,18 +178,16 @@ describe("extractInlineCodeSpans", () => {
     ["~~~\n`./a/shared.ts`\n~~~\n`./b/shared.ts`", ["./b/shared.ts"]],
     ["[^`src/a/index.ts`]: ***\n`src/b/index.ts`", ["src/b/index.ts"]],
   ])("skips code spans inside code blocks in %j", (markdown, spans) => {
-    expect(extractInlineCodeSpans(markdown)).toEqual(spans);
+    expect(extractMarkdownLinkSources(markdown).spans).toEqual(spans);
   });
 
   it.each([
     ["[`./a/shared.ts`](https://x.dev) `./b/shared.ts`", ["./b/shared.ts"]],
     ["![[`./a/shared.ts`](y) `./c.ts`](i.png) `./b/shared.ts`", ["./b/shared.ts"]],
   ])("skips code spans inside link and image labels in %j", (markdown, spans) => {
-    expect(extractInlineCodeSpans(markdown)).toEqual(spans);
+    expect(extractMarkdownLinkSources(markdown).spans).toEqual(spans);
   });
-});
 
-describe("extractMarkdownLinkHrefs", () => {
   it.each([
     ["[a\n***\nb](src/a.ts) [a.ts](lib/a.ts)", ["lib/a.ts"]],
     ["[a [b](x) [c \\[d](y) [e\\]](z)", ["x", "y", "z"]],
@@ -196,14 +197,14 @@ describe("extractMarkdownLinkHrefs", () => {
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
     ["[a](</tmp/one/a.ts >) [b]( /tmp/two/b.ts )", ["/tmp/one/a.ts ", "/tmp/two/b.ts"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
-    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+    expect(extractMarkdownLinkSources(markdown).hrefs).toEqual(hrefs);
   });
 
   it.each([
     ["```md\n- [Setup](./a/README.md)\n```\n\nSee [README.md](./b/README.md)", ["./b/README.md"]],
     ["Write `[Setup](./a/README.md)` as [README.md](./b/README.md)", ["./b/README.md"]],
   ])("skips links inside code in %s", (markdown, hrefs) => {
-    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+    expect(extractMarkdownLinkSources(markdown).hrefs).toEqual(hrefs);
   });
 
   it.each([
@@ -212,7 +213,7 @@ describe("extractMarkdownLinkHrefs", () => {
       ["/x/app/(a)/page.tsx", "/x/app/(b)/page.tsx"],
     ],
   ])("keeps balanced parentheses in a destination like the parser: %s", (markdown, hrefs) => {
-    expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
+    expect(extractMarkdownLinkSources(markdown).hrefs).toEqual(hrefs);
   });
 });
 

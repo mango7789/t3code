@@ -658,8 +658,7 @@ describe("planComposerTurn", () => {
   const base = {
     messageText: "hello",
     sendQueuesBehindSetup: false,
-    isServerThread: false,
-    activeMessageCount: 0,
+    hasThreadMessages: false,
     sendEnvMode: "worktree" as const,
     worktreePath: null,
     activeThreadBranch: "main",
@@ -721,8 +720,7 @@ describe("planComposerTurn", () => {
   it("queues behind a running turn only when asked to", () => {
     const running = {
       ...base,
-      isServerThread: true,
-      activeMessageCount: 3,
+      hasThreadMessages: true,
       phase: "running" as const,
     };
     expect(planComposerTurn({ ...running, dispatchMode: "queue" }).shouldQueueBehindActiveRun).toBe(
@@ -945,6 +943,21 @@ describe("deriveAvailableRevertTurnCounts", () => {
     const available = deriveAvailableRevertTurnCounts(
       projection({ providerSessionId: ProviderSessionId.make("session") }),
     );
+    expect([...available.values()].toSorted()).toEqual([0, 1, 3]);
+  });
+
+  it("uses an attempt's direct link only when no turn links back", () => {
+    const state = projection({ providerSessionId: ProviderSessionId.make("session") });
+    const available = deriveAvailableRevertTurnCounts({
+      ...state,
+      attempts: state.attempts.map((attempt, index) => ({
+        ...attempt,
+        providerTurnId: state.providerTurns[index]?.id ?? null,
+      })),
+      providerTurns: state.providerTurns.map((turn, index) =>
+        index === 0 ? { ...turn, runAttemptId: null } : turn,
+      ),
+    });
     expect([...available.values()].toSorted()).toEqual([0, 1, 3]);
   });
 });

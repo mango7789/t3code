@@ -99,6 +99,7 @@ export function createPreviewSessionSyncAtom<EList = unknown, EEvents = unknown>
         eventsVersion += 1;
         applyLatestEvent(result);
       });
+      get.mount(previewStateAtom(threadKey));
       get.mount(sessionsAtom);
       get.mount(eventsAtom);
       queueMicrotask(() => {

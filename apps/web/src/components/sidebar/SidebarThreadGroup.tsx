@@ -237,6 +237,7 @@ export function useSidebarOutlines(input: {
 
 export function SidebarThreadGroup(props: {
   outline: Outline;
+  workingParent?: string | undefined;
   canEdit: boolean;
   canSettle: boolean;
   canPin: boolean;
@@ -379,7 +380,13 @@ export function SidebarThreadGroup(props: {
       <button
         type="button"
         data-sidebar-row={id}
-        data-sidebar-parent={section === "active" ? "shelf:completed" : `shelf:${section}`}
+        data-sidebar-parent={
+          section === "working" && props.workingParent
+            ? props.workingParent
+            : section === "active"
+              ? "shelf:completed"
+              : `shelf:${section}`
+        }
         aria-expanded={!collapsed}
         aria-current={active && collapsed ? "location" : undefined}
         onClick={props.onToggle}

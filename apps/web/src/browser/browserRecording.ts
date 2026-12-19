@@ -155,11 +155,6 @@ interface ActiveRecording {
   lifecycle: BrowserRecordingLifecycle;
 }
 
-export interface ActiveBrowserRecordingTarget {
-  readonly runtimeTabId: string;
-  readonly serverTabId: string;
-}
-
 interface ActiveBrowserRecordingIndex {
   readonly tabIds: ReadonlySet<string>;
 }
@@ -228,40 +223,20 @@ const publishActiveRecordingTabIds = (): void => {
 const BROWSER_RECORDING_STARTUP_SETTLE_TIMEOUT_MS = 5_000;
 const BROWSER_RECORDING_PAINT_SETTLE_TIMEOUT_MS = 250;
 
-export function readActiveBrowserRecordingTabIds(threadRef?: ScopedThreadRef): ReadonlySet<string> {
-  const tabIds = new Set<string>();
-  for (const recording of activeRecordings.values()) {
-    if (
-      threadRef === undefined ||
-      (recording.threadRef?.environmentId === threadRef.environmentId &&
-        recording.threadRef.threadId === threadRef.threadId)
-    ) {
-      tabIds.add(recording.tabId);
-    }
-  }
-  return tabIds;
-}
-
-export function readActiveBrowserRecordingTargets(
-  threadRef: ScopedThreadRef,
-): ReadonlyArray<ActiveBrowserRecordingTarget> {
-  return Array.from(activeRecordings.values()).flatMap((recording) =>
-    recording.threadRef?.environmentId === threadRef.environmentId &&
-    recording.threadRef.threadId === threadRef.threadId
-      ? [{ runtimeTabId: recording.tabId, serverTabId: recording.serverTabId }]
-      : [],
-  );
-}
-
 export function findActiveBrowserRecordingRuntimeTabId(
   threadRef: ScopedThreadRef,
   serverTabId: string,
 ): string | null {
-  return (
-    readActiveBrowserRecordingTargets(threadRef).find(
-      (recording) => recording.serverTabId === serverTabId,
-    )?.runtimeTabId ?? null
-  );
+  for (const recording of activeRecordings.values()) {
+    if (
+      recording.serverTabId === serverTabId &&
+      recording.threadRef?.environmentId === threadRef.environmentId &&
+      recording.threadRef.threadId === threadRef.threadId
+    ) {
+      return recording.tabId;
+    }
+  }
+  return null;
 }
 
 const preferredMimeTypes = [

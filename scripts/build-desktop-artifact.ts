@@ -12,6 +12,7 @@ import {
   extractAll,
   extractFile,
   getRawHeader,
+  listPackage,
   statFile,
   type DirectoryRecord,
 } from "@electron/asar";
@@ -1003,6 +1004,10 @@ export const STAGE_INSTALL_ARGS = ["install", "--prod"] as const;
 export const DESKTOP_ELECTRON_LANGUAGES = ["en-US"] as const;
 const MAC_CLIENT_UNPACK = "apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}";
 
+// Pyright reads these stubs from disk. Keep them beside the worker without re-archiving
+// thousands of unchanged files every time a local build replaces the UI.
+const MAC_TYPESHED = "node_modules/pyright/dist/typeshed-fallback";
+
 export const DESKTOP_FILE_EXCLUSIONS = [
   "!patches/**/*",
   // Cursor walks from argv[1] to platform assets; helpers and native addons need real paths outside ASAR.
@@ -1154,7 +1159,8 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   "hyprland-capture/t3-hyprland-snap-shot",
   "browser-secret/t3-browser-secret",
 ] as const;
-export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
+const MAC_EXTRA_RESOURCES = [
+  { from: MAC_TYPESHED, to: `app.asar.unpacked/${MAC_TYPESHED}` },
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
 
@@ -2322,6 +2328,12 @@ export const copyDirectoryPreservingSymlinks = Effect.fn("copyDirectoryPreservin
   },
 );
 
+function containsAsarLinks(directory: DirectoryRecord): boolean {
+  return Object.values(directory.files).some(
+    (entry) => "link" in entry || ("files" in entry && containsAsarLinks(entry)),
+  );
+}
+
 export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBundleIsSelfContained")(
   function* (input: { readonly asarPath: string; readonly verbose: boolean }) {
     // A PR preview's bundle is untrusted and this job may hold signing secrets, so never run it.
@@ -2337,17 +2349,23 @@ export const verifyPackagedBundleIsSelfContained = Effect.fn("verifyPackagedBund
     const probeRoot = yield* fs.makeTempDirectoryScoped({
       prefix: "t3code-bundle-selfcheck-",
     });
-    const extractedApp = path.join(probeRoot, "extracted");
     const probeApp = path.join(probeRoot, "app");
-    yield* Effect.try({
-      try: () => extractAll(input.asarPath, extractedApp),
+    // Only archives with links need a second tree to isolate junctions and check their targets.
+    const extractedApp = yield* Effect.try({
+      try: () => {
+        const dir = containsAsarLinks(getRawHeader(input.asarPath).header)
+          ? path.join(probeRoot, "extracted")
+          : probeApp;
+        extractAll(input.asarPath, dir);
+        return dir;
+      },
       catch: (cause) =>
         new BundleNotSelfContainedError({
           exitCode: -1,
           output: `Could not extract ${input.asarPath} for the bundle self-containment check: ${String(cause)}`,
         }),
     });
-    yield* copyDirectoryPreservingSymlinks(extractedApp, probeApp);
+    if (extractedApp !== probeApp) yield* copyDirectoryPreservingSymlinks(extractedApp, probeApp);
 
     // Ancestor node_modules could satisfy missing packaged dependencies and hide a broken stage.
     for (const candidate of ancestorNodeModulesPaths(probeApp, path.sep)) {
@@ -2945,7 +2963,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     files: [
       ...DESKTOP_FILE_EXCLUSIONS,
       ...(platform === "mac"
-        ? resolveMacFileExclusions(arch)
+        ? [...resolveMacFileExclusions(arch), `!**/${MAC_TYPESHED}/**/*`]
         : platform === "linux"
           ? LINUX_FILE_EXCLUSIONS
           : []),
@@ -2975,7 +2993,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ),
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
-      ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" ? MAC_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -3759,6 +3777,10 @@ export const validateMacPackagedPayload = Effect.fn("desktopArtifact.validateMac
     }
     for (const asarPath of asarPaths) {
       yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose ?? false });
+      const unpacked = asarPath + ".unpacked";
+      if (yield* fs.exists(path.join(unpacked, "node_modules/pyright"))) {
+        yield* fs.stat(path.join(unpacked, MAC_TYPESHED, "stdlib/builtins.pyi"));
+      }
     }
     yield* Effect.log(
       `[desktop-artifact] Validated macOS payload (${String(asarPaths.length)} app bundle(s)).`,
@@ -3904,6 +3926,33 @@ export const validateLinuxPackagedPayload = Effect.fn(
   );
 });
 
+// Hash in parallel but feed each aggregate in path order. Only git's input
+// list may include removed files. A missing build output must invalidate reuse.
+const localFileDigests = Effect.fn("localFileDigests")(function* (
+  root: string,
+  files: readonly string[],
+  kind: "source" | "output",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* Effect.forEach(
+    files,
+    (file) =>
+      Effect.gen(function* () {
+        const source = path.join(root, file);
+        if (kind === "output" && (yield* fs.stat(source)).type !== "File") return null;
+        const bytes = yield* fs.readFile(source).pipe(
+          Effect.catchIf(
+            (error) => kind === "source" && error.reason._tag === "NotFound",
+            () => Effect.succeed(null),
+          ),
+        );
+        return bytes && { file, digest: NodeCrypto.createHash("sha256").update(bytes).digest() };
+      }),
+    { concurrency: 4 },
+  );
+});
+
 const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
   root: string,
   version: string,
@@ -3926,7 +3975,13 @@ const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
         "packages",
         "scripts",
         "patches",
+        "third-party-licenses",
         ":(top,glob)*",
+        ":(exclude)apps/web/test",
+        ":(exclude)apps/server/testkit",
+        ":(exclude)apps/server/benchmarks",
+        ":(exclude)scripts/scenarios",
+        ":(exclude)scripts/metrics",
       ],
       { cwd: root },
     ),
@@ -3939,6 +3994,9 @@ const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
         ![
           "T3CODE_DESKTOP_OUTPUT_DIR",
           "T3CODE_DESKTOP_LOCAL_BASE",
+          // Staging reads the helper independently. Shell reuse checks its bytes below.
+          "T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH",
+          "T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING",
           "T3CODE_THREAD_ID",
           "T3CODE_DESKTOP_HOST_SCOPE",
           "T3CODE_CLI_PATH",
@@ -3957,33 +4015,36 @@ const localBundleFingerprint = Effect.fn("localBundleFingerprint")(function* (
       if (name.startsWith(".env")) files.add(path.join(directory, name));
     }
   }
-  for (const file of [...files].sort()) {
-    if (file.endsWith(".md") && !file.includes("/")) continue;
-    if (/\.(test|spec|story)\.[cm]?[jt]sx?$/.test(file)) continue;
-    if (
-      /^scripts\/(mobile-native-client|mobile-showcase|check-changed|migrate-dev-db)\.ts$/.test(
+  const candidates = [...files]
+    .sort()
+    .filter(
+      (file) =>
+        !(file.endsWith(".md") && !file.includes("/")) &&
+        !/\.(test|testkit|spec|story)\.[cm]?[jt]sx?$/.test(file) &&
+        !/^scripts\/(mobile-native-client|mobile-showcase|check-changed|migrate-dev-db)\.ts$/.test(
+          file,
+        ),
+    );
+  const digests = yield* localFileDigests(root, candidates, "source");
+  for (const entry of digests) {
+    if (!entry) continue;
+    const { file, digest } = entry;
+    // The web build emits the combined license manifest, including notices for server and desktop.
+    const webOnly =
+      /^apps\/web\/(?:src\/|public\/|vite\/|vite\.config\.ts$|(?:index|epub-preview)\.html$)/.test(
         file,
-      )
-    )
-      continue;
-    const source = path.join(root, file);
-    if (!(yield* fs.exists(source))) continue;
-    const hash =
-      file.startsWith("apps/web/src/") || file.startsWith("apps/web/public/")
-        ? web
-        : file.startsWith("apps/server/src/")
-          ? server
-          : file.startsWith("apps/desktop/src/")
-            ? desktop
-            : native;
-    hash
-      .update(file)
-      .update("\0")
-      .update(
-        NodeCrypto.createHash("sha256")
-          .update(yield* fs.readFile(source))
-          .digest(),
-      );
+      ) ||
+      file === "scripts/lib/third-party-licenses.ts" ||
+      file === "third-party-licenses.config.json" ||
+      file.startsWith("third-party-licenses/");
+    const hash = webOnly
+      ? web
+      : file.startsWith("apps/server/src/")
+        ? server
+        : file.startsWith("apps/desktop/src/")
+          ? desktop
+          : native;
+    hash.update(file).update("\0").update(digest);
   }
   return {
     native: native.digest("hex"),
@@ -3997,30 +4058,105 @@ const localOutputHash = Effect.fn("localOutputHash")(function* (root: string, sk
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const hash = NodeCrypto.createHash("sha256");
-  for (const file of [...(yield* fs.readDirectory(root, { recursive: true }))].sort()) {
-    // Finder rewrites directory metadata independently of the build.
-    if (path.basename(file) === ".DS_Store" || (skipClient && file.startsWith("client/"))) continue;
-    const source = path.join(root, file);
-    if ((yield* fs.stat(source)).type !== "File") continue;
-    hash
-      .update(file)
-      .update("\0")
-      .update(
-        NodeCrypto.createHash("sha256")
-          .update(yield* fs.readFile(source))
-          .digest(),
-      );
+  const files = [...(yield* fs.readDirectory(root, { recursive: true }))].sort();
+  const digests = yield* localFileDigests(
+    root,
+    files.filter(
+      (file) => path.basename(file) !== ".DS_Store" && !(skipClient && file.startsWith("client/")),
+    ),
+    "output",
+  );
+  for (const entry of digests) {
+    if (entry) hash.update(entry.file).update("\0").update(entry.digest);
   }
   return hash.digest("hex");
 });
 
-// Only swap_local_app supplies a verified local base. Rebuild the archive from a
-// clean client tree so renamed chunks and deleted public assets cannot survive.
+const prepareBundledClient = Effect.fn("desktopArtifact.prepareBundledClient")(function* (
+  client: string,
+  brand: WebAssetBrand,
+) {
+  yield* applyWebBrandAssets(brand, client);
+  yield* validateBundledClientAssets(client);
+});
+
+const localClientDir = "apps/server/dist/client";
+const localDesktopDir = "apps/desktop/dist-electron";
+
+// extractAll reads the entire archive into memory, including both bundles we're replacing.
+export const stageLocalShell = Effect.fn("desktopArtifact.stageLocalShell")(function* (
+  source: string,
+  tree: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const packError = (cause: unknown) =>
+    new DesktopBuildArtifactCopyError({ from: source, to: tree, cause });
+  const plan = yield* Effect.try({
+    try: () => {
+      const directories = [tree];
+      const files: { name: string; executable: boolean; unpacked: boolean }[] = [];
+      const unpacked: string[] = [];
+      for (const entry of listPackage(source, { isPack: false })) {
+        const name = entry.slice(1);
+        if (
+          name === "package.json" ||
+          name === localClientDir ||
+          name.startsWith(localClientDir + "/") ||
+          name === localDesktopDir ||
+          name.startsWith(localDesktopDir + "/")
+        )
+          continue;
+        const record = statFile(source, name, false);
+        if ("link" in record) return null;
+        if ("files" in record) directories.push(path.join(tree, name));
+        else {
+          files.push({ name, executable: record.executable, unpacked: record.unpacked });
+          if (record.unpacked) unpacked.push(name);
+        }
+      }
+      return { directories, files, unpacked };
+    },
+    catch: packError,
+  });
+  if (!plan) return null;
+  for (const directory of plan.directories) yield* fs.makeDirectory(directory);
+  yield* Effect.forEach(
+    plan.files,
+    ({ name, executable, unpacked }) =>
+      Effect.gen(function* () {
+        const dest = path.join(tree, name);
+        // Native helpers already live outside the archive. Copy them without
+        // allocating their entire binaries in Node or dropping executable bits.
+        if (unpacked) return yield* fs.copyFile(path.join(source + ".unpacked", name), dest);
+        const data = yield* Effect.try({
+          try: () => extractFile(source, name, false),
+          catch: packError,
+        });
+        yield* fs.writeFile(dest, data);
+        if (executable) yield* fs.chmod(dest, 0o755);
+      }),
+    { concurrency: 8, discard: true },
+  );
+  return plan.unpacked;
+});
+
+// The local macOS repack always targets fresh directories. Clones let branding
+// edit the staged assets without writing through to the build cache.
+const cloneLocalTree = (source: string, destination: string) =>
+  runCommand(ChildProcess.make("cp", ["-cR", source, destination]), {
+    label: "Clone " + source,
+    verbose: false,
+  });
+
+// Only swap_local_app supplies a verified local base.
 const repackLocalClient = Effect.fn("desktopArtifact.repackLocalClient")(function* (input: {
   base: string;
   shellKey: string;
   commitHash: string;
-  client: string;
+  webDist: string;
+  brand: WebAssetBrand;
+  desktop: string;
   stageRoot: string;
   product: string;
 }) {
@@ -4041,28 +4177,20 @@ const repackLocalClient = Effect.fn("desktopArtifact.repackLocalClient")(functio
   const dist = path.join(input.stageRoot, "fast-dist");
   const out = path.join(dist, "mac-arm64");
   const app = path.join(out, input.product + ".app");
-  const client = "apps/server/dist/client";
-  yield* fs.makeDirectory(out, { recursive: true });
-  yield* runCommand(ChildProcess.make("cp", ["-cR", input.base, app]), {
-    label: "Clone verified local app",
-    verbose: false,
-  });
-  const dest = path.join(app, archive);
-  const unpacked = yield* Effect.try({
-    try: () => {
-      extractAll(source, tree);
-      return collectUnpackedAsarFiles(getRawHeader(source).header).filter(
-        (name) => !name.startsWith(client + "/"),
-      );
-    },
-    catch: packError,
-  });
+  const client = localClientDir;
+  const unpacked = yield* stageLocalShell(source, tree);
+  if (!unpacked) return false;
   const nativeDirs = [
     ...new Set(unpacked.map((name) => name.match(/^node_modules\/(?:@[^/]+\/)?[^/]+/)?.[0])),
   ];
   if (!nativeDirs.length || nativeDirs.includes(undefined)) return false;
-  yield* fs.remove(path.join(tree, client), { recursive: true });
-  yield* fs.copy(input.client, path.join(tree, client));
+  yield* fs.makeDirectory(out, { recursive: true });
+  yield* cloneLocalTree(input.base, app);
+  const dest = path.join(app, archive);
+  const stagedClient = path.join(tree, client);
+  yield* cloneLocalTree(input.webDist, stagedClient);
+  yield* prepareBundledClient(stagedClient, input.brand);
+  yield* cloneLocalTree(input.desktop, path.join(tree, localDesktopDir));
   yield* fs.writeFileString(
     path.join(tree, "package.json"),
     yield* encodeJsonString({
@@ -4224,39 +4352,44 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     Effect.orElseSucceed(() => null),
   );
   const inputs = local ? yield* fingerprint : null;
-  const outputKey = Effect.gen(function* () {
-    return [
-      inputs?.native,
-      inputs?.desktop,
-      yield* localOutputHash(distDirs.desktopDist),
-      inputs?.server,
-      yield* localOutputHash(distDirs.serverDist, true),
-      inputs?.web,
-      yield* localOutputHash(webDist),
-    ];
-  });
-  const mode = inputs
+  const targets = ["desktop", "server", "web"] as const;
+  const outputs = {
+    desktop: localOutputHash(distDirs.desktopDist),
+    server: localOutputHash(distDirs.serverDist, true),
+    web: localOutputHash(webDist),
+  };
+  const changedTargets = inputs
     ? yield* Effect.gen(function* () {
         const saved = (yield* fs.readFileString(cacheFile)).split("\n");
-        const current = yield* outputKey;
-        // Each source digest is paired with its output digest. Shared inputs invalidate all three.
-        if (saved.length !== current.length || saved[0] !== current[0]) return "full";
-        const changed = (["desktop", "server", "web"] as const).filter(
-          (_, index) =>
-            saved[1 + 2 * index] !== current[1 + 2 * index] ||
-            saved[2 + 2 * index] !== current[2 + 2 * index],
-        );
-        return changed.length === 0 ? "reuse" : changed.length === 1 ? changed[0]! : "full";
-      }).pipe(Effect.orElseSucceed(() => "full" as const))
-    : "full";
+        if (saved.length !== 1 + 2 * targets.length || saved[0] !== inputs.native) {
+          yield* Effect.log("[desktop-artifact] Local cache invalidated by shared build inputs.");
+          return targets;
+        }
+        const changed: LocalTarget[] = [];
+        for (const [index, target] of targets.entries()) {
+          if (saved[1 + 2 * index] !== inputs[target]) {
+            changed.push(target);
+          } else if (saved[2 + 2 * index] !== (yield* outputs[target])) {
+            yield* Effect.log(
+              `[desktop-artifact] Local ${target} output changed since last build.`,
+            );
+            changed.push(target);
+          }
+        }
+        return changed;
+      }).pipe(Effect.orElseSucceed(() => targets))
+    : targets;
 
   if (!options.skipBuild) {
-    if (mode === "full") {
+    if (changedTargets.length === targets.length) {
       yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
       yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose);
-    } else if (mode !== "reuse") {
-      yield* Effect.log(`[desktop-artifact] Building only ${mode}...`);
-      yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose, mode);
+    } else if (changedTargets.length > 0) {
+      // Cache order is desktop/server/web. Build in dependency order so the CLI stages the new web client.
+      for (const target of changedTargets.toReversed()) {
+        yield* Effect.log(`[desktop-artifact] Building ${target}...`);
+        yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose, target);
+      }
     } else {
       yield* Effect.log("[desktop-artifact] Reusing desktop/server/web artifacts.");
     }
@@ -4334,16 +4467,92 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   }
 
   const webAssetBrand = resolveDesktopWebAssetBrand(appVersion);
-  if (!inputs) yield* applyWebBrandAssets(webAssetBrand, "apps/server/dist/client");
-  yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
-  yield* validateBundledClientAssets(path.dirname(bundledClientEntry));
-
-  yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
-  if (options.platform !== "win") {
-    yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
+  if (!inputs) {
+    yield* prepareBundledClient(clientDir, webAssetBrand);
+    yield* Effect.log(`[desktop-artifact] Applied ${webAssetBrand} web client branding.`);
   }
 
+  yield* fs.makeDirectory(path.join(stageAppDir, "apps/desktop"), { recursive: true });
   yield* Effect.log("[desktop-artifact] Staging release app...");
+  if (options.platform !== "win") {
+    yield* fs.makeDirectory(path.join(stageAppDir, "apps/server"), { recursive: true });
+    const staged = path.join(stageAppDir, "apps/server/dist");
+    if (inputs) {
+      yield* fs.makeDirectory(staged, { recursive: true });
+      const built = changedTargets.length > 0 ? yield* Effect.all(outputs) : undefined;
+      if (built) {
+        const keys = [
+          inputs.native,
+          ...targets.flatMap((target) => [inputs[target], built[target]]),
+        ];
+        const after = yield* fingerprint;
+        if (
+          after?.native === inputs.native &&
+          targets.every((target) => after[target] === inputs[target])
+        ) {
+          yield* Effect.gen(function* () {
+            yield* fs.makeDirectory(cacheDir, { recursive: true });
+            yield* fs.writeFileString(cacheFile, keys.join("\n"));
+          }).pipe(Effect.catch(() => Effect.logWarning("Could not save local build cache")));
+        }
+      }
+      if (localBase) {
+        // Both UI trees are replaced. Reuse the native shell and prepared bytecode
+        // only when the server, its cache generator and all packaging inputs match.
+        const hash = NodeCrypto.createHash("sha256").update(
+          [inputs.native, inputs.server, built?.server ?? (yield* outputs.server)].join("\n"),
+        );
+        hash.update(yield* fs.readFile(path.join(distDirs.desktopDist, "serverCompileCache.cjs")));
+        hash.update(
+          yield* fs.readFile(
+            path.join(
+              repoRoot,
+              "native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor",
+            ),
+          ),
+        );
+        hash.update(
+          yield* fs.readFile(yield* Config.String("T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH")),
+        );
+        shellKey = hash.digest("hex");
+        if (!changedTargets.includes("server")) {
+          const reused = yield* repackLocalClient({
+            base: localBase,
+            shellKey,
+            desktop: distDirs.desktopDist,
+            webDist,
+            brand: webAssetBrand,
+            stageRoot,
+            commitHash,
+            product: resolveDesktopProductName(appVersion, options.platform),
+          }).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Local repack failed", error).pipe(Effect.as(false)),
+            ),
+          );
+          if (reused) {
+            yield* copyDesktopBuildArtifacts(
+              path.join(stageRoot, "fast-dist"),
+              options.outputDir,
+              "move",
+            );
+            yield* Effect.log("[desktop-artifact] Repacked client using verified local app.");
+            return;
+          }
+          yield* Effect.log("[desktop-artifact] Falling back to full packaging.");
+        }
+      }
+      const stagedClient = path.join(staged, "client");
+      yield* fs.copy(webDist, stagedClient);
+      yield* prepareBundledClient(stagedClient, webAssetBrand);
+      for (const entry of yield* fs.readDirectory(distDirs.serverDist)) {
+        if (entry !== "client")
+          yield* fs.copy(path.join(distDirs.serverDist, entry), path.join(staged, entry));
+      }
+    } else {
+      yield* fs.copy(distDirs.serverDist, staged);
+    }
+  }
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
   yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
   if (options.platform === "linux") {
@@ -4362,76 +4571,6 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       resolveDesktopUpdateChannel(appVersion),
       options.verbose,
     );
-  }
-  if (options.platform !== "win") {
-    const staged = path.join(stageAppDir, "apps/server/dist");
-    if (inputs) {
-      yield* fs.makeDirectory(staged, { recursive: true });
-      for (const entry of yield* fs.readDirectory(distDirs.serverDist)) {
-        if (entry !== "client")
-          yield* fs.copy(path.join(distDirs.serverDist, entry), path.join(staged, entry));
-      }
-      const client = path.join(staged, "client");
-      yield* fs.copy(webDist, client);
-      yield* applyWebBrandAssets(webAssetBrand, client);
-      yield* validateBundledClientAssets(client);
-      const keys = yield* outputKey;
-      if (mode !== "reuse") {
-        const after = yield* fingerprint;
-        if (
-          after?.native === inputs.native &&
-          after.web === inputs.web &&
-          after.server === inputs.server &&
-          after.desktop === inputs.desktop
-        ) {
-          yield* Effect.gen(function* () {
-            yield* fs.makeDirectory(cacheDir, { recursive: true });
-            yield* fs.writeFileString(cacheFile, keys.join("\n"));
-          }).pipe(Effect.catch(() => Effect.logWarning("Could not save local build cache")));
-        }
-      }
-      if (localBase) {
-        const hash = NodeCrypto.createHash("sha256").update(keys.slice(0, 5).join("\n"));
-        hash.update(
-          yield* fs.readFile(
-            path.join(
-              repoRoot,
-              "native/resource-monitor/target/aarch64-apple-darwin/release/t3-resource-monitor",
-            ),
-          ),
-        );
-        hash.update(
-          yield* fs.readFile(yield* Config.String("T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH")),
-        );
-        shellKey = hash.digest("hex");
-        if (mode === "web" || mode === "reuse") {
-          const reused = yield* repackLocalClient({
-            base: localBase,
-            shellKey,
-            client,
-            stageRoot,
-            commitHash,
-            product: resolveDesktopProductName(appVersion, options.platform),
-          }).pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Local repack failed", error).pipe(Effect.as(false)),
-            ),
-          );
-          if (reused) {
-            yield* copyDesktopBuildArtifacts(
-              path.join(stageRoot, "fast-dist"),
-              options.outputDir,
-              true,
-            );
-            yield* Effect.log("[desktop-artifact] Repacked client using verified local app.");
-            return;
-          }
-          yield* Effect.log("[desktop-artifact] Falling back to full packaging.");
-        }
-      }
-    } else {
-      yield* fs.copy(distDirs.serverDist, staged);
-    }
   }
   yield* stageResourceMonitor({
     repoRoot,
@@ -4754,7 +4893,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const copiedArtifacts = yield* copyDesktopBuildArtifacts(
     stageDistDir,
     options.outputDir,
-    options.target === "dir",
+    options.target !== "dir" ? "skip" : local && !options.keepStage ? "move" : "copy",
   );
 
   if (copiedArtifacts.length === 0) {
@@ -4780,7 +4919,7 @@ const buildDesktopArtifact = Effect.fn("buildDesktopArtifact")(function* (
 export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(function* (
   stageDistDir: string,
   outputDir: string,
-  includeDirectories = false,
+  directories: "skip" | "copy" | "move" = "skip",
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -4791,7 +4930,7 @@ export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(
   for (const entry of stageEntries) {
     const from = path.join(stageDistDir, entry);
     const stat = yield* fs.stat(from).pipe(Effect.orElseSucceed(() => null));
-    if (!stat || (stat.type !== "File" && !(includeDirectories && stat.type === "Directory")))
+    if (!stat || (stat.type !== "File" && !(directories !== "skip" && stat.type === "Directory")))
       continue;
 
     const to = path.join(outputDir, entry);
@@ -4799,6 +4938,15 @@ export const copyDesktopBuildArtifacts = Effect.fn("copyDesktopBuildArtifacts")(
     // overwrite a directory with a file or a file with a directory, and only merges into
     // an existing directory, so a stale entry of either type must go first.
     yield* fs.remove(to, { recursive: true, force: true });
+    // The local stage is disposable. Cross-volume outputs still need a copy.
+    if (
+      directories === "move" &&
+      stat.type === "Directory" &&
+      (yield* Effect.isSuccess(fs.rename(from, to)))
+    ) {
+      copiedArtifacts.push(to);
+      continue;
+    }
     yield* Effect.tryPromise({
       try: () =>
         NodeFSP.cp(from, to, {

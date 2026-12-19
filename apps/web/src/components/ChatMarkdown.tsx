@@ -7,9 +7,8 @@ import {
   isMarkdownFileLinkLabel,
   isWindowsDrivePathHref,
   shouldRenderMarkdownImageAsFileLink,
-  extractInlineCodeSpans,
   encodeMarkdownLinkBoundaryWhitespace,
-  extractMarkdownLinkHrefs,
+  extractMarkdownLinkSources,
   inlineCodeFilePathCandidate,
   parseMarkdownSandboxFileLink,
   markdownImageSizeKey,
@@ -103,6 +102,7 @@ import { configuredHostedAppUrl } from "../hostedPairing";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
+  mayHaveFileLinks,
   renderCodexInlineDirectivesAsMarkdown,
 } from "../markdown/markdownText";
 import { renderSkillInlineMarkdownChildren } from "./chat/SkillInlineText";
@@ -162,6 +162,7 @@ import { isElectron } from "../env";
 import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
+import { LRUCache } from "../lib/lruCache";
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
@@ -311,7 +312,7 @@ export interface ChatMarkdownContextReference {
 
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<ServerProviderSkill> = [];
 const NO_EXTENSIONS: MarkdownExtensions = {};
-const shownStreamingIds = new Set<string>();
+const shownStreamingIds = new LRUCache<true>(4096, 1_000_000);
 
 const ARTIFACT_TEMPLATE_ICON_BY_KIND = {
   document: FileTextIcon,
@@ -540,21 +541,29 @@ function blockFileLinkSources(
   imageBaseDir: string | undefined,
   homeDirectory: string | undefined,
 ): BlockFileLinkSources {
-  const hrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
+  const sources = extractMarkdownLinkSources(text, renderCodexInlineDirectivesAsMarkdown(text));
+  const hrefs = sources.hrefs
     .filter((href) => !parseComposerContextHref(href))
     .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
     .map(normalizeMarkdownLinkHrefKey)
     .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory));
-  const spans = extractInlineCodeSpans(text).filter((span) =>
+  const spans = sources.spans.filter((span) =>
     resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory),
   );
   return { hrefs, spans };
 }
 
 // Links and code spans never cross blocks: a streamed reply rescans only its open last block.
-const MAX_CACHED_BLOCK_CHARS = 2_000_000;
-const finishedBlockFileLinkSources = new Map<string, BlockFileLinkSources>();
-let cachedBlockChars = 0;
+const finishedBlockFileLinkSources = new LRUCache<{
+  config: string;
+  sources: BlockFileLinkSources;
+}>(4096, 4_000_000);
+const EMPTY_LINK_KEY = "[[],[]]";
+const EMPTY_FILE_LINKS = {
+  markdownFileLinkMetaByHref: new Map<string, MarkdownFileLinkMeta>(),
+  inlineCodeFileLinkMetaByText: new Map<string, MarkdownFileLinkMeta>(),
+  fileLinkParentSuffixByPath: new Map<string, string>(),
+};
 
 function fileLinkSourcesKey(
   text: string,
@@ -564,6 +573,7 @@ function fileLinkSourcesKey(
   streamingBlocks: ReadonlyArray<string> | null,
 ): string {
   if (!streamingBlocks) {
+    if (!mayHaveFileLinks(text)) return EMPTY_LINK_KEY;
     const { hrefs, spans } = blockFileLinkSources(text, cwd, imageBaseDir, homeDirectory);
     return JSON.stringify([[...new Set(hrefs)], [...new Set(spans)]]);
   }
@@ -571,25 +581,31 @@ function fileLinkSourcesKey(
   const hrefs = new Set<string>();
   const spans = new Set<string>();
   const last = streamingBlocks.length - 1;
-  for (const [index, block] of streamingBlocks.entries()) {
-    // The last block still grows; caching each of its prefixes would only fill the cache.
-    const key = config + block;
-    let sources = index === last ? undefined : finishedBlockFileLinkSources.get(key);
-    if (!sources) {
-      sources = blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
-      if (index !== last) {
-        if (cachedBlockChars + key.length > MAX_CACHED_BLOCK_CHARS) {
-          finishedBlockFileLinkSources.clear();
-          cachedBlockChars = 0;
-        }
-        finishedBlockFileLinkSources.set(key, sources);
-        cachedBlockChars += key.length;
-      }
+  for (let index = 0; index < streamingBlocks.length; index++) {
+    const block = streamingBlocks[index]!;
+    if (!mayHaveFileLinks(block)) continue;
+    // Reuse the block's string hash. Only identical text in different directories
+    // needs a composite key, whose NUL separator can't occur in a plain key.
+    const cacheable = index !== last && !block.includes("\0");
+    let key = block;
+    let cached = cacheable ? finishedBlockFileLinkSources.peek(block) : null;
+    if (cached && cached.config !== config) {
+      key = config + block;
+      cached = finishedBlockFileLinkSources.peek(key);
+    }
+    const sources =
+      cached?.sources ?? blockFileLinkSources(block, cwd, imageBaseDir, homeDirectory);
+    if (cacheable && !cached) {
+      finishedBlockFileLinkSources.set(
+        key,
+        { config, sources },
+        (config.length + block.length) * 2,
+      );
     }
     for (const href of sources.hrefs) hrefs.add(href);
     for (const span of sources.spans) spans.add(span);
   }
-  return JSON.stringify([[...hrefs], [...spans]]);
+  return hrefs.size || spans.size ? JSON.stringify([[...hrefs], [...spans]]) : EMPTY_LINK_KEY;
 }
 
 function resolveFileLinkSources(
@@ -599,6 +615,7 @@ function resolveFileLinkSources(
   agentReply: boolean,
   homeDirectory: string | undefined,
 ) {
+  if (key === EMPTY_LINK_KEY) return EMPTY_FILE_LINKS;
   const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of hrefs) {
@@ -2505,13 +2522,14 @@ function ChatMarkdown({
   const keepBlocks = isStreaming || (streamingId !== undefined && streamedId === streamingId);
   const nextId = keepBlocks ? streamingId : undefined;
   if (streamedId !== nextId) setStreamedId(nextId);
-  const [textAtMount] = useState(text);
-  const [remounted] = useState(
-    () => streamingId !== undefined && shownStreamingIds.has(streamingId),
+  const [remountedText] = useState(() =>
+    streamingId !== undefined && shownStreamingIds.peek(streamingId) ? text : null,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Records the reply outside React so the next mount after a thread switch or virtualized scroll knows it was shown.
   useEffect(() => {
-    if (isStreaming && streamingId !== undefined) shownStreamingIds.add(streamingId);
+    if (isStreaming && streamingId !== undefined) {
+      shownStreamingIds.set(streamingId, true, streamingId.length * 2);
+    }
   }, [isStreaming, streamingId]);
   // Streaming re-renders only the last block; offsets for task edits, and extensions that read
   // the whole message, need the whole text.
@@ -2558,9 +2576,7 @@ function ChatMarkdown({
           "text-sm leading-relaxed text-foreground/[calc(90%+var(--appearance-contrast-boost)/10)]",
         className,
       )}
-      data-streaming={
-        componentState.isStreaming && (!remounted || text !== textAtMount) ? "" : undefined
-      }
+      data-streaming={componentState.isStreaming && text !== remountedText ? "" : undefined}
       onCopy={handleCopy}
     >
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>

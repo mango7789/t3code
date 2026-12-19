@@ -89,32 +89,23 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
       const rect = element.getBoundingClientRect();
       const presentation = presentationRef.current;
       const zIndex = Math.max(presentation.zIndex, minZIndex);
-      const presented = lease.present(
-        {
-          x: Math.round(rect.x),
-          y: Math.round(rect.y),
-          width: Math.max(1, Math.round(rect.width)),
-          height: Math.max(1, Math.round(rect.height)),
-        },
-        presentation.visible && rect.width > 0 && rect.height > 0,
-        presentation.cornerRadius,
-        zIndex,
-      );
+      const bounds = {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        width: Math.max(1, Math.round(rect.width)),
+        height: Math.max(1, Math.round(rect.height)),
+      };
+      const shown = presentation.visible && rect.width > 0 && rect.height > 0;
+      const presented = lease.present(bounds, shown, presentation.cornerRadius, zIndex);
       if (presentation.visible && !presented) {
         lease.release();
         lease = acquireBrowserSurface(tabId, fitSourceContent);
-        lease.present(
-          {
-            x: Math.round(rect.x),
-            y: Math.round(rect.y),
-            width: Math.max(1, Math.round(rect.width)),
-            height: Math.max(1, Math.round(rect.height)),
-          },
-          rect.width > 0 && rect.height > 0,
-          presentation.cornerRadius,
-          zIndex,
-        );
+        lease.present(bounds, shown, presentation.cornerRadius, zIndex);
       }
+    };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Element && !event.target.contains(element)) return;
+      update();
     };
     updateRef.current = update;
     update();
@@ -126,14 +117,14 @@ function MainWindowBrowserSurfaceSlot(props: BrowserSurfaceSlotProps) {
     observed.push(...document.querySelectorAll('[data-slot="sidebar-gap"]'));
     const stopObserving = observeResize(observed, update);
     window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    window.addEventListener("scroll", onScroll, true);
     // A sheet slides in with a transform, which moves the slot without resizing anything.
     sheet?.addEventListener("transitionend", update);
     return () => {
       stopObserving();
       sheet?.removeEventListener("transitionend", update);
       window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("scroll", onScroll, true);
       if (updateRef.current === update) updateRef.current = null;
       lease.release();
     };

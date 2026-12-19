@@ -256,6 +256,14 @@ const isolateOverlayKey = (event: KeyboardEvent): void => {
 for (const type of ["keydown", "keypress", "keyup"] as const)
   window.addEventListener(type, isolateOverlayKey, true);
 
+// Report only the first edit in a document. Never send its contents to the host.
+function protectEditedPage(event: Event) {
+  if (!event.isTrusted) return;
+  window.removeEventListener("input", protectEditedPage, true);
+  ipcRenderer.sendToHost("preview:edited");
+}
+window.addEventListener("input", protectEditedPage, true);
+
 let replayedThumbPress: { readonly x: number; readonly y: number } | null = null;
 ipcRenderer.on(
   THUMB_PRESS_CHANNEL,

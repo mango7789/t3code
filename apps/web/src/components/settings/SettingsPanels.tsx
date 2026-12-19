@@ -26,6 +26,7 @@ import {
   DEFAULT_UNIFIED_SETTINGS,
   type DiffLayout,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MAX_SIDEBAR_PROJECT_THREADS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   type ResponseStreamingMode,
   type QuitConfirmationMode,
@@ -97,6 +98,14 @@ import {
 } from "../../state/environments";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { Button } from "../ui/button";
+import {
+  NumberField,
+  NumberFieldGroup,
+  NumberFieldInput,
+  NumberFieldIncrement,
+  NumberFieldDecrement,
+} from "../ui/number-field";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -581,6 +590,9 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarProjectSortOrder !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder
       ? [gt`Project order`]
       : []),
+    ...(settings.sidebarProjectThreadLimit !== DEFAULT_UNIFIED_SETTINGS.sidebarProjectThreadLimit
+      ? [gt`Threads per project`]
+      : []),
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt`Working section`]
       : []),
@@ -787,6 +799,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
+      sidebarProjectThreadLimit: DEFAULT_UNIFIED_SETTINGS.sidebarProjectThreadLimit,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
@@ -1022,13 +1035,50 @@ export function GeneralSettingsPanel() {
           }
         />
         <SettingsRow
-          {...setting("working-shelf")}
-          description={
-            <T>
-              Fold working and monitoring threads into a Working section. They return to the top of
-              the inbox when they need you. The boring sidebar in Labs has no Working section.
-            </T>
+          {...setting("project-thread-limit")}
+          resetAction={
+            settings.sidebarProjectThreadLimit !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarProjectThreadLimit ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset threads per project to default`}
+                onClick={() =>
+                  updateSettings({
+                    sidebarProjectThreadLimit: DEFAULT_UNIFIED_SETTINGS.sidebarProjectThreadLimit,
+                  })
+                }
+              />
+            ) : null
           }
+          control={
+            <NumberField
+              size="sm"
+              className="w-28"
+              min={1}
+              max={MAX_SIDEBAR_PROJECT_THREADS}
+              value={settings.sidebarProjectThreadLimit}
+              onValueCommitted={(value) => {
+                if (
+                  value !== null &&
+                  Number.isInteger(value) &&
+                  value !== settings.sidebarProjectThreadLimit
+                )
+                  updateSettings({ sidebarProjectThreadLimit: value });
+              }}
+            >
+              <NumberFieldGroup>
+                <NumberFieldDecrement aria-label={gt`Show fewer threads`} />
+                <NumberFieldInput
+                  aria-label={gt`Threads per project`}
+                  onKeyDown={commitNumberFieldOnEnter}
+                />
+                <NumberFieldIncrement aria-label={gt`Show more threads`} />
+              </NumberFieldGroup>
+            </NumberField>
+          }
+        />
+        <SettingsRow
+          {...setting("working-shelf")}
+          description={<T>Group active threads by environment.</T>}
           resetAction={
             settings.sidebarWorkingShelfEnabled !==
             DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled ? (

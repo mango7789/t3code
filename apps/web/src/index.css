@@ -299,6 +299,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --color-message-action-hover: var(--message-action-hover);
   --color-sidebar: var(--sidebar);
   --color-sidebar-cache: light-dark(var(--color-emerald-600), var(--color-emerald-400));
+  --color-sidebar-local: light-dark(var(--color-blue-700), var(--color-blue-300));
+  --color-sidebar-remote: light-dark(var(--color-teal-700), var(--color-teal-300));
   --color-sidebar-foreground: var(--contrast-sidebar-foreground);
   --color-sidebar-muted-foreground: var(--contrast-sidebar-muted-foreground);
   --color-sidebar-control-surface: var(--sidebar-control-surface);
@@ -2638,7 +2640,6 @@ code {
 }
 
 /* Keep sortable rows as siblings so their motion and drag offsets share one origin. */
-.sidebar-settled-open > [data-sidebar-section="settled"],
 .sidebar-completed-open > [data-sidebar-section="active"] {
   --shelf-fill: color-mix(in srgb, var(--sidebar-foreground) 3%, var(--sidebar));
   --shelf-edge: color-mix(in srgb, var(--contrast-sidebar-border) 70%, transparent);
@@ -2650,14 +2651,11 @@ code {
 }
 
 @layer components {
-  .sidebar-settled-open > [data-sidebar-section="settled"],
   .sidebar-completed-open > [data-sidebar-section="active"] {
     padding-inline-start: 2px;
   }
 }
 
-.sidebar-settled-open
-  > [data-sidebar-section="settled"]:not(:has(+ [data-sidebar-section="settled"])),
 .sidebar-completed-open
   > [data-sidebar-section="active"]:not(:has(+ [data-sidebar-section="active"])) {
   border-end-start-radius: var(--radius-lg);

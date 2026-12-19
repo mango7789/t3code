@@ -49,7 +49,8 @@ serveWorker<SheetMethods>({
   open: async (input) => {
     if (state.opened) throw new Error("The worker already holds a workbook");
 
-    await initWasm();
+    // Frames are painted on our canvas. The smaller core omits native PNG export.
+    await initWasm(undefined, { png: false });
 
     const workbook = openWorkbook(new Uint8Array(input.bytes));
     const info = workbook.sheetInfo();

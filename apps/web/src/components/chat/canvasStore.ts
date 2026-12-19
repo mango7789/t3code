@@ -1,3 +1,4 @@
+import { PREVIEW_MINI_PLAYER_TOOLBAR_HEIGHT } from "../preview/previewMiniPlayerLayout";
 import { createStore } from "zustand";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
 
@@ -105,7 +106,11 @@ export function resolveChatCanvasModel({
   measurements: ChatCanvasMeasurements;
   preview: ChatCanvasPreview | null;
 }) {
-  const container = { width: measurements.width, height: measurements.height };
+  // Layout and drag gestures operate on the viewport, excluding its fixed toolbar.
+  const container = {
+    width: measurements.width,
+    height: Math.max(0, measurements.height - (preview ? PREVIEW_MINI_PLAYER_TOOLBAR_HEIGHT : 0)),
+  };
   const lane = { padding: measurements.padding, minChatWidth: measurements.minChatWidth };
   const layout = resolveChatCanvasLayout({
     container,

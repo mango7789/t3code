@@ -15,8 +15,7 @@ import {
   classifyMarkdownImageSource,
   isMarkdownFileLinkLabel,
   encodeMarkdownLinkBoundaryWhitespace,
-  extractMarkdownLinkHrefs,
-  extractInlineCodeSpans,
+  extractMarkdownLinkSources,
   inlineCodeFilePathCandidate,
   resolveMarkdownFileLink,
   shouldRenderMarkdownImageAsFileLink,
@@ -177,11 +176,15 @@ function markdownThreadFindText(
       : insightProcessor
     : processor;
   const tree = renderer.runSync(renderer.parse(markdown), markdown);
+  const { hrefs, spans } = extractMarkdownLinkSources(
+    markdown,
+    renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true }),
+  );
   const paths = [
-    ...extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(markdown, { gfm: true })).map(
-      (href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
+    ...hrefs.map((href) =>
+      encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), true),
     ),
-    ...extractInlineCodeSpans(markdown).flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
+    ...spans.flatMap((span) => inlineCodeFilePathCandidate(span) ?? []),
   ].flatMap((href) => {
     const resolved = resolveMarkdownFileLink(href, cwd, cwd, homeDirectory);
     return resolved ? [resolved.position.path] : [];

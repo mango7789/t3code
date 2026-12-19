@@ -61,10 +61,15 @@ export function remapFileCommentAnnotations(
   }));
 }
 
-/** Drafts and the comments still in the prompt; sent or removed ones are not shown or re-added. */
-export function promptFileCommentEntries(
-  entries: ReadonlyArray<FileCommentAnnotationEntry>,
-  promptCommentIds: ReadonlySet<string>,
-): FileCommentAnnotationEntry[] {
-  return entries.filter((entry) => entry.kind === "draft" || promptCommentIds.has(entry.id));
+export function filterFileCommentAnnotations(
+  annotations: readonly FileCommentLineAnnotation[],
+  keep: (entry: FileCommentAnnotationEntry) => boolean,
+): FileCommentLineAnnotation[] {
+  return annotations.flatMap((annotation) => {
+    const entries = annotation.metadata.entries.filter(keep);
+    if (!entries.length) return [];
+    return entries.length === annotation.metadata.entries.length
+      ? [annotation]
+      : [{ ...annotation, metadata: { entries } }];
+  });
 }

@@ -2,7 +2,40 @@ import { VirtualizedFile, type File as FileInstance } from "@pierre/diffs";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
+import { fileLineInset } from "./fileLineReveal";
 import { type Fold, SourceDecorations, sourceStructure } from "./sourceDecorations";
+
+// Only outer folds hide rows. Nested folds stay collapsed when their parent reopens.
+class HiddenLines {
+  readonly blocks: Fold[] = [];
+  readonly size: number = 0;
+
+  constructor(collapsed: Set<number>, ranges: Map<number, Fold>) {
+    for (const start of [...collapsed].sort((a, b) => a - b)) {
+      if (start <= (this.blocks.at(-1)?.end ?? 0)) continue;
+      const fold = ranges.get(start)!;
+      this.blocks.push(fold);
+      this.size += fold.end - start;
+    }
+  }
+
+  get(line: number) {
+    let low = 0;
+    let high = this.blocks.length - 1;
+    while (low <= high) {
+      const mid = (low + high) >>> 1;
+      const fold = this.blocks[mid]!;
+      if (line <= fold.start) high = mid - 1;
+      else if (line > fold.end) low = mid + 1;
+      else return fold;
+    }
+    return undefined;
+  }
+
+  has(line: number) {
+    return this.get(line) !== undefined;
+  }
+}
 
 export class FileFolding {
   private text = "";
@@ -20,7 +53,7 @@ export class FileFolding {
     this.target = null;
     this.highlight();
   }
-  scrollTo?: (line: number) => void;
+  scrollTo?: (line: number, container: HTMLElement) => void;
   target: number | null = null;
   decorations = new SourceDecorations();
 
@@ -28,19 +61,10 @@ export class FileFolding {
     return this.source.ranges;
   }
   private collapsed = new Set<number>();
-  hidden = new Map<number, Fold>();
-  hiddenBlocks: Fold[] = [];
+  hidden = new HiddenLines(this.collapsed, this.ranges);
 
   private refresh() {
-    const hidden = new Map<number, Fold>();
-    this.hiddenBlocks = [];
-    for (const start of [...this.collapsed].sort((a, b) => a - b)) {
-      if (hidden.has(start)) continue;
-      const fold = this.ranges.get(start)!;
-      this.hiddenBlocks.push(fold);
-      for (let line = start + 1; line <= fold.end; line++) hidden.set(line, fold);
-    }
-    this.hidden = hidden;
+    this.hidden = new HiddenLines(this.collapsed, this.ranges);
   }
 
   render<L>(
@@ -57,7 +81,6 @@ export class FileFolding {
       const { lines, ranges } = source;
       this.decorations.clear();
       this.decorations = new SourceDecorations();
-      const before = this.collapsed.size;
       for (const start of this.collapsed) {
         const old = this.ranges.get(start)!;
         if (ranges.get(start)?.end !== old.end || old.header !== lines[start - 1]) {
@@ -65,7 +88,7 @@ export class FileFolding {
         }
       }
       this.source = source;
-      if (this.collapsed.size !== before) this.refresh();
+      if (this.hidden.size) this.refresh();
       this.text = text;
     }
 
@@ -80,9 +103,17 @@ export class FileFolding {
       });
     update();
     if (draftLine && this.hidden.has(draftLine)) instance.revealLine(draftLine);
-    this.scrollTo = (line) => {
+    this.scrollTo = (line, container) => {
       this.target = line;
-      instance.scrollToLine(line, "center", () => {});
+      instance.scrollToLine(line, "center", (result) => {
+        if (result !== "settled" || this.target !== line || !container.isConnected) return;
+        const row = shadow.querySelector(`[data-line="${line}"]`)?.getBoundingClientRect();
+        if (row)
+          container.scrollTop +=
+            row.top -
+            container.getBoundingClientRect().top -
+            fileLineInset(container.clientHeight, row.height);
+      });
       this.highlight();
     };
     this.rows = Array.from(shadow.querySelectorAll<HTMLElement>("[data-line]"));
@@ -126,9 +157,10 @@ export class FileFolding {
       if (!old) cell.append(button);
     }
     for (const row of this.rows) {
-      row.toggleAttribute("data-folded", this.collapsed.has(Number(row.dataset.line)));
+      const line = Number(row.dataset.line);
+      row.toggleAttribute("data-folded", this.collapsed.has(line));
+      row.toggleAttribute("data-jump-line", this.target === line);
     }
-    this.highlight();
   }
 
   highlight() {

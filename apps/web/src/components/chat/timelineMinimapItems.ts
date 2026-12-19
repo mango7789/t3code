@@ -16,31 +16,22 @@ import { markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
-export interface TimelineMinimapItem {
-  readonly id: string;
-  readonly rowIndex: number;
-  readonly userText: string | null;
-  readonly assistantText: string | null;
+export function deriveTimelineMinimapRows(rows: ReadonlyArray<MessagesTimelineRow>) {
+  const indices: number[] = [];
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index];
+    if (row?.kind === "message" && row.message.role === "user") indices.push(index);
+  }
+  return indices;
 }
 
-export function deriveTimelineMinimapItems(
-  rows: ReadonlyArray<MessagesTimelineRow>,
-): TimelineMinimapItem[] {
-  const items: TimelineMinimapItem[] = [];
-  for (let index = 0; index < rows.length; index += 1) {
-    const row = rows[index];
-    if (row?.kind !== "message" || row.message.role !== "user") {
-      continue;
-    }
-
-    items.push({
-      id: row.id,
-      rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
-      assistantText: resolveFinalAssistantTextForTurn(rows, index),
-    });
-  }
-  return items;
+export function timelineMinimapPreviewAt(rows: ReadonlyArray<MessagesTimelineRow>, index: number) {
+  const row = rows[index];
+  if (row?.kind !== "message" || row.message.role !== "user") return null;
+  return resolveTimelineMinimapPreview({
+    userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? null : row.message.text,
+    assistantText: resolveFinalAssistantTextForTurn(rows, index),
+  });
 }
 
 function resolveFinalAssistantTextForTurn(
@@ -211,14 +202,15 @@ function userMessagePreview(text: string) {
   return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
 }
 
-export function resolveTimelineMinimapPreview(
-  item: TimelineMinimapItem | null,
-): TimelineMinimapItem | null {
-  return item === null
-    ? null
-    : {
-        ...item,
-        userText: item.userText === null ? null : userMessagePreview(item.userText),
-        assistantText: markdownMinimapPreview(item.assistantText),
-      };
+export function resolveTimelineMinimapPreview({
+  userText,
+  assistantText,
+}: {
+  userText: string | null;
+  assistantText: string | null;
+}) {
+  return {
+    userText: userText === null ? null : userMessagePreview(userText),
+    assistantText: markdownMinimapPreview(assistantText),
+  };
 }

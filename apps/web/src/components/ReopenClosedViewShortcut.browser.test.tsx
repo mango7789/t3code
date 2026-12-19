@@ -17,7 +17,6 @@ import { act, render } from "../../test/render";
 
 const state = vi.hoisted(() => ({
   keybindings: [] as ResolvedKeybindingsConfig,
-  params: {} as Record<string, string>,
   workspaceAvailable: true,
   navigate: vi.fn(),
   openPreview: vi.fn(),
@@ -41,7 +40,6 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
   useNavigate: (() => state.navigate) as never,
-  useParams: (() => state.params) as never,
 }));
 vi.mock(import("../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -145,7 +143,6 @@ function setup() {
   vi.clearAllMocks();
   Object.assign(state, {
     keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
-    params: {},
     workspaceAvailable: true,
     workflowIds: ["remote"],
     shellLive: true,

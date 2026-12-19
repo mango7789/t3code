@@ -5,8 +5,7 @@ import {
   mediaMimeTypeFromExtension,
 } from "@t3tools/shared/mediaPreview";
 import {
-  extractInlineCodeSpans,
-  extractMarkdownLinkHrefs,
+  extractMarkdownLinkSources,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   normalizeMarkdownLinkDestination,
@@ -75,13 +74,12 @@ export const fileLinkPills = (
         ? `[](${href})`
         : link,
   );
-  const sources = [
-    // A link written inside inline code renders as code.
-    ...extractMarkdownLinkHrefs(prose.replace(/`[^`\n]+`/g, "")),
-    ...extractInlineCodeSpans(withoutFileLabels).flatMap(
-      (span) => inlineCodeFilePathCandidate(span) ?? [],
-    ),
-  ];
+  // A link written inside inline code renders as code.
+  const { hrefs, spans } = extractMarkdownLinkSources(
+    withoutFileLabels,
+    prose.replace(/`[^`\n]+`/g, ""),
+  );
+  const sources = [...hrefs, ...spans.flatMap((span) => inlineCodeFilePathCandidate(span) ?? [])];
   return [...new Set(sources)].flatMap((source) => {
     const target = resolveMarkdownFileLinkTarget(source, cwd);
     if (target === null) return [];

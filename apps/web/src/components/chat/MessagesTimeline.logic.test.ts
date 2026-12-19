@@ -319,11 +319,7 @@ describe("deriveMessagesTimelineRows", () => {
       expect(settledRows.find((row) => row.kind === "context-compaction")).toMatchObject({
         active: false,
       });
-      const stable = computeStableMessagesTimelineRows(runningRows, {
-        result: [],
-        byId: new Map(),
-      });
-      expect(computeStableMessagesTimelineRows(settledRows, stable).result).toEqual(settledRows);
+      expect(computeStableMessagesTimelineRows(settledRows, runningRows)).toEqual(settledRows);
     },
   );
 
@@ -2058,14 +2054,14 @@ it.each([
     expanded: true,
     ...(before === undefined ? {} : { deferredWorkItemIds: before }),
   };
-  const previous = computeStableMessagesTimelineRows([row], { result: [], byId: new Map() });
   const nextRow = { ...row, deferredWorkItemIds: after };
-  const next = computeStableMessagesTimelineRows([nextRow], previous);
-  const fold = next.result[0];
+  const next = computeStableMessagesTimelineRows([nextRow], [row]);
+  const fold = next[0];
   expect(fold?.kind === "turn-fold" ? (fold.deferredWorkItemIds ?? []) : null).toEqual(after);
-  expect(
-    computeStableMessagesTimelineRows([{ ...nextRow, deferredWorkItemIds: [...after] }], next),
-  ).toBe(next);
+  const equivalent = { ...nextRow, deferredWorkItemIds: [...after] };
+  expect(computeStableMessagesTimelineRows([equivalent], next)).toBe(next);
+  const earlier = { ...row, id: "earlier", runId: RunId.make("earlier") };
+  expect(computeStableMessagesTimelineRows([earlier, equivalent], next)[1]).toBe(fold);
 });
 
 describe("streaming v2 row projection", () => {

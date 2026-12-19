@@ -210,18 +210,19 @@ export function createSidebarSortingStrategy(input: {
         block.push(item);
       }
     }
-    const groups: Record<SidebarSection, Row[]> = {
+    const groups: Record<Exclude<SidebarSection, "working">, Row[]> = {
       pinned: [],
       active: [],
-      working: [],
       snoozed: [],
       settled: [],
     };
+    const working: SidebarListItem[] = [];
     let cardHeight = input.cardHeight;
     let slimHeight = input.slimHeight;
     let headerScale: number | undefined;
     for (const [index, item] of items.entries()) {
       if (item.kind === "marker") {
+        if (item.marker.startsWith("working-environment:")) working.push(item);
         if (isShelfHeader(item)) {
           const height = rects[index]?.height;
           if (height) headerScale ??= height / 32;
@@ -249,7 +250,10 @@ export function createSidebarSortingStrategy(input: {
             other.group === item.group &&
             other.section === item.section,
         );
-      if (!block.includes(item) && !emptied) groups[item.section].push(item);
+      if (!block.includes(item) && !emptied) {
+        if (item.section === "working") working.push(item);
+        else groups[item.section].push(item);
+      }
     }
     const scale =
       slimHeight !== undefined ? slimHeight / 36 : (headerScale ?? (cardHeight ?? 82) / 82);
@@ -299,7 +303,7 @@ export function createSidebarSortingStrategy(input: {
     );
     const appendWorking = () => {
       marker("working-header");
-      projected.push(...groups.working);
+      projected.push(...working);
     };
     if (workingIndex === 0) appendWorking();
     marker("pinned-header");

@@ -3,18 +3,22 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { diffLines } from "diff";
 import { useEffect, useState } from "react";
-import { useEnvironmentQuery } from "~/state/query";
+import { useEnvironmentQueryData } from "~/state/query";
 import { reviewEnvironment } from "~/state/review";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { vcsEnvironment } from "~/state/vcs";
+import { fileStatusAt, worktreeStatuses } from "./fileTreeGitStatus";
 import type { FileCommentLineAnnotation } from "./fileCommentAnnotations";
 
-interface ChangeBlock {
+export interface ChangeBlock {
+  kind: "added" | "modified" | "deleted";
   start: number;
   end: number;
   before: string;
   after: string;
 }
+
+const markedBlocks = new WeakMap<HTMLButtonElement, ChangeBlock>();
 
 function blocksFor(base: string, current: string) {
   const blocks: ChangeBlock[] = [];
@@ -37,6 +41,7 @@ function blocksFor(base: string, current: string) {
     const count = added?.count ?? 0;
     const start = count ? line : Math.max(1, line - 1);
     blocks.push({
+      kind: !added ? "deleted" : before ? "modified" : "added",
       start,
       end: count ? line + count - 1 : start,
       before,
@@ -53,7 +58,7 @@ export function useGitGutter(
   path: string,
   text: string,
 ) {
-  const { data } = useEnvironmentQuery(
+  const data = useEnvironmentQueryData(
     text.length > 500_000
       ? null
       : vcsEnvironment.status({
@@ -64,14 +69,13 @@ export function useGitGutter(
   const root = data?.workingTree.rootPath ?? cwd;
   const folder = workspaceRelativeFilePath(cwd, root);
   const file = folder === "." ? path : folder + "/" + path;
-  const entry = data?.workingTree.files.find(
-    (f) => f.path === file || (f.path.endsWith("/") && file.startsWith(f.path)),
-  );
-  const fresh =
-    entry?.status === "added" || entry?.status === "untracked" || entry?.path.endsWith("/");
+  const status = data && fileStatusAt(path, worktreeStatuses(cwd, data.workingTree));
+  const fresh = status === "added" || status === "untracked";
   const head = data?.headSha ?? null;
   const key =
-    entry && !fresh && folder !== null ? JSON.stringify([environmentId, root, file, head]) : null;
+    status && status !== "ignored" && !fresh && folder !== null
+      ? JSON.stringify([environmentId, root, file, head])
+      : null;
   const read = useStableCallback(
     useAtomCommand(reviewEnvironment.diffFileContents, { reportFailure: false }),
   );
@@ -100,17 +104,23 @@ export function useGitGutter(
     });
     return () => controller.abort();
   }, [key, environmentId, root, file, head, read]);
-  const base = fresh ? "" : loaded?.key === key ? loaded.text : null;
+  const base = fresh
+    ? ""
+    : loaded?.key === key && loaded.text.length <= 500_000
+      ? loaded.text
+      : null;
   const [blocks, setBlocks] = useState<ChangeBlock[]>([]);
   const [opened, setOpened] = useState<ChangeBlock | null>(null);
+  const idle = base === null && !blocks.length;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce line comparisons during typing and close stale changes
   useEffect(() => {
+    if (idle) return;
     const timer = setTimeout(() => {
       setOpened(null);
-      setBlocks(base === null || base.length > 500_000 ? [] : blocksFor(base, text));
+      setBlocks(base === null ? [] : blocksFor(base, text));
     }, 100);
     return () => clearTimeout(timer);
-  }, [base, text]);
+  }, [base, text, idle]);
   const decorate = (host: HTMLElement) => {
     const shadow = host.shadowRoot;
     if (!shadow) return;
@@ -130,11 +140,17 @@ export function useGitGutter(
         old?.remove();
         continue;
       }
+      const expanded = String(block === opened);
+      if (old && markedBlocks.get(old) === block) {
+        if (old.ariaExpanded !== expanded) old.ariaExpanded = expanded;
+        continue;
+      }
       const mark = old ?? cell.ownerDocument.createElement("button");
+      markedBlocks.set(mark, block);
       mark.type = "button";
-      mark.dataset.gitMark = !block.after ? "deleted" : block.before ? "modified" : "added";
+      mark.dataset.gitMark = block.kind;
       mark.setAttribute("aria-label", `+ / − L${block.start}–${block.end}`);
-      mark.setAttribute("aria-expanded", String(block === opened));
+      mark.ariaExpanded = expanded;
       mark.onpointerdown = mark.onmousedown = (event) => {
         event.stopPropagation();
         event.preventDefault();
@@ -146,7 +162,7 @@ export function useGitGutter(
       if (!old) cell.append(mark);
     }
   };
-  return { opened, decorate };
+  return { opened, decorate, blocks };
 }
 
 export function withChangeBlock(

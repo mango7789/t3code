@@ -10,7 +10,7 @@ describe("createPermissionPoller", () => {
     vi.useRealTimers();
   });
 
-  it("checks on subscribe and on every interval, publishing each result", async () => {
+  it("checks on subscribe and on every interval, publishing only changes", async () => {
     const onChange = vi.fn();
     let granted = false;
     const check = vi.fn(async () => ({ screen: granted }));
@@ -23,10 +23,14 @@ describe("createPermissionPoller", () => {
     await vi.advanceTimersByTimeAsync(1500);
     expect(check).toHaveBeenCalledTimes(2);
     expect(poller.getSnapshot()).toEqual({ status: { screen: true }, error: null });
-    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const snapshot = poller.getSnapshot();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(poller.getSnapshot()).toBe(snapshot);
+    expect(onChange).toHaveBeenCalledTimes(1);
 
     stop();
     await vi.advanceTimersByTimeAsync(3000);
-    expect(check).toHaveBeenCalledTimes(2);
+    expect(check).toHaveBeenCalledTimes(3);
   });
 });

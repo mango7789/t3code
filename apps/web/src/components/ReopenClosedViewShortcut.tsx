@@ -10,7 +10,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { linkOptions, useNavigate, useParams, useRouter } from "@tanstack/react-router";
+import { linkOptions, useNavigate, useRouter } from "@tanstack/react-router";
 import * as Effect from "effect/Effect";
 import { AtomRegistry } from "effect/reactivity";
 import { useMessages, useGT } from "gt-react";
@@ -44,17 +44,14 @@ import { blockConfirmationShortcut } from "../shortcuts/dispatcher";
 import { serverEnvironment } from "../state/server";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProject, readThreadShell } from "../state/entities";
+import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { previewEnvironment } from "../state/preview";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { threadFamilies } from "../state/threads";
 import { useAtomCommand } from "../state/use-atom-command";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import {
-  buildDraftThreadRouteParams,
-  buildThreadRouteParams,
-  resolveThreadRouteTarget,
-} from "../threadRoutes";
+import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../threadRoutes";
 import { toastManager } from "./ui/toast";
 import { readIssueListPreferences } from "./issue/issueListPreferences";
 import { readPullRequestListPreferences } from "./pullRequest/pullRequestListPreferences";
@@ -122,8 +119,7 @@ export function ReopenClosedViewShortcut() {
   const gt = useGT();
   const navigate = useNavigate();
   const router = useRouter();
-  const params = useParams({ strict: false });
-  const target = resolveThreadRouteTarget(params);
+  const target = useThreadRouteTarget();
   const draft = useComposerDraftStore((state) =>
     target?.kind === "draft" ? state.getDraftSession(target.draftId) : null,
   );

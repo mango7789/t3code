@@ -1,4 +1,6 @@
 import { Debouncer } from "@tanstack/react-pacer";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { PullRequestMergeMethod } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
@@ -381,5 +383,19 @@ useUiStateStore.subscribe((state) => debouncedPersistState.maybeExecute(state));
 if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
   window.addEventListener("beforeunload", () => {
     debouncedPersistState.flush();
+  });
+}
+
+// Only older servers omit the visit watermark. An explicit null must win over local history.
+export function useThreadsWithLocalVisits(threads: readonly EnvironmentThreadShell[]) {
+  const needsLocalVisits = threads.some((thread) => thread.lastVisitedAt === undefined);
+  const visits = useUiStateStore((state) =>
+    needsLocalVisits ? state.threadLastVisitedAtById : null,
+  );
+  if (!visits) return threads;
+  return threads.map((thread) => {
+    if (thread.lastVisitedAt !== undefined) return thread;
+    const lastVisitedAt = visits[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))];
+    return lastVisitedAt === undefined ? thread : { ...thread, lastVisitedAt };
   });
 }

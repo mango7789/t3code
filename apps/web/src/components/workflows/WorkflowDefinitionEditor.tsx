@@ -335,6 +335,7 @@ function Surface({
               else setEdited(file.contents);
             }}
             options={{
+              useTokenTransformer: canSave || dirty,
               disableFileHeader: true,
               overflow: "scroll",
               theme: diffThemeName,

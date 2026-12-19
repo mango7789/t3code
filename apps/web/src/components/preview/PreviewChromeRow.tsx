@@ -20,7 +20,9 @@ import {
   useLayoutEffect,
 } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import type { BrowserHistoryEntry } from "~/browserHistoryStore";
+import { parseAddressBarUrl } from "@t3tools/shared/preview";
+import { useClientSettings } from "~/hooks/useSettings";
+import { useRecentBrowserHistory, type BrowserHistoryEntry } from "~/browserHistoryStore";
 import { PreviewFaviconIcon } from "./PreviewFaviconIcon";
 import { T, useGT } from "gt-react";
 
@@ -32,7 +34,7 @@ import { cn } from "~/lib/utils";
 import { preloadThreadPreviewMiniPlayer } from "./ThreadPreviewMiniPlayerHost";
 
 interface Props {
-  history: readonly BrowserHistoryEntry[];
+  historyEnabled: boolean;
   threadRef: ScopedThreadRef;
   onRemoveRecent: (url: string) => void;
   url: string;
@@ -95,7 +97,7 @@ function addressLabel(url: string) {
 const NOOP = () => {};
 
 export function PreviewChromeRow({
-  history,
+  historyEnabled,
   threadRef,
   onRemoveRecent,
   url,
@@ -130,7 +132,9 @@ export function PreviewChromeRow({
   const [inputFocused, setInputFocused] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
   const [complete, setComplete] = useState(false);
-  const matches = inputFocused ? addressMatches(history, draft ?? "") : [];
+  const history = useRecentBrowserHistory(historyEnabled && inputFocused);
+  const raw = draft?.trim() ?? "";
+  const matches = inputFocused && (raw || selection !== null) ? addressMatches(history, raw) : [];
   const first = matches[0];
   const address = first ? addressLabel(first.url) : "";
   const label = draft?.toLowerCase().startsWith("www.") ? address : address.replace(/^www[.]/i, "");
@@ -145,10 +149,18 @@ export function PreviewChromeRow({
     : draft === null
       ? url
       : draft + (selected === inline ? suffix : "");
-  const raw = draft?.trim() ?? "";
-  const addressLike = /^(?:https?:\/\/|localhost[:/]|[^\s/]+[.][^\s/]+)/i.test(raw);
+  const searchEngine = useClientSettings((settings) => settings.browserSearchEngine);
+  let addressLike = false;
+  if (inputFocused && raw) {
+    try {
+      addressLike = parseAddressBarUrl(raw) !== null;
+    } catch {
+      addressLike = true;
+    }
+  }
   const options = matches.map((entry) => entry.url);
-  if (raw && matches.length) options.splice(inline ? 1 : 0, 0, "");
+  if (inputFocused && raw && (!addressLike || matches.length))
+    options.splice(inline ? 1 : 0, 0, "");
   const active = selected !== null ? options.indexOf(selected) : raw ? options.indexOf("") : -1;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- select the suggested suffix after React updates the controlled input
@@ -277,6 +289,18 @@ export function PreviewChromeRow({
                         return;
                       }
                       if (
+                        !raw &&
+                        selection === null &&
+                        history.length &&
+                        (event.key === "ArrowDown" || event.key === "ArrowUp")
+                      ) {
+                        event.preventDefault();
+                        const recent = addressMatches(history, "");
+                        setDraft("");
+                        setSelection(recent.at(event.key === "ArrowDown" ? 0 : -1)?.url ?? null);
+                        return;
+                      }
+                      if (
                         options.length &&
                         (event.key === "ArrowDown" || event.key === "ArrowUp")
                       ) {
@@ -311,7 +335,6 @@ export function PreviewChromeRow({
                     }}
                     placeholder={gt`Search or enter URL`}
                     aria-label={gt`Search or enter URL`}
-                    data-workspace-focus-default
                     spellCheck={false}
                     disabled={inputDisabled}
                     data-preview-url-input
@@ -389,7 +412,11 @@ export function PreviewChromeRow({
                         <span className="truncate">{entry?.title || text}</span>
                         {((!entry && !addressLike) || entry?.title) && (
                           <span className="truncate text-xs text-muted-foreground @sm/history:max-w-[52%]">
-                            {entry ? text.replace(/^www[.]/i, "") : gt`Search`}
+                            {entry
+                              ? text.replace(/^www[.]/i, "")
+                              : searchEngine === "google"
+                                ? gt`Google Search`
+                                : gt`Search`}
                           </span>
                         )}
                       </span>

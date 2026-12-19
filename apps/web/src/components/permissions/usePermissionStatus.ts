@@ -1,9 +1,9 @@
 import { getMessages, msg } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
+import { shallow } from "zustand/vanilla/shallow";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
-
-import { getDocumentActivity, subscribeDocumentActivity } from "~/lib/documentActivity";
+import { pollWhileVisible } from "~/lib/documentActivity";
 
 const POLL_INTERVAL_MS = 1500;
 const CHECK_FAILED_MESSAGE = msg("Could not check permissions. We'll try again automatically.");
@@ -29,33 +29,29 @@ export function createPermissionPoller<Id extends string>(
       let disposed = false;
       let checking = false;
       const publish = (next: PermissionSnapshot<Id>) => {
-        if (disposed) return;
+        if (disposed || (snapshot.error === next.error && shallow(snapshot.status, next.status)))
+          return;
         snapshot = next;
         onChange();
       };
       const refresh = async () => {
-        if (disposed || checking || !getDocumentActivity().visible) return;
+        if (disposed || checking) return;
         checking = true;
         try {
           publish({ status: await check(), error: null });
         } catch {
           publish({ status: snapshot.status, error: (await getMessages())(CHECK_FAILED_MESSAGE) });
+        } finally {
+          checking = false;
         }
-        checking = false;
       };
-      void refresh();
-      const timer = setInterval(() => void refresh(), POLL_INTERVAL_MS);
-      let previous = getDocumentActivity();
-      const stopActivity = subscribeDocumentActivity(() => {
-        const next = getDocumentActivity();
-        const regained = (next.focused && !previous.focused) || next.visible !== previous.visible;
-        previous = next;
-        if (regained) void refresh();
+      const stop = pollWhileVisible(() => void refresh(), POLL_INTERVAL_MS, {
+        immediate: true,
+        refreshOnReturn: true,
       });
       return () => {
         disposed = true;
-        clearInterval(timer);
-        stopActivity();
+        stop();
       };
     },
   };

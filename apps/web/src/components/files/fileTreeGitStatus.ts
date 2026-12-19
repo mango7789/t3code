@@ -4,15 +4,30 @@ import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 
 const priority = { ignored: 0, untracked: 1, added: 2, renamed: 3, modified: 4, deleted: 5 };
 
+type WorkingTree = VcsStatusResult["workingTree"];
+const indexes = new WeakMap<
+  WorkingTree,
+  {
+    cwd: string;
+    statuses: ReadonlyMap<string, GitStatus>;
+    newFolders: ReadonlySet<string>;
+  }
+>();
+
 // Compute ancestors from the whole worktree, even when their children haven't been listed.
-export function worktreeStatuses(cwd: string, tree: VcsStatusResult["workingTree"] | undefined) {
+export function worktreeStatuses(cwd: string, tree: WorkingTree | undefined) {
+  const cached = tree && indexes.get(tree);
+  if (cached?.cwd === cwd) return cached;
   const statuses = new Map<string, GitStatus>();
   const newFolders = new Set<string>();
-  if (!tree) return { statuses, newFolders };
+  const index = { cwd, statuses, newFolders };
+  if (!tree) return index;
+  indexes.set(tree, index);
   const relative = workspaceRelativeFilePath(cwd, tree.rootPath ?? cwd);
-  if (relative === null) return { statuses, newFolders };
+  if (relative === null) return index;
   const prefix = relative === "." ? "" : relative.replace(/\/+$/, "") + "/";
   for (const file of tree.files) {
+    if (file.path.endsWith("/") && prefix.startsWith(file.path)) newFolders.add("");
     if (!file.path.startsWith(prefix)) continue;
     const path = file.path.slice(prefix.length);
     if (!path) continue;
@@ -30,30 +45,34 @@ export function worktreeStatuses(cwd: string, tree: VcsStatusResult["workingTree
       statuses.set(folder, status);
     }
   }
-  return { statuses, newFolders };
+  return index;
+}
+
+export function fileStatusAt(
+  path: string,
+  { statuses, newFolders }: ReturnType<typeof worktreeStatuses>,
+) {
+  const status = statuses.get(path);
+  if (status || !newFolders.size) return status;
+  if (newFolders.has("")) return "untracked";
+  // Git reports a new directory as a single trailing-slash entry.
+  for (
+    let slash = path.lastIndexOf("/", path.length - 2);
+    slash > 0;
+    slash = path.lastIndexOf("/", slash - 1)
+  ) {
+    if (newFolders.has(path.slice(0, slash + 1))) return "untracked";
+  }
 }
 
 export function fileTreeGitStatus(
   entries: readonly ProjectEntry[],
-  { statuses, newFolders }: ReturnType<typeof worktreeStatuses>,
+  changes: ReturnType<typeof worktreeStatuses>,
 ) {
   const result: GitStatusEntry[] = [];
   for (const entry of entries) {
     const path = entry.kind === "directory" ? entry.path + "/" : entry.path;
-    let status = entry.ignored ? ("ignored" as const) : statuses.get(path);
-    // Git reports a new directory as a single trailing-slash entry.
-    if (!status && newFolders.size) {
-      for (
-        let slash = path.lastIndexOf("/", path.length - 2);
-        slash > 0;
-        slash = path.lastIndexOf("/", slash - 1)
-      ) {
-        if (newFolders.has(path.slice(0, slash + 1))) {
-          status = "untracked";
-          break;
-        }
-      }
-    }
+    const status = entry.ignored ? "ignored" : fileStatusAt(path, changes);
     if (status) result.push({ path, status });
   }
   return result;

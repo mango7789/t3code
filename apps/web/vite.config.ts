@@ -302,6 +302,8 @@ function dropUnreferencedAssetsPlugin(): Plugin {
 
       const decoder = new TextDecoder();
       for (const file of files) {
+        // Reading source materializes a JS copy of the asset, even for binary files.
+        if (file.type === "asset" && /\.(?:wasm|zst|woff2?)$/.test(file.fileName)) continue;
         const content = file.type === "chunk" ? file.code : file.source;
         if (
           typeof content !== "string" &&

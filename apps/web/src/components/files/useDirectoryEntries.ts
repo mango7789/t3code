@@ -24,6 +24,21 @@ function directChildren(entries: readonly ProjectEntry[], directoryPath: string)
   );
 }
 
+function firstReachableError(
+  errors: ReadonlyMap<string, string>,
+  entries: readonly ProjectEntry[],
+) {
+  if (errors.size === 0) return null;
+  const reachable = new Set([""]);
+  for (const entry of entries) {
+    if (entry.kind === "directory") reachable.add(entry.path);
+  }
+  for (const [path, error] of errors) {
+    if (reachable.has(path)) return error;
+  }
+  return null;
+}
+
 export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const m = useMessages();
   const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
@@ -90,7 +105,6 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
             recentListings.set(atom, { at: Date.now(), generation, entries: children });
           else recentListings.delete(atom);
           const listed = listings.current.get(directoryPath);
-          const next = new Map(listings.current).set(directoryPath, children);
           const childDirectories = new Set(
             children.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
           );
@@ -107,7 +121,6 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
                 input: { cwd, directoryPath: path },
               }),
             );
-            next.delete(path);
             loaded.current.delete(path);
             requested.current.delete(path);
             stale.current.delete(path);
@@ -129,6 +142,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
               );
             });
           if (!unchanged) {
+            const next = new Map(listings.current).set(directoryPath, children);
+            for (const path of removed) next.delete(path);
             listings.current = next;
             setDirectories(next);
           }
@@ -228,11 +243,6 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   };
   visit("");
 
-  const reachableDirectories = new Set([
-    "",
-    ...entries.filter((entry) => entry.kind === "directory").map((entry) => entry.path),
-  ]);
-
   // Reads the root and every failed folder with its ancestors, so Retry reaches collapsed folders.
   // Every other listed folder waits for `revalidate`, so a refresh costs what is on screen.
   const refresh = () => {
@@ -263,6 +273,6 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     isPending: pending > 0,
     loadingDirectories,
     ready: directories.has(""),
-    error: [...errors].find(([path]) => reachableDirectories.has(path))?.[1] ?? null,
+    error: firstReachableError(errors, entries),
   };
 }

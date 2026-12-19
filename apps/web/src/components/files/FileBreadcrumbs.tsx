@@ -3,7 +3,7 @@ import { Spinner } from "~/components/ui/spinner";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { ArrowLeftIcon, ChevronRightIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useState } from "react";
+import { type MouseEvent, useState } from "react";
 
 import { MaterialEntryIcon } from "~/components/files/MaterialEntryIcon";
 import {
@@ -35,6 +35,7 @@ interface FileBreadcrumbsProps {
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   /** Navigates to a folder; an empty path is the workspace root. */
+  readonly onPathContextMenu: (event: MouseEvent<HTMLElement>, crumb: FileBreadcrumb) => void;
   readonly onNavigateFolder: (relativePath: string) => void;
   readonly onOpenFile: (relativePath: string) => void;
   readonly projectName: string;
@@ -314,6 +315,7 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
               key={crumb.path || "project"}
               className="flex min-w-0 shrink-0 items-center"
               data-file-crumb
+              onContextMenu={(event) => props.onPathContextMenu(event, crumb)}
               data-current-file-crumb={current}
             >
               {current ? (

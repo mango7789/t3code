@@ -69,6 +69,38 @@ export function subscribeDocumentActivity(listener: () => void, view?: Window): 
   };
 }
 
+export function pollWhileVisible(
+  refresh: () => void,
+  intervalMs: number,
+  options: { immediate?: boolean; refreshOnReturn?: boolean } = {},
+): () => void {
+  let previous = getDocumentActivity();
+  let due = Date.now() + (options.immediate ? 0 : intervalMs);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    const now = Date.now();
+    const ready = now >= due;
+    if (ready) due = now + intervalMs;
+    timer = setTimeout(schedule, due - now);
+    if (ready) refresh();
+  };
+  if (previous.visible) schedule();
+  const stop = subscribeDocumentActivity(() => {
+    const next = getDocumentActivity();
+    const was = previous;
+    previous = next;
+    if (!next.visible) clearTimeout(timer);
+    else if (!was.visible) {
+      if (options.refreshOnReturn) due = 0;
+      schedule();
+    } else if (options.refreshOnReturn && next.focused && !was.focused) refresh();
+  });
+  return () => {
+    clearTimeout(timer);
+    stop();
+  };
+}
+
 /**
  * Fires on every window focus and every switch to a visible tab. Unlike
  * `subscribeDocumentActivity` it does not wait for the cached activity to flip:

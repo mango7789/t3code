@@ -54,21 +54,14 @@ export function resolveFittedBrowserViewport(
   zoomFactor = 1,
 ): Exclude<PreviewViewportSetting, { readonly _tag: "fill" }> {
   if (setting._tag !== "fill") return setting;
-  const normalizedZoomFactor = normalizeZoomFactor(zoomFactor);
-  if (sourceContent) {
-    return {
-      _tag: "freeform",
-      width: Math.max(
+  // Keep the site's layout width, but use a landscape viewport when a narrow panel floats.
+  const width = sourceContent
+    ? Math.max(
         1,
-        Math.round(sourceContent.width / sourceContent.scale / normalizedZoomFactor),
-      ),
-      height: Math.max(
-        1,
-        Math.round(sourceContent.height / sourceContent.scale / normalizedZoomFactor),
-      ),
-    };
-  }
-  return { _tag: "freeform", width: 1280, height: 800 };
+        Math.round(sourceContent.width / sourceContent.scale / normalizeZoomFactor(zoomFactor)),
+      )
+    : 1280;
+  return { _tag: "freeform", width, height: Math.round((width * 5) / 8) };
 }
 
 export function resolveHiddenBrowserViewportSize(input: {

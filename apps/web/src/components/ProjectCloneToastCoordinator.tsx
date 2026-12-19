@@ -78,7 +78,7 @@ function EnvironmentCloneToasts({ environmentId }: { environmentId: EnvironmentI
   const clones = useEnvironmentProjectClones(environmentId);
   const toastHolds = useProjectCloneToastHolds();
   const handleNewThread = useNewThreadHandler();
-  const { draftId: routeDraftId } = useParams({ strict: false });
+  const routeDraftId = useParams({ strict: false, select: (params) => params.draftId });
   const cancelClone = useAtomCommand(sourceControlEnvironment.cancelProjectClone, {
     reportFailure: false,
   });

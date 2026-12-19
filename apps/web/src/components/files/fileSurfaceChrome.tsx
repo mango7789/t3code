@@ -92,8 +92,11 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     color: var(--code-foreground, var(--foreground)) !important;
   }
 
-  /* The editor positions carets and selections at gutter width + 1ch. Shift only the fold button. */
-  :host([data-file-folds]) [data-column-number] { padding-inline: 10px 17px; }
+  /* Keep Git buttons clear of the panel's resize handle and the line number. */
+  :host { --git-inset: 4px; --git-hit-width: 10px; }
+  @media (any-pointer: coarse) { :host { --git-inset: 8px; --git-hit-width: 16px; } }
+  [data-column-number] { padding-inline-start: calc(var(--git-inset) + var(--git-hit-width)); }
+  :host([data-file-folds]) [data-column-number] { padding-inline-end: 11px; }
   [data-fold-line] {
     position: absolute; top: 0; right: calc(1px - 1ch); z-index: 3;
     width: 16px; height: 1lh; padding: 0; border: 0;
@@ -136,17 +139,13 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
   }
   [data-column-number]:has(> [data-git-mark]) { position: relative; }
   [data-git-mark] {
-    position: absolute; inset: 0 auto 0 0; width: 8px; z-index: 3;
-    cursor: pointer; padding: 0; border: none; background: transparent;
+    position: absolute; inset: 0 auto 0 var(--git-inset); width: var(--git-hit-width); z-index: 3;
+    cursor: pointer; padding: 0; border: none; background: transparent; box-sizing: border-box;
     border-left: 4px solid light-dark(#2090d3, #1b81a8);
   }
   [data-git-mark="added"] { border-color: light-dark(#48985d, #487e02); }
-  [data-git-mark="deleted"] { border: none; }
-  [data-git-mark="deleted"]::after {
-    content: ""; position: absolute; inset: 0; background: #e51400;
-    clip-path: polygon(0 52%,100% 78%,0 100%);
-  }
-  [data-git-mark]:hover { width: 10px; border-left-width: 6px; }
+  [data-git-mark="deleted"] { border-color: light-dark(#cf332b, #ff7468); }
+  [data-git-mark]:hover { border-left-width: 6px; }
   /* Tint through --diffs-line-bg, not background-color. The editor paints row
      tints on a layer below its text selection; a background on the row itself
      covers the selection and makes selected text on this line invisible. */

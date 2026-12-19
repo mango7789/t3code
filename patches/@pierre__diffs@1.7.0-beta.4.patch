@@ -29,7 +29,7 @@ index 2f3e1a6..f0f1399 100644
    private hasUniformLineHeights;
    private currentGhostTextRows;
 +  /** One-based hidden line -> enclosing visible fold. The source document stays intact. */
-+  setLineFolds(hidden: ReadonlyMap<number, { start: number; end: number }>, reveal: (line: number) => void): void;
++  setLineFolds(hidden: Pick<ReadonlyMap<number, { start: number; end: number }>, "size" | "get" | "has">, reveal: (line: number) => void): void;
 +  getFoldSource(): string;
 +  isLineInCollapsedContext(line: number): boolean;
 +  revealLine(line: number): boolean;

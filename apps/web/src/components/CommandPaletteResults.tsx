@@ -71,7 +71,11 @@ export function CommandPaletteResults(props: CommandPaletteResultsProps) {
                   item={item}
                   key={item.value}
                   keybindings={props.keybindings}
-                  isActive={props.highlightedItemValue === item.value}
+                  isActive={
+                    props.highlightedItemValue === undefined
+                      ? undefined
+                      : props.highlightedItemValue === item.value
+                  }
                   onExecuteItem={props.onExecuteItem}
                 />
               )
@@ -299,7 +303,7 @@ function DisabledCommandPaletteResultRow(props: {
 const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   index?: number;
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
-  isActive: boolean;
+  isActive: boolean | undefined;
   keybindings: ResolvedKeybindingsConfig;
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
 }) {
@@ -311,7 +315,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
     <CommandItem
       {...(props.index === undefined ? {} : { index: props.index })}
       value={props.item.value}
-      active={props.isActive}
+      {...(props.isActive === undefined ? {} : { active: props.isActive })}
       aria-current={props.item.current || undefined}
       {...(props.item.kind === "action" && props.item.checked !== undefined
         ? { "aria-checked": props.item.checked }
@@ -342,7 +346,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
           pinned={props.item.pin.pinned}
           onToggle={props.item.pin.toggle}
           shortcutLabel={shortcutLabelForCommand(props.keybindings, "thread.pin")}
-          active={props.isActive}
+          active={!!props.isActive}
         />
       ) : null}
       {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}

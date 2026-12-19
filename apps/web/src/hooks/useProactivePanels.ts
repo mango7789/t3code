@@ -23,7 +23,7 @@ import {
 } from "../components/ChatView.logic";
 
 // Settings and drafts unmount ChatView; remember links until the page reloads.
-const observedThreadPullRequests = new Map<string, ThreadLinkedPullRequest | null>();
+const observedThreadPullRequests = new Map<string, ThreadLinkedPullRequest>();
 
 /**
  * Opens the right panel on its own when there is something new to look at:
@@ -92,7 +92,7 @@ export function useProactivePanels(input: {
     }
     const panels = useRightPanelStore.getState();
     const observation = observeProactivePanelUserChoice(proactivePanelObservationRef.current, {
-      threadKey: threadKey,
+      threadKey,
       runningTurnId: activeRunningTurnId,
       userActionRevision: panels.getUserActionRevision(threadRef),
     });
@@ -106,8 +106,10 @@ export function useProactivePanels(input: {
     const openSurface = selectActiveRightPanelSurface(panels.byThreadKey, threadRef);
     const previousPullRequest = observedThreadPullRequests.get(threadKey) ?? null;
     // A missing link during loading must not erase the last observed one.
-    if (linkedThreadPullRequest !== null || !threadDetailLoading) {
+    if (linkedThreadPullRequest !== null) {
       observedThreadPullRequests.set(threadKey, linkedThreadPullRequest);
+    } else if (!threadDetailLoading && previousPullRequest !== null) {
+      observedThreadPullRequests.delete(threadKey);
     }
     const followSelectedPullRequest = shouldRetargetThreadPullRequestPanel(
       previousPullRequest,

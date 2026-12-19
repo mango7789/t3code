@@ -1,3 +1,4 @@
+import { visitCodeSpans } from "@t3tools/shared/markdownLinks";
 import { githubHeadingSlug } from "./markdownFragments";
 
 // Footnotes, container directives and display math can tie blocks together.
@@ -56,25 +57,13 @@ function saveStreamCheckpoint(replacedIndex: number, next: StreamBlockCheckpoint
   cachedPrefixChars += next.prefix.length;
 }
 
-// An odd run of backslashes escapes one backtick of an opening run; a closing run is never escaped.
 function stripCodeSpans(line: string): string {
-  const runEndByLength = new Map<number, number>();
-  const spanEndByOpen = new Map<number, number>();
-  for (const { 0: ticks, index } of Array.from(line.matchAll(/`+/g)).reverse()) {
-    let slashes = 0;
-    while (line[index - slashes - 1] === "\\") slashes++;
-    const open = index + (slashes % 2);
-    const spanEnd = runEndByLength.get(index + ticks.length - open);
-    if (spanEnd !== undefined) spanEndByOpen.set(open, spanEnd);
-    runEndByLength.set(ticks.length, index + ticks.length);
-  }
   let kept = "";
   let from = 0;
-  for (const [open, spanEnd] of Array.from(spanEndByOpen).reverse()) {
-    if (open < from) continue;
+  visitCodeSpans(line, (open, _start, _end, end) => {
     kept += line.slice(from, open);
-    from = spanEnd;
-  }
+    from = end;
+  });
   return kept + line.slice(from);
 }
 
@@ -96,7 +85,7 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
     return null;
   }
 
-  const blocks = base ? [...base.finishedBlocks] : [];
+  const completed: string[] = [];
   let blockStart = 0;
   let lineStart = 0;
   const hasFences = source.includes("```") || source.includes("~~~");
@@ -107,7 +96,6 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   let insightIndent: string | null = null;
   const headingKeys = base ? new Set(base.headingKeys) : new Set<string>();
   let hadFormattedHeading = base?.hadFormattedHeading ?? false;
-  let checkpointStart = 0;
   let checkpointHadFormattedHeading = hadFormattedHeading;
   // Whether a "<" sits outside code fences, where it may be raw HTML.
   let mayHaveHtml = base?.mayHaveHtml ?? false;
@@ -178,9 +166,8 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
         // A block starting with a BOM would treat it as the document's leading one.
         !line.startsWith("\ufeff")
       ) {
-        blocks.push(source.slice(blockStart, lineStart));
+        completed.push(source.slice(blockStart, lineStart));
         blockStart = lineStart;
-        checkpointStart = lineStart;
         keysSinceCheckpoint.length = 0;
         checkpointHadFormattedHeading = hadFormattedHeading;
         checkpointMayHaveHtml = mayHaveHtml;
@@ -223,23 +210,28 @@ function scanMarkdownBlocks(text: string, base: StreamBlockCheckpoint | null): S
   }
   // Raw HTML can supply its own ids, which renumber the slugs the formatted headings were given.
   if (hadFormattedHeading && mayHaveHtml) return null;
-  blocks.push(source.slice(blockStart));
-
   let checkpoint: StreamBlockCheckpoint | null = base;
-  if (checkpointStart > 0) {
+  if (blockStart > 0) {
     for (const key of keysSinceCheckpoint) {
       headingKeys.delete(key);
     }
-    const newBlockStart = startOffset + checkpointStart;
+    const prefix = text.slice(0, startOffset + blockStart);
+    // A cached slice can pin the entire reply in V8. Copy only newly finished
+    // blocks and small prefixes, never the growing tail or earlier blocks.
+    const detached = structuredClone({
+      completed,
+      prefix: prefix.length < text.length / 2 ? prefix : null,
+    });
     checkpoint = {
-      prefix: text.slice(0, newBlockStart),
-      finishedBlocks: blocks.slice(0, -1),
+      prefix: detached.prefix ?? prefix,
+      finishedBlocks: base ? base.finishedBlocks.concat(detached.completed) : detached.completed,
       headingKeys,
       hadFormattedHeading: checkpointHadFormattedHeading,
       mayHaveHtml: checkpointMayHaveHtml,
     };
   }
-  return { blocks, checkpoint };
+  const tail = source.slice(blockStart);
+  return { blocks: checkpoint ? checkpoint.finishedBlocks.concat(tail) : [tail], checkpoint };
 }
 
 // The cut is only valid while the line after it still starts a new block, which streaming can undo.

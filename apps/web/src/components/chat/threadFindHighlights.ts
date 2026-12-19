@@ -117,7 +117,12 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
 }
 
 /** The DOM range of `length` characters at `offset` of a run's text. */
-export function findRunRange(run: FindRun, offset: number, length: number): Range | null {
+export function findRunRange(
+  run: FindRun,
+  offset: number,
+  length: number,
+  range = new Range(),
+): Range | null {
   const { nodes } = run;
   // The first node from `from` whose end is past `position`, or at it when `inclusive`.
   const nodeAt = (position: number, from: number, inclusive: boolean) => {
@@ -137,17 +142,50 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   if (!start || !end) return null;
   const domOffset = (entry: FindRunNode, position: number) =>
     entry.domOffsets?.[position - entry.start] ?? position - entry.start;
-  const range = new Range();
   range.setStart(start.node, domOffset(start, offset));
   range.setEnd(end.node, domOffset(end, offset + length));
   return range;
 }
 
-export function collectThreadFindRanges(container: HTMLElement, query: string): ThreadFindRange[] {
-  if (query.length === 0) return [];
+function firstWhere(
+  low: number,
+  high: number,
+  rectAt: (index: number) => DOMRect,
+  isPast: (rect: DOMRect) => boolean,
+): number {
+  const firstShown = (index: number, high: number): [number, DOMRect | null] => {
+    for (; index < high; index++) {
+      const rect = rectAt(index);
+      if (rect.height > 0) return [index, rect];
+    }
+    return [high, null];
+  };
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const [probe, rect] = firstShown(mid, high);
+    if (!rect || isPast(rect)) high = mid;
+    else low = probe + 1;
+  }
+  return low;
+}
 
-  const ranges: ThreadFindRange[] = [];
-  const occurrenceByRowId = new Map<string, number>();
+function hasColumns(element: Element, row: Element, columns?: Map<Element, boolean>): boolean {
+  let multicol = columns?.get(element);
+  if (multicol === undefined) {
+    const style = getComputedStyle(element);
+    multicol =
+      style.columnCount !== "auto" ||
+      style.columnWidth !== "auto" ||
+      (element !== row &&
+        element.parentElement !== null &&
+        hasColumns(element.parentElement, row, columns));
+    columns?.set(element, multicol);
+  }
+  return multicol;
+}
+
+function* matchingRuns(container: HTMLElement, query: string) {
+  if (query.length === 0) return;
 
   for (const scope of container.querySelectorAll(THREAD_FIND_TEXT_SELECTOR)) {
     if (scope.parentElement?.closest(THREAD_FIND_TEXT_SELECTOR)) continue;
@@ -156,16 +194,52 @@ export function collectThreadFindRanges(container: HTMLElement, query: string): 
     for (const run of collectFindRuns(scope)) {
       const lengths: number[] = [];
       const offsets = findThreadSearchOccurrences(run.text, query, lengths);
-      for (const [index, offset] of offsets.entries()) {
-        const range = findRunRange(run, offset, lengths[index]!);
-        if (!range) continue;
-        const occurrence = occurrenceByRowId.get(rowId) ?? 0;
-        ranges.push({ rowId, occurrence, range });
-        occurrenceByRowId.set(rowId, occurrence + 1);
-      }
+      if (offsets.length > 0) yield { rowId, run, offsets, lengths };
     }
   }
+}
+
+export function collectThreadFindRanges(container: HTMLElement, query: string): ThreadFindRange[] {
+  const ranges: ThreadFindRange[] = [];
+  const occurrenceByRowId = new Map<string, number>();
+  for (const { rowId, run, offsets, lengths } of matchingRuns(container, query)) {
+    let occurrence = occurrenceByRowId.get(rowId) ?? 0;
+    for (let index = 0; index < offsets.length; index++) {
+      const range = findRunRange(run, offsets[index]!, lengths[index]!);
+      if (range) ranges.push({ rowId, occurrence: occurrence++, range });
+    }
+    occurrenceByRowId.set(rowId, occurrence);
+  }
   return ranges;
+}
+
+export function firstVisibleOccurrence(row: HTMLElement, query: string, top: number): number {
+  let count = 0;
+  const probe = new Range();
+  for (const { run, offsets, lengths } of matchingRuns(row, query)) {
+    const rectAt = (index: number) =>
+      findRunRange(run, offsets[index]!, lengths[index]!, probe)!.getBoundingClientRect();
+    const first = rectAt(0);
+    if (first.bottom > top) return count;
+    // Separate inline boxes and columns can put later matches above earlier ones.
+    const parent = run.nodes.length === 1 ? run.nodes[0]!.node.parentElement : null;
+    let index = 1;
+    if (
+      offsets.length > 8 &&
+      parent &&
+      first.height > 0 &&
+      top >= 0 &&
+      getComputedStyle(parent).writingMode === "horizontal-tb" &&
+      !hasColumns(parent, row)
+    ) {
+      index = firstWhere(1, offsets.length, rectAt, (rect) => rect.bottom > top);
+    }
+    for (; index < offsets.length; index++) {
+      if (rectAt(index).bottom > top) return count + index;
+    }
+    count += offsets.length;
+  }
+  return count;
 }
 
 const FOLD_SELECTOR = "[hidden], [data-thread-find-fold]";
@@ -234,11 +308,12 @@ export function useThreadFindHighlights(input: {
     }
 
     const cache = new Map<Element, readonly ThreadFindRange[]>();
-    const paint = makeThreadFindHighlightPainter(container);
+    const matchesByRow = new Map<string, readonly ThreadFindRange[]>();
+    const paint = makeThreadFindHighlightPainter(container, matchesByRow);
     paintRef.current = paint;
     const repaint = () => {
       const rows = new Set(container.querySelectorAll("[data-timeline-row-id]"));
-      const ranges: ThreadFindRange[] = [];
+      matchesByRow.clear();
       for (const row of rows) {
         let matches = cache.get(row);
         if (
@@ -250,10 +325,11 @@ export function useThreadFindHighlights(input: {
           matches = collectThreadFindRanges(row as HTMLElement, query);
           cache.set(row, matches);
         }
-        for (const match of matches) ranges.push(match);
+        if (matches.length > 0) matchesByRow.set(matches[0]!.rowId, matches);
       }
       for (const row of cache.keys()) if (!rows.has(row)) cache.delete(row);
-      paint.update(cache, ranges, readSelection());
+      paint.place(cache);
+      paint.select(readSelection());
     };
     let frame: number | null = null;
     let dirty = false;
@@ -360,18 +436,6 @@ function textRuns(row: Element, matches: readonly ThreadFindRange[]): readonly T
     return display;
   };
   const columns = new Map<Element, boolean>();
-  const inColumns = (element: Element): boolean => {
-    let multicol = columns.get(element);
-    if (multicol === undefined) {
-      const style = getComputedStyle(element);
-      multicol =
-        style.columnCount !== "auto" ||
-        style.columnWidth !== "auto" ||
-        (element !== row && element.parentElement !== null && inColumns(element.parentElement));
-      columns.set(element, multicol);
-    }
-    return multicol;
-  };
   const runs: TextRun[] = [];
   let text: Node | null = null;
   for (const [index, { range }] of matches.entries()) {
@@ -393,7 +457,14 @@ function textRuns(row: Element, matches: readonly ThreadFindRange[]): readonly T
       last.end = index + 1;
       continue;
     }
-    runs.push({ start: index, end: index + 1, box, item, hidden, ordered: !inColumns(box) });
+    runs.push({
+      start: index,
+      end: index + 1,
+      box,
+      item,
+      hidden,
+      ordered: !hasColumns(box, row, columns),
+    });
   }
   textRunsByMatches.set(matches, runs);
   return runs;
@@ -408,7 +479,7 @@ function matchesInZone(
   shown: Set<Range>,
 ): void {
   const rowBox = row.getBoundingClientRect();
-  if (matches.length === 0 || rowBox.bottom < zone.top || rowBox.top > zone.bottom) return;
+  if (rowBox.bottom < zone.top || rowBox.top > zone.bottom) return;
   const intersects = (rect: DOMRect) => rect.bottom >= zone.top && rect.top <= zone.bottom;
   for (const run of textRuns(row, matches)) {
     if (run.hidden) continue;
@@ -420,37 +491,28 @@ function matchesInZone(
           shown.add(matches[index]!.range);
       continue;
     }
-    const firstShown = (index: number, high: number): [number, DOMRect | null] => {
-      for (; index < high; index++) {
-        const rect = matches[index]!.range.getBoundingClientRect();
-        if (rect.height > 0) return [index, rect];
-      }
-      return [high, null];
-    };
-    const firstWhere = (isPast: (rect: DOMRect) => boolean) => {
-      let low = run.start;
-      let high = run.end;
-      while (low < high) {
-        const mid = (low + high) >>> 1;
-        const [probe, rect] = firstShown(mid, high);
-        if (!rect || isPast(rect)) high = mid;
-        else low = probe + 1;
-      }
-      return low;
-    };
-    const end = firstWhere((rect) => rect.top > zone.bottom);
-    for (let index = firstWhere((rect) => rect.bottom >= zone.top); index < end; index++)
+    const firstInRun = (isPast: (rect: DOMRect) => boolean) =>
+      firstWhere(
+        run.start,
+        run.end,
+        (index) => matches[index]!.range.getBoundingClientRect(),
+        isPast,
+      );
+    const end = firstInRun((rect) => rect.top > zone.bottom);
+    for (let index = firstInRun((rect) => rect.bottom >= zone.top); index < end; index++)
       shown.add(matches[index]!.range);
   }
 }
 
-function makeThreadFindHighlightPainter(container: HTMLElement) {
+function makeThreadFindHighlightPainter(
+  container: HTMLElement,
+  matchesByRow: ReadonlyMap<string, readonly ThreadFindRange[]>,
+) {
   const view = container.ownerDocument.defaultView ?? window;
   const inactive = new view.Highlight();
   const active = new view.Highlight();
   const zoned = new Set<Range>();
   const windows = new Map<Element, Set<Range>>();
-  const rangesByRow = new Map<string, Range[]>();
   let selected: Range | null = null;
   const opened = new WeakSet<Element>();
   let shownKey: string | null = null;
@@ -468,11 +530,12 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     const viewport = container.getBoundingClientRect();
     const zone = { top: viewport.top - viewport.height, bottom: viewport.bottom + viewport.height };
     for (const [row, previous] of windows) {
-      if (rows.has(row)) continue;
+      if (rows.get(row)?.length) continue;
       for (const range of previous) hide(range);
       windows.delete(row);
     }
     for (const [row, matches] of rows) {
+      if (matches.length === 0) continue;
       const shown = new Set<Range>();
       matchesInZone(row, matches, zone, shown);
       const previous = windows.get(row);
@@ -485,7 +548,7 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
     const next =
       selection.activeRowId === null
         ? null
-        : (rangesByRow.get(selection.activeRowId)?.[selection.activeOccurrence] ?? null);
+        : (matchesByRow.get(selection.activeRowId)?.[selection.activeOccurrence]?.range ?? null);
     if (selected && selected !== next && zoned.has(selected)) {
       if (foldsHiding(selected, container).length === 0) inactive.add(selected);
     }
@@ -511,19 +574,5 @@ function makeThreadFindHighlightPainter(container: HTMLElement) {
       selection.onActiveRange(next);
     }
   };
-  const update = (
-    rows: ReadonlyMap<Element, readonly ThreadFindRange[]>,
-    ranges: readonly ThreadFindRange[],
-    selection: ThreadFindSelection,
-  ) => {
-    rangesByRow.clear();
-    for (const match of ranges) {
-      const row = rangesByRow.get(match.rowId) ?? [];
-      row[match.occurrence] = match.range;
-      rangesByRow.set(match.rowId, row);
-    }
-    place(rows);
-    select(selection);
-  };
-  return { update, place, select };
+  return { place, select };
 }

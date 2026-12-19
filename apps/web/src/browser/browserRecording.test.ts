@@ -83,7 +83,7 @@ vi.mock("~/hooks/useSettings", () => ({
 }));
 
 import {
-  readActiveBrowserRecordingTabIds,
+  findActiveBrowserRecordingRuntimeTabId,
   startBrowserRecording,
   stopBrowserRecording,
 } from "./browserRecording";
@@ -181,22 +181,30 @@ describe("browser recording", () => {
       threadId: ThreadId.make("thread-recording-second"),
     };
     await Promise.all([
-      startBrowserRecording("recording-tab", firstThreadRef),
-      startBrowserRecording("recording-tab-2", secondThreadRef),
+      startBrowserRecording("recording-tab", firstThreadRef, "shared"),
+      startBrowserRecording("recording-tab-2", secondThreadRef, "shared"),
     ]);
 
     expect(startScreencast).toHaveBeenCalledTimes(2);
     expect(events).toContain("publish:recording-tab,recording-tab-2");
-    expect(readActiveBrowserRecordingTabIds()).toEqual(
-      new Set(["recording-tab", "recording-tab-2"]),
+    expect(findActiveBrowserRecordingRuntimeTabId(firstThreadRef, "shared")).toBe("recording-tab");
+    expect(findActiveBrowserRecordingRuntimeTabId(secondThreadRef, "shared")).toBe(
+      "recording-tab-2",
     );
-    expect(readActiveBrowserRecordingTabIds(firstThreadRef)).toEqual(new Set(["recording-tab"]));
-    expect(readActiveBrowserRecordingTabIds(secondThreadRef)).toEqual(new Set(["recording-tab-2"]));
+    expect(findActiveBrowserRecordingRuntimeTabId(firstThreadRef, "other")).toBeNull();
+    expect(
+      findActiveBrowserRecordingRuntimeTabId(
+        { ...firstThreadRef, environmentId: EnvironmentId.make("other") },
+        "shared",
+      ),
+    ).toBeNull();
 
     await stopBrowserRecording("recording-tab");
-    expect(readActiveBrowserRecordingTabIds()).toEqual(new Set(["recording-tab-2"]));
+    expect(findActiveBrowserRecordingRuntimeTabId(firstThreadRef, "shared")).toBeNull();
+    expect(events).toContain("publish:recording-tab-2");
     await stopBrowserRecording("recording-tab-2");
-    expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
+    expect(findActiveBrowserRecordingRuntimeTabId(secondThreadRef, "shared")).toBeNull();
+    expect(events).toContain("clear");
     expect(save).toHaveBeenCalledTimes(2);
   });
 });

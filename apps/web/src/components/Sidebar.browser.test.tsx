@@ -1342,6 +1342,108 @@ describe("sidebar thread card layout", () => {
     ).not.toBeNull();
   });
 
+  it("groups Working independently and pages projects by environment", async () => {
+    await using _viewport = await useDesktopViewport();
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      boringSidebarEnabled: true,
+      sidebarWorkingShelfEnabled: true,
+      sidebarProjectThreadLimit: 2,
+    });
+
+    const proj = project("local-project");
+    const remoteId = EnvironmentId.make("remote");
+    const remote = { ...project("remote-project"), environmentId: remoteId };
+    const more = Array.from({ length: 11 }, (_, index) => project("other-" + index));
+    const settings = useUiStateStore.getState().projectExpandedById;
+    stack.defer(() => useUiStateStore.setState({ projectExpandedById: settings }));
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: proj.environmentId, label: "Mac" },
+      { environmentId: remoteId, label: "144" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([proj, ...more, remote]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      { ...threadShell(remote.id, 13), environmentId: remoteId, hasPendingUserInput: true },
+      { ...threadShell(remote.id, 14), environmentId: remoteId },
+      {
+        ...threadShell(remote.id, 15),
+        environmentId: remoteId,
+        latestUserMessageAt: "2020-01-01T00:00:00Z",
+      },
+      { ...threadShell(proj.id, 12), hasPendingUserInput: true },
+      ...more.map((item, index) => threadShell(item.id, index)),
+    ]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(remoteId, ThreadId.make("thread-15")),
+    });
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId: proj.environmentId, projectId: proj.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: null,
+    });
+
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const routeReveal = { observedKey: null, pendingKey: null };
+
+    await using screen = await render(
+      <SidebarProvider>
+        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={routeReveal} />
+        </div>
+      </SidebarProvider>,
+    );
+    for (const shelf of ["working", "completed"]) {
+      const toggle = screen.getByTestId("sidebar-" + shelf + "-shelf-toggle");
+      if (toggle.element().getAttribute("aria-expanded") !== "true") await userEvent.click(toggle);
+    }
+    const work = screen.container.querySelectorAll<HTMLElement>(
+      '[data-sidebar-row^="working-environment:"]',
+    );
+    const folders = () =>
+      screen.container.querySelectorAll('[data-testid="sidebar-project-folder"]');
+    expect([...work].map((row) => row.textContent)).toEqual(["Mac1", "1441"]);
+    expect(folders()).toHaveLength(11);
+    const toggleMac = page.elementLocator(work[0]!);
+    await userEvent.click(toggleMac);
+    expect(
+      screen.container.querySelectorAll('[data-sidebar-section="working"][data-thread-item]'),
+    ).toHaveLength(1);
+    expect(folders()).toHaveLength(11);
+    const moreButton = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row^="project-environment:"][data-sidebar-row$=":more"]',
+    )!;
+    expect(moreButton.textContent).toContain("2");
+    await userEvent.click(page.elementLocator(moreButton));
+    expect(folders()).toHaveLength(13);
+    await userEvent.click(page.elementLocator(moreButton));
+    expect(folders()).toHaveLength(11);
+    await userEvent.click(toggleMac);
+    const projectMore = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row^="folder:"][data-sidebar-row$=":more"]',
+    )!;
+    expect(projectMore.textContent).toContain("1");
+    const current = screen.container.querySelector(
+      '[data-project-thread][data-thread-item$="thread-15"]',
+    );
+    expect(current).not.toBeNull();
+    await userEvent.click(page.elementLocator(projectMore));
+    await expect.element(page.getByRole("button", { name: "Show less" })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Show less" }));
+    await expect.element(page.getByRole("button", { name: "Show 1 more" })).toBeVisible();
+  });
+
   it("keeps running subagents in Working while folding local and remote children under their parent", async () => {
     await using _viewport = await useDesktopViewport();
     using stack = new DisposableStack();
@@ -1453,10 +1555,15 @@ describe("sidebar thread card layout", () => {
       routeThreadRef: null,
     });
 
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    const routeReveal = { observedKey: null, pendingKey: null };
     const view = () => (
       <SidebarProvider>
-        <div className="flex w-64 min-w-0 flex-col overflow-hidden">
-          <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+        <div className="flex h-64 w-64 min-w-0 flex-col overflow-hidden">
+          <Sidebar routeReveal={routeReveal} />
         </div>
       </SidebarProvider>
     );
@@ -1498,7 +1605,11 @@ describe("sidebar thread card layout", () => {
     expect(withoutBadgeRow.textContent).toContain("VPS");
     const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
     const parent = page.elementLocator(projectRows()[0]!.querySelector("[data-sidebar-row]")!);
+    const viewport = withBadgeRow.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+    viewport.scrollTop = viewport.scrollHeight;
     await userEvent.click(parent);
+    const top = viewport.scrollTop;
+    expect(top).toBeGreaterThan(0);
     expect(navigate).toHaveBeenCalledOnce();
     expect(projectRows()).toHaveLength(3);
     vi.mocked(useThreadRouteTarget).mockReturnValue({
@@ -1506,6 +1617,8 @@ describe("sidebar thread card layout", () => {
       threadRef: scopeThreadRef(proj.environmentId, workingWithSubagents.id),
     });
     await screen.rerender(view());
+    await vi.waitFor(() => expect(routeReveal.pendingKey).toBeNull());
+    expect(viewport.scrollTop).toBe(top);
     await userEvent.click(parent);
     expect(projectRows()).toHaveLength(1);
     expect(withoutBadgeRow.isConnected).toBe(true);

@@ -5,6 +5,7 @@ import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
+  isOrchestrationV2WorkActive,
   type OrchestrationV2ProviderTurn,
   type RunAttemptId,
 } from "@t3tools/contracts";
@@ -82,6 +83,7 @@ import {
 } from "@t3tools/shared/codexArtifactTemplates";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  type ChatAttachment,
   type ChatMessage,
   isImageAttachment,
   type SessionPhase,
@@ -399,40 +401,23 @@ export function resolveDraftHeroState(input: {
 }
 
 /** Remounting or initially emptying LegendList flashes the chat pane, even for cached threads. */
-export type HeldThreadTimeline<T extends readonly unknown[]> = {
-  threadKey: string | null;
-  entries: T;
-};
-
 const MAX_REMEMBERED_THREAD_TIMELINES = 16;
+const rememberedThreadTimelines = new Map<string, readonly unknown[]>();
 
-let rememberedThreadTimelines = new Map<string, HeldThreadTimeline<readonly unknown[]>>();
-let rememberedThreadTimelineOrder: string[] = [];
-
-function rememberThreadTimelineEntries(held: HeldThreadTimeline<readonly unknown[]>): void {
-  if (held.threadKey === null) {
-    return;
+export function rememberReadyThreadTimeline({
+  threadKey,
+  entries,
+}: {
+  threadKey: string | null;
+  entries: readonly unknown[];
+}): void {
+  if (threadKey === null || entries.length === 0) return;
+  rememberedThreadTimelines.delete(threadKey);
+  rememberedThreadTimelines.set(threadKey, entries);
+  if (rememberedThreadTimelines.size > MAX_REMEMBERED_THREAD_TIMELINES) {
+    const oldest = rememberedThreadTimelines.keys().next();
+    if (!oldest.done) rememberedThreadTimelines.delete(oldest.value);
   }
-  rememberedThreadTimelines.set(held.threadKey, held);
-  rememberedThreadTimelineOrder = [
-    ...rememberedThreadTimelineOrder.filter((key) => key !== held.threadKey),
-    held.threadKey,
-  ];
-  while (rememberedThreadTimelineOrder.length > MAX_REMEMBERED_THREAD_TIMELINES) {
-    const evicted = rememberedThreadTimelineOrder.shift();
-    if (evicted !== undefined) {
-      rememberedThreadTimelines.delete(evicted);
-    }
-  }
-}
-
-export function rememberReadyThreadTimeline<T extends readonly unknown[]>(
-  held: HeldThreadTimeline<T>,
-): void {
-  if (held.threadKey === null || held.entries.length === 0) {
-    return;
-  }
-  rememberThreadTimelineEntries(held);
 }
 
 export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
@@ -441,12 +426,11 @@ export function peekRememberedThreadTimeline<T extends readonly unknown[]>(
   if (threadKey === null) {
     return null;
   }
-  return (rememberedThreadTimelines.get(threadKey)?.entries as T | undefined) ?? null;
+  return (rememberedThreadTimelines.get(threadKey) as T | undefined) ?? null;
 }
 
 export function resetHeldThreadTimeline(): void {
-  rememberedThreadTimelines = new Map();
-  rememberedThreadTimelineOrder = [];
+  rememberedThreadTimelines.clear();
 }
 
 export function resolveThreadSwitchTimeline<T extends readonly unknown[]>(input: {
@@ -746,12 +730,16 @@ export async function prepareRevertedMessageAttachments(input: {
 export function timelineHasEphemeralPreviewUrls(
   entries: ReadonlyArray<Pick<TimelineEntry, "kind"> & { message?: ChatMessage }>,
 ): boolean {
-  return entries.some(
-    (entry) =>
-      entry.kind === "message" &&
-      entry.message !== undefined &&
-      collectUserMessageBlobPreviewUrls(entry.message).length > 0,
-  );
+  for (const entry of entries) {
+    if (entry.kind !== "message" || entry.message?.role !== "user") continue;
+    if (entry.message.attachments?.some(blobPreviewUrl)) return true;
+  }
+  return false;
+}
+
+function blobPreviewUrl(attachment: ChatAttachment) {
+  const url = isImageAttachment(attachment) ? attachment.previewUrl : undefined;
+  return url?.startsWith("blob:") ? url : undefined;
 }
 
 export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[] {
@@ -760,9 +748,8 @@ export function collectUserMessageBlobPreviewUrls(message: ChatMessage): string[
   }
   const previewUrls: string[] = [];
   for (const attachment of message.attachments) {
-    if (!isImageAttachment(attachment)) continue;
-    if (!attachment.previewUrl || !attachment.previewUrl.startsWith("blob:")) continue;
-    previewUrls.push(attachment.previewUrl);
+    const url = blobPreviewUrl(attachment);
+    if (url) previewUrls.push(url);
   }
   return previewUrls;
 }
@@ -1128,18 +1115,6 @@ export function createLocalDispatchSnapshot(
     runtimeStatus: runtime?.status ?? null,
     runtimeUpdatedAt: runtime?.updatedAt ?? null,
   };
-}
-
-/** Projection messages can precede visible turn items by one event; evict optimistic rows only when
- * visible. */
-export function deriveCommittedServerUserMessageIds(
-  visibleTurnItems: ReadonlyArray<ThreadStructureRow>,
-): ReadonlySet<ChatMessage["id"]> {
-  return new Set(
-    visibleTurnItems.flatMap((row) =>
-      row.item.type === "user_message" ? [row.item.messageId] : [],
-    ),
-  );
 }
 
 /**
@@ -1516,8 +1491,7 @@ export function deriveTimelineWorking(input: {
 export function planComposerTurn(input: {
   readonly messageText: string;
   readonly sendQueuesBehindSetup: boolean;
-  readonly isServerThread: boolean;
-  readonly activeMessageCount: number;
+  readonly hasThreadMessages: boolean;
   readonly sendEnvMode: DraftThreadEnvMode;
   readonly worktreePath: string | null;
   readonly activeThreadBranch: string | null;
@@ -1533,8 +1507,7 @@ export function planComposerTurn(input: {
   /** The turn starts a new provider session, so it neither compacts first nor steers. */
   readonly freshContext: boolean;
 }) {
-  const isFirstMessage =
-    !input.sendQueuesBehindSetup && (!input.isServerThread || input.activeMessageCount === 0);
+  const isFirstMessage = !input.sendQueuesBehindSetup && !input.hasThreadMessages;
   const shouldCreateWorktree =
     isFirstMessage && input.sendEnvMode === "worktree" && !input.worktreePath;
   // A stale Claude session compacts before this message so the turn does not re-read the
@@ -1734,9 +1707,13 @@ export function deriveThreadPendingBackgroundTasks(
     projection.runs.filter((run) => LIVE_RUN_STATUSES.has(run.status)).map((run) => run.id),
   );
   const foregroundTaskIds = new Set<string>();
+  const backgroundItems: ThreadStructureRow["item"][] = [];
   for (const item of projection.turnItems) {
-    if (item.runId === null || !liveRunIds.has(item.runId)) continue;
-    if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
+    if (item.runId !== null && liveRunIds.has(item.runId)) {
+      if (item.nativeItemRef?.nativeId) foregroundTaskIds.add(item.nativeItemRef.nativeId);
+    } else if (isOrchestrationV2WorkActive(item.status)) {
+      backgroundItems.push(item);
+    }
   }
   const latestRun =
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
@@ -1749,9 +1726,7 @@ export function deriveThreadPendingBackgroundTasks(
         (task) => !foregroundTaskIds.has(task.taskId),
       ),
     })),
-    turnItems: projection.turnItems.filter(
-      (item) => item.runId === null || !liveRunIds.has(item.runId),
-    ),
+    turnItems: backgroundItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     hasActiveRun: false,
     runs: projection.runs,
@@ -1788,28 +1763,31 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
   )
     return available;
   available.set(null, 0);
-  const captured = new Set(
-    projection.checkpoints.flatMap((checkpoint) =>
+  const captured = new Set<RunId>();
+  for (const checkpoint of projection.checkpoints) {
+    if (
       checkpoint.runId !== null &&
       checkpoint.appRunOrdinal !== null &&
       checkpoint.status !== "stale"
-        ? [checkpoint.runId]
-        : [],
-    ),
-  );
-  const attemptsById = new Map(projection.attempts.map((attempt) => [attempt.id, attempt]));
-  const providerTurnsById = new Map<
-    OrchestrationV2ProviderTurn["id"],
-    OrchestrationV2ProviderTurn
-  >();
+    ) {
+      captured.add(checkpoint.runId);
+    }
+  }
   const latestTurnByAttempt = new Map<RunAttemptId, OrchestrationV2ProviderTurn>();
   for (const turn of projection.providerTurns) {
-    providerTurnsById.set(turn.id, turn);
     if (turn.runAttemptId === null) continue;
     const latest = latestTurnByAttempt.get(turn.runAttemptId);
     if (latest === undefined || turn.ordinal > latest.ordinal) {
       latestTurnByAttempt.set(turn.runAttemptId, turn);
     }
+  }
+  // Some attempts link to a turn that has no reverse link.
+  let turnsById: Map<OrchestrationV2ProviderTurn["id"], OrchestrationV2ProviderTurn> | undefined;
+  for (const attempt of projection.attempts) {
+    if (attempt.providerTurnId == null || latestTurnByAttempt.has(attempt.id)) continue;
+    turnsById ??= new Map(projection.providerTurns.map((turn) => [turn.id, turn]));
+    const turn = turnsById.get(attempt.providerTurnId);
+    if (turn) latestTurnByAttempt.set(attempt.id, turn);
   }
   for (const run of projection.runs) {
     if (
@@ -1821,10 +1799,7 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
       available.set(run.id, run.ordinal);
     }
     if (run.activeAttemptId === null || !captured.has(run.id)) continue;
-    const attempt = attemptsById.get(run.activeAttemptId);
-    const providerTurn =
-      latestTurnByAttempt.get(run.activeAttemptId) ??
-      (attempt?.providerTurnId == null ? undefined : providerTurnsById.get(attempt.providerTurnId));
+    const providerTurn = latestTurnByAttempt.get(run.activeAttemptId);
     // A ready file checkpoint alone cannot restore the provider conversation.
     if (providerTurn?.providerThreadId === providerThread.id) available.set(run.id, run.ordinal);
   }
@@ -1833,9 +1808,9 @@ export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | nu
 
 /** An imported native session is bound before it has messages or runs, and its cwd is fixed. */
 export function isThreadEnvironmentLocked(input: {
-  readonly messageCount: number;
+  readonly hasMessages: boolean;
   readonly hasRuntime: boolean;
   readonly activeProviderThreadId: ProviderThreadId | null;
 }): boolean {
-  return input.messageCount > 0 || input.hasRuntime || input.activeProviderThreadId !== null;
+  return input.hasMessages || input.hasRuntime || input.activeProviderThreadId !== null;
 }

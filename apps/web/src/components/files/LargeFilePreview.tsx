@@ -52,7 +52,7 @@ function estimatedLines(preview: string, sizeBytes: number): number {
 }
 
 function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
-  const file = useFullFileText(props.src, props.preview);
+  const file = useFullFileText(props, props.preview);
   // Deciding from the full text would highlight the preview, then drop it once the file arrives.
   const highlight = estimatedLines(props.preview, props.sizeBytes) <= HIGHLIGHT_MAX_LINES;
   if (file === "too-large" || file === "failed") return <PlainViewer {...props} />;
@@ -83,7 +83,7 @@ function MarkdownText(
 ) {
   return (
     <ChunkedMarkdown
-      {...useFullFileMarkdown(props.src, props.file.text)}
+      {...useFullFileMarkdown(props, props.file.text)}
       loading={!props.file.done}
       cwd={props.markdownCwd}
       relativePath={props.name}

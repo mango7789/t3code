@@ -13,15 +13,44 @@ identity = "T3 Code Local Dev"
 executables = {str(app / "Contents/MacOS" / app.stem) for app in (target, legacy)}
 
 
-def verify(app):
+def verify(app, requirement=None):
     if app.is_symlink() or not app.is_dir():
         raise ValueError(app)
-    sp.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
-    details = sp.check_output(["codesign", "-dv", "--verbose=4", app], stderr=sp.STDOUT, text=True)
+    flags = ["-R=" + requirement] if requirement else []
+    sp.run(["codesign", "--verify", "--deep", "--strict", *flags, app], check=True)
+    details = sp.check_output(
+        ["codesign", "-dv", "--verbose=4", "-r-", app], stderr=sp.STDOUT, text=True
+    ).splitlines()
     for line in ("Identifier=com.t3tools.t3code", "Authority=" + identity):
-        if line not in details.splitlines():
+        if line not in details:
             raise ValueError(line)
     sp.run(["lipo", app / "Contents/MacOS" / app.stem, "-verify_arch", "arm64"], check=True)
+    prefix = "designated => "
+    return next((line[len(prefix):] for line in details if line.startswith(prefix)), None)
+
+
+def local_build_base(release, requirement):
+    # A build awaiting review may already contain the new shell. The packager
+    # independently matches its shell key against the current build inputs.
+    if not requirement or "certificate leaf =" not in requirement:
+        return target
+    try:
+        archive = "Contents/Resources/app.asar"
+        latest = target
+        newest = (target / archive).stat().st_mtime_ns
+        for app in release.glob(f"*-local-*/rollback/{target.name}"):
+            if app.resolve(strict=True) != app or not (app / archive).is_file():
+                continue
+            modified = (app / archive).stat().st_mtime_ns
+            if modified > newest:
+                latest, newest = app, modified
+        if latest != target:
+            verify(latest, requirement)
+            print("Verified staged build base:", latest, flush=True)
+        return latest
+    except (OSError, RuntimeError, ValueError, sp.CalledProcessError) as error:
+        print("Staged build unavailable, using installed app:", error, file=sys.stderr)
+        return target
 
 
 userdata = Path.home() / ".t3/userdata"
@@ -129,7 +158,7 @@ def main():
     slot = directory / "rollback" / target.name
     # The first build after the rename still gets its signed speech helper from Beta.
     installed = target if target.exists() else legacy
-    verify(installed)
+    requirement = verify(installed)
     if directory.stat().st_dev != installed.stat().st_dev:
         sys.exit("Cross-volume exchange is unsupported")
     if sys.argv[1] in ("prepare", "build"):
@@ -140,9 +169,10 @@ def main():
                 raise FileNotFoundError(speech)
             if (directory / "mac-arm64").exists() or slot.parent.exists():
                 sys.exit("Use a fresh release directory")
+            base = local_build_base(root / "release", requirement) if installed == target else ""
             env = dict(os.environ, T3CODE_DESKTOP_OUTPUT_DIR=str(directory),
                        T3CODE_DESKTOP_LOCAL_STORE="true", T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR="true",
-                       T3CODE_DESKTOP_LOCAL_BASE=str(installed) if installed == target else "",
+                       T3CODE_DESKTOP_LOCAL_BASE=str(base),
                        T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH=str(speech),
                        RAYON_NUM_THREADS="3", GOMAXPROCS="3")
             sp.run(["node", "scripts/build-desktop-artifact.ts", "--platform", "mac",

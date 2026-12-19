@@ -145,10 +145,11 @@ type WorkingSortInput = Pick<
 >;
 
 export function sortWorkingThreadsBySend<T extends WorkingSortInput>(threads: readonly T[]): T[] {
-  const timestamps = new Map(
-    threads.map((thread) => [
+  if (threads.length < 2) return [...threads];
+  return threads
+    .map((thread) => ({
       thread,
-      Math.max(
+      at: Math.max(
         toSortableTimestamp(thread.createdAt) ?? 0,
         toSortableTimestamp(
           (thread.latestUserAuthoredMessageAt === undefined
@@ -156,21 +157,14 @@ export function sortWorkingThreadsBySend<T extends WorkingSortInput>(threads: re
             : thread.latestUserAuthoredMessageAt) ?? undefined,
         ) ?? 0,
       ),
-    ]),
-  );
-  return sortNewestFirst(threads, timestamps);
-}
-
-function sortNewestFirst<T extends Pick<EnvironmentThreadShell, "id" | "environmentId">>(
-  threads: readonly T[],
-  timestamps: ReadonlyMap<T, number>,
-): T[] {
-  return [...threads].sort(
-    (left, right) =>
-      timestamps.get(right)! - timestamps.get(left)! ||
-      left.id.localeCompare(right.id) ||
-      left.environmentId.localeCompare(right.environmentId),
-  );
+    }))
+    .sort(
+      (left, right) =>
+        right.at - left.at ||
+        left.thread.id.localeCompare(right.thread.id) ||
+        left.thread.environmentId.localeCompare(right.thread.environmentId),
+    )
+    .map(({ thread }) => thread);
 }
 
 type TrackedInboxThread = WorkingThreadInput &
@@ -212,17 +206,22 @@ const STALE_EXIT_MS = 60_000;
  */
 export function createInboxReturnTracker() {
   const keyOf = (thread: ThreadKeyInput) => `${thread.environmentId}:${thread.id}`;
-  const states = new Map<
-    string,
-    {
-      working: boolean;
-      pending: { deadline: number; completedAt: number | null } | null;
-      placement: string | null;
-      endedAt: number | null;
-      orderedAt: string | null;
-    }
-  >();
-  const returns = new Map<string, number>();
+  type State = {
+    readonly working: boolean;
+    readonly pending: { deadline: number; completedAt: number | null } | null;
+    readonly placement: string | null;
+    readonly endedAt: number | null;
+    readonly orderedAt: string | null;
+    readonly returnedAt?: number | undefined;
+  };
+  const idle: State = {
+    working: false,
+    pending: null,
+    placement: null,
+    endedAt: null,
+    orderedAt: null,
+  };
+  let states = new Map<string, State>();
   const listeners = new Set<() => void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let version = 0;
@@ -241,11 +240,15 @@ export function createInboxReturnTracker() {
     timer = setTimeout(
       () => {
         const at = now();
+        // Earlier observations keep their answers even after the grace period expires.
+        states = new Map(states);
         for (const [key, state] of states) {
           if (state.pending !== null && state.pending.deadline <= at) {
-            state.working = false;
-            returns.set(key, state.pending.completedAt ?? at);
-            state.pending = null;
+            states.set(key, {
+              ...idle,
+              orderedAt: state.orderedAt,
+              returnedAt: state.pending.completedAt ?? at,
+            });
           }
         }
         schedule();
@@ -267,35 +270,29 @@ export function createInboxReturnTracker() {
       readonly isWorking: (thread: WorkingThreadInput & ThreadKeyInput) => boolean;
       readonly returnedAt: (thread: ThreadKeyInput) => number | undefined;
     } {
-      if (threads === null) {
-        clearTimeout(timer);
-        timer = undefined;
-        states.clear();
-        returns.clear();
-        return { isWorking: isThreadWorking, returnedAt: () => undefined };
-      }
-      const present = new Set<string>();
+      const observed = new Map<string, State>();
       const at = now();
       // oxlint-disable-next-line effecttsgo/global-date -- Snooze checks compare wall-clock ISO times.
       const observedAt = new Date(at).toISOString();
-      for (const thread of threads) {
+      for (const thread of threads ?? []) {
         const key = keyOf(thread);
-        present.add(key);
-        const previous = states.get(key);
+        const previous = observed.get(key) ?? states.get(key);
         const actual = isThreadWorking(thread);
-        const placement =
-          actual || previous?.working
-            ? JSON.stringify([
-                thread.archivedAt,
-                thread.deletedAt,
-                thread.pinnedAt,
-                thread.settledOverride,
-                thread.settledAt,
-                thread.snoozedAt,
-                thread.snoozedUntil,
-                thread.activeOrderKey,
-              ])
-            : null;
+        const orderedAt = thread.activeOrderAt ?? null;
+        if (!actual && !previous?.working) {
+          observed.set(key, previous?.orderedAt === orderedAt ? previous : idle);
+          continue;
+        }
+        const placement = JSON.stringify([
+          thread.archivedAt,
+          thread.deletedAt,
+          thread.pinnedAt,
+          thread.settledOverride,
+          thread.settledAt,
+          thread.snoozedAt,
+          thread.snoozedUntil,
+          thread.activeOrderKey,
+        ]);
         const actionable =
           thread.hasPendingApprovals ||
           thread.hasPendingUserInput ||
@@ -325,35 +322,27 @@ export function createInboxReturnTracker() {
             ? { deadline: previous.pending?.deadline ?? at + WORKING_EXIT_GRACE_MS, completedAt }
             : null;
         const working = actual || (pending !== null && pending.deadline > at);
-        if (previous?.working && !working) returns.set(key, completedAt ?? at);
         // A move seen after the return replaces it, whatever the client and server clocks say.
-        const orderedAt = thread.activeOrderAt ?? null;
-        if (previous !== undefined && previous.orderedAt !== orderedAt) returns.delete(key);
-        states.set(key, {
-          working,
-          pending: working ? pending : null,
-          placement,
-          endedAt,
-          orderedAt,
-        });
-      }
-      for (const key of states.keys()) {
-        if (!present.has(key)) {
-          states.delete(key);
-          returns.delete(key);
+        const movedAfterReturn = previous?.orderedAt !== orderedAt;
+        if (working) {
+          const returnedAt = movedAfterReturn ? undefined : previous?.returnedAt;
+          observed.set(key, { working, pending, placement, endedAt, orderedAt, returnedAt });
+        } else {
+          observed.set(
+            key,
+            movedAfterReturn ? idle : { ...idle, orderedAt, returnedAt: completedAt ?? at },
+          );
         }
       }
+      states = observed;
       schedule();
-      const observedWorking = new Map<string, boolean>();
-      states.forEach((state, key) => observedWorking.set(key, state.working));
-      const observedReturns = new Map(returns);
       return {
-        isWorking: (thread) => observedWorking.get(keyOf(thread)) ?? isThreadWorking(thread),
-        returnedAt: (thread) => observedReturns.get(keyOf(thread)),
+        isWorking: (thread) => observed.get(keyOf(thread))?.working ?? isThreadWorking(thread),
+        returnedAt: (thread) => observed.get(keyOf(thread))?.returnedAt,
       };
     },
     isWorking: (thread: WorkingThreadInput & ThreadKeyInput) =>
       states.get(keyOf(thread))?.working ?? isThreadWorking(thread),
-    returnedAt: (thread: ThreadKeyInput) => returns.get(keyOf(thread)),
+    returnedAt: (thread: ThreadKeyInput) => states.get(keyOf(thread))?.returnedAt,
   };
 }

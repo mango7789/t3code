@@ -1,7 +1,9 @@
 import { previewBridge } from "~/components/preview/previewBridge";
 
 import { browserDefaultTabState, resolveBrowserDefaults } from "./browserDefaults";
+import { useBrowserPointerStore } from "./browserPointerStore";
 import { stopBrowserRecording } from "./browserRecording";
+import { useBrowserSurfaceStore } from "./browserSurfaceStore";
 
 interface DesktopTabLease {
   references: number;
@@ -63,17 +65,20 @@ export function acquireDesktopTab(
   current.closeTimer = null;
   leases.set(tabId, current);
 
+  let released = false;
   return {
     ready: current.ready,
     release: () => {
-      const lease = leases.get(tabId);
-      if (!lease) return;
-      lease.references = Math.max(0, lease.references - 1);
-      if (lease.references > 0) return;
-      lease.closeTimer = window.setTimeout(() => {
-        const latest = leases.get(tabId);
-        if (!latest || latest.references > 0) return;
+      if (released) return;
+      released = true;
+      current.references -= 1;
+      if (current.references > 0) return;
+      current.closeTimer = window.setTimeout(() => {
+        if (leases.get(tabId) !== current || current.references > 0) return;
         leases.delete(tabId);
+        // Clear before the async close so a reopened tab keeps its own geometry and pointer.
+        useBrowserSurfaceStore.getState().clear(tabId);
+        useBrowserPointerStore.getState().clear(tabId);
         void enqueueDesktopTabOperation(tabId, async () => {
           await stopBrowserRecording(tabId).catch(() => null);
           await previewBridge?.closeTab(tabId);

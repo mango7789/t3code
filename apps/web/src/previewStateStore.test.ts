@@ -255,6 +255,12 @@ describe("previewStateStore (single-tab)", () => {
     expect(state.activeTabId).toBe(active.tabId);
     expect(state.snapshot).toEqual(active);
     expect(state.desktopByTabId[stale.tabId]).toBeUndefined();
+    reconcilePreviewServerSessions(ref, {
+      sessions: [structuredClone(active)],
+      serverEpoch,
+      revision: 1,
+    });
+    expect(readThreadPreviewState(ref)).toBe(state);
   });
 
   it("ignores a list response older than the latest server event", () => {

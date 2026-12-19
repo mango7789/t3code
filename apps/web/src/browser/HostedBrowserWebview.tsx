@@ -1,9 +1,9 @@
 import type {
   DesktopPreviewColorScheme,
+  PreviewSessionSnapshot,
   PreviewViewportSetting,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import { useShallow } from "zustand/react/shallow";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { previewBridge } from "~/components/preview/previewBridge";
@@ -12,14 +12,14 @@ import {
   takeThumbButtonNavigation,
 } from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
-import { useThreadPreviewState } from "~/previewStateStore";
+import { previewNavStatus, type DesktopPreviewOverlay } from "~/previewStateStore";
 import { useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
 
 import {
   browserSurfaceElementId,
-  resolveBrowserSurfacePanelRect,
+  EMPTY_BROWSER_SURFACE,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
 import { useActiveBrowserRecordingTabIds } from "./browserRecording";
@@ -64,12 +64,11 @@ export function HostedBrowserWebview(props: {
   readonly threadRef: ScopedThreadRef;
   readonly tabId: string;
   readonly runtimeTabId: string;
-  readonly initialUrl: string | null;
+  readonly snapshot: PreviewSessionSnapshot;
+  readonly overlay: DesktopPreviewOverlay | undefined;
   readonly viewport: PreviewViewportSetting;
-  readonly pictureInPicture: boolean;
   /** Fixed for the tab lifetime; Electron reads partition before guest attachment. */
   readonly profileId: string | undefined;
-  readonly zoomFactor: number;
   readonly serverDriven?: boolean;
   readonly serverRendering?: {
     readonly colorScheme: DesktopPreviewColorScheme;
@@ -80,14 +79,17 @@ export function HostedBrowserWebview(props: {
     threadRef,
     tabId,
     runtimeTabId,
-    initialUrl,
+    snapshot,
+    overlay,
     viewport,
-    pictureInPicture,
-    zoomFactor,
     profileId,
     serverDriven = false,
     serverRendering,
   } = props;
+  const pictureInPicture = overlay?.pictureInPicture ?? false;
+  const zoomFactor = overlay?.zoomFactor ?? 1;
+  const navigation = previewNavStatus(snapshot, overlay ?? null);
+  const initialUrl = navigation._tag === "Idle" ? null : navigation.url;
   const clientSettingsHydrated = useClientSettingsHydrated();
   const config = usePreviewWebviewConfig(threadRef.environmentId, profileId);
   const [initialSrc] = useState(() => initialUrl ?? "about:blank");
@@ -97,25 +99,14 @@ export function HostedBrowserWebview(props: {
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
   const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
-    useShallow((state) => {
-      const current = state.byTabId[runtimeTabId];
-      return {
-        content: current?.content ?? null,
-        cornerRadius: current?.cornerRadius ?? 0,
-        fitSourceContent: current?.fitSourceContent ?? false,
-        fittedSourceContent: current?.fittedSourceContent ?? null,
-        rect: resolveBrowserSurfacePanelRect(state.byTabId, runtimeTabId),
-        visible: current?.visible ?? false,
-        zIndex: current?.zIndex ?? 30,
-      };
-    }),
+    (state) => state.byTabId[runtimeTabId] ?? EMPTY_BROWSER_SURFACE,
   );
   const backgroundActivity = useBrowserSurfaceStore(
     (state) => (state.activityByTabId[runtimeTabId] ?? 0) > 0,
   );
   const recordingActive = useActiveBrowserRecordingTabIds().has(runtimeTabId);
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
-  const viewerSize = useThreadPreviewState(threadRef).desktopByTabId[tabId]?.viewerSize ?? null;
+  const viewerSize = overlay?.viewerSize ?? null;
 
   const serverColorScheme = serverRendering?.colorScheme;
   const serverZoomFactor = serverRendering?.zoomFactor;
@@ -152,6 +143,36 @@ export function HostedBrowserWebview(props: {
   const [recoverySrc, setRecoverySrc] = useState(initialSrc);
   const active = presentation.visible && presentation.rect !== null;
   const shown = active || pictureInPicture;
+  const [edited, setEdited] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [sleepingFor, setSleepingFor] = useState<PreviewSessionSnapshot | null>(null);
+  const canSleep =
+    !shown &&
+    !backgroundActivity &&
+    !recordingActive &&
+    !viewerSize &&
+    !playing &&
+    !edited &&
+    !overlay?.audible &&
+    !overlay?.loading &&
+    overlay?.controller !== "agent" &&
+    snapshot.automationOwner === undefined &&
+    navigation._tag !== "Loading" &&
+    (initialUrl === null || /^https?:\/\//i.test(initialUrl));
+  // A desktop host attach request re-announces even an unchanged snapshot. Wake for it as well as for a visible panel.
+  const asleep = canSleep && sleepingFor === snapshot;
+  if (sleepingFor && !asleep) {
+    setSleepingFor(null);
+    setRecoverySrc(initialUrl ?? "about:blank");
+    setWebviewGeneration(webviewGeneration + 1);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- release only the idle Electron guest, keeping its tab lease and profile
+  useEffect(() => {
+    if (!canSleep || asleep || !clientSettingsHydrated || !config) return;
+    const timer = window.setTimeout(() => setSleepingFor(snapshot), 10 * 60_000);
+    return () => window.clearTimeout(timer);
+  }, [asleep, canSleep, clientSettingsHydrated, config, snapshot]);
+
   const reportedShown = useEffectEvent(() => serverDriven && shown);
   const remountCrashedWebview = useEffectEvent(() => {
     setRecoverySrc(initialUrl ?? initialSrc);
@@ -166,7 +187,7 @@ export function HostedBrowserWebview(props: {
   useEffect(() => {
     const webview = webviewRef.current;
     const bridge = previewBridge;
-    if (!clientSettingsHydrated || !webview || !config || !bridge) return;
+    if (asleep || !clientSettingsHydrated || !webview || !config || !bridge) return;
     let disposed = false;
     let recoveryTimeout: ReturnType<typeof setTimeout> | null = null;
     let registeredWebContentsId: number | null = null;
@@ -204,9 +225,17 @@ export function HostedBrowserWebview(props: {
         new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
       );
     };
-    const guestPointerDown = (event: Event) => {
+    const onNavigation = () => {
+      setEdited(false);
+      setPlaying(false);
+    };
+    const onPlay = () => setPlaying(true);
+    const onPause = () => setPlaying(false);
+    const guestMessage = (event: Event) => {
       // Mirrors POINTER_DOWN_HOST_CHANNEL in apps/desktop/src/preview/GuestProtocol.ts.
-      if ((event as Event & { channel?: string }).channel === "preview:pointer-down") {
+      const channel = (event as Event & { channel?: string }).channel;
+      if (channel === "preview:edited") setEdited(true);
+      if (channel === "preview:pointer-down") {
         dismissHostPopups();
       }
     };
@@ -221,7 +250,10 @@ export function HostedBrowserWebview(props: {
     webview.addEventListener("dom-ready", register);
     webview.addEventListener("render-process-gone", recoverGuest);
     webview.addEventListener("focus", dismissHostPopups);
-    webview.addEventListener("ipc-message", guestPointerDown);
+    webview.addEventListener("ipc-message", guestMessage);
+    webview.addEventListener("did-navigate", onNavigation);
+    webview.addEventListener("media-started-playing", onPlay);
+    webview.addEventListener("media-paused", onPause);
     register();
     return () => {
       disposed = true;
@@ -231,10 +263,14 @@ export function HostedBrowserWebview(props: {
       webview.removeEventListener("dom-ready", register);
       webview.removeEventListener("render-process-gone", recoverGuest);
       webview.removeEventListener("focus", dismissHostPopups);
-      webview.removeEventListener("ipc-message", guestPointerDown);
+      webview.removeEventListener("ipc-message", guestMessage);
+      webview.removeEventListener("did-navigate", onNavigation);
+      webview.removeEventListener("media-started-playing", onPlay);
+      webview.removeEventListener("media-paused", onPause);
     };
   }, [
     clientSettingsHydrated,
+    asleep,
     config,
     runtimeTabId,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A crash recovery remounts the webview under a new key, so the listeners attach to the new element.
@@ -338,7 +374,7 @@ export function HostedBrowserWebview(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a guest outside the panel, hidden or in picture-in-picture, enters the host's top layer on HTML fullscreen and covers the app, so the host exits it
   useEffect(() => {
     const webview = webviewRef.current;
-    if (active || !webview) return;
+    if (asleep || active || !webview) return;
     const exitGuestFullscreen = () => {
       if (document.fullscreenElement === webview) void document.exitFullscreen().catch(() => {});
     };
@@ -348,6 +384,7 @@ export function HostedBrowserWebview(props: {
   }, [
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The webview mounts once settings and config load, and remounts after a crash; the listener follows the element.
     clientSettingsHydrated,
+    asleep,
     config,
     active,
     webviewGeneration,
@@ -370,7 +407,7 @@ export function HostedBrowserWebview(props: {
     };
   }, [clientSettingsHydrated, fullDetail, runtimeTabId, serverDriven]);
 
-  if (!clientSettingsHydrated || !config) return null;
+  if (asleep || !clientSettingsHydrated || !config) return null;
 
   // This fixed wrapper sits outside the right panel shell, so it takes thumb presses itself.
   const navigateThumb = (direction: "back" | "forward") => {

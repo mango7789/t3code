@@ -13,6 +13,10 @@ import { codexDirectiveSources, type CodexDirectiveSource } from "./wordsHast";
 
 const CODEX_DIRECTIVE = /:codex-file-citation|:codex-followup|::artifact-template/;
 
+export function mayHaveFileLinks(text: string): boolean {
+  return text.includes("`") || text.includes("](") || CODEX_DIRECTIVE.test(text);
+}
+
 /** Replaces each directive with what `replacement` returns for it; undefined keeps it. */
 function replaceDirectives(
   markdown: string,

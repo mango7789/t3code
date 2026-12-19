@@ -38,12 +38,9 @@ export const Resolver = Context.Reference<PeerNameResolver | undefined>(
 // threadpool thread with an 8 MiB committed stack on the first lookup (~2 GiB for 256
 // threads), so keep the Windows pool smaller while preserving headroom for slow peers.
 const DEFAULT_WORKER_THREADS = 256;
-const WINDOWS_WORKER_THREADS = 32;
+const SMALL_WORKER_THREADS = 32;
 /** How long an idle lookup worker stays alive after its last lookup settles. */
 const DEFAULT_WORKER_IDLE_TIMEOUT_MS = 60_000;
-
-const workerThreadsForPlatform = (platform: NodeJS.Platform): number =>
-  platform === "win32" ? WINDOWS_WORKER_THREADS : DEFAULT_WORKER_THREADS;
 
 export const WORKER_CONCURRENT = DEFAULT_WORKER_THREADS / 2;
 
@@ -58,20 +55,44 @@ interface RunningWorker {
   >;
 }
 
-/**
- * Resolves peer names in an isolated worker process so stalled system lookups cannot block
- * other outbound requests. Starts on first lookup, exits after an idle period, and restarts
- * when needed or if it ends.
- */
-export const makeWorkerResolver = (host: {
+interface WorkerHost {
   readonly executable: string;
   readonly isExecutable: boolean;
   readonly environment: NodeJS.ProcessEnv;
   readonly platform: NodeJS.Platform;
   readonly idleTimeoutMs?: number;
   readonly onWorkerExit?: (pid: number | undefined) => void;
-}) => {
-  const workerThreads = workerThreadsForPlatform(host.platform);
+}
+
+/**
+ * Resolves peer names in an isolated worker process so stalled system lookups cannot block
+ * other outbound requests. Starts on first lookup, exits after an idle period, and restarts
+ * when needed or if it ends.
+ */
+export const makeWorkerResolver = (host: WorkerHost) => {
+  if (host.platform !== "darwin") {
+    return makePool(
+      host,
+      host.platform === "win32" ? SMALL_WORKER_THREADS : DEFAULT_WORKER_THREADS,
+    );
+  }
+  // Most Macs need only a handful of lookups. Keep the remaining slots available
+  // for large peer lists where stalled system lookups could block a healthy peer.
+  const primary = makePool(host, SMALL_WORKER_THREADS);
+  const overflow = makePool(host, DEFAULT_WORKER_THREADS - SMALL_WORKER_THREADS);
+  return {
+    concurrent: WORKER_CONCURRENT,
+    lookup: (name: string, options: NodeDns.LookupAllOptions) =>
+      (primary.busy() ? overflow : primary).lookup(name, options),
+    pid: primary.pid,
+    close() {
+      primary.close();
+      overflow.close();
+    },
+  };
+};
+
+function makePool(host: WorkerHost, workerThreads: number) {
   const concurrent = workerThreads / 2;
   const idleTimeoutMs = host.idleTimeoutMs ?? DEFAULT_WORKER_IDLE_TIMEOUT_MS;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
@@ -174,8 +195,14 @@ export const makeWorkerResolver = (host: {
     current?.process.kill();
   };
 
-  return { lookup, concurrent, close, pid: () => worker?.process.pid };
-};
+  return {
+    lookup,
+    concurrent,
+    close,
+    pid: () => worker?.process.pid,
+    busy: () => (worker?.asked.size ?? 0) >= concurrent,
+  };
+}
 
 type Waiter = (
   error: NodeJS.ErrnoException | null,

@@ -115,6 +115,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   shouldRecedeThreadListRow,
+  type ThreadListRowStatusInput,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
@@ -137,7 +138,6 @@ import {
   ThreadWorktreeIndicator,
   prStatusIndicator,
   terminalStatusFromRunningIds,
-  type TerminalStatusIndicator,
   useLinkedThreadPullRequestWithSupport,
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
@@ -343,8 +343,41 @@ function compactCount(value: number) {
   return String(value);
 }
 
+function useSidebarCheckout(
+  thread: SidebarThreadSummary,
+  project: EnvironmentProject | null,
+  leaseLiveStatus: boolean,
+) {
+  const gitCwd = thread.worktreePath ?? project?.workspaceRoot ?? null;
+  const branchTarget =
+    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
+      ? { environmentId: thread.environmentId, cwd: gitCwd }
+      : null;
+  const gitStatus = useEnvironmentQuery(
+    branchTarget === null
+      ? null
+      : vcsEnvironment.branch({
+          environmentId: branchTarget.environmentId,
+          input: { cwd: branchTarget.cwd },
+        }),
+  );
+  useAtomMount(vcsBranchRevalidation(branchTarget));
+  const visibleGitStatus = useRetainedValue(
+    JSON.stringify([thread.environmentId, gitCwd]),
+    gitStatus.data,
+  );
+  const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, project);
+  const branchMismatch = resolveLocalCheckoutBranchMismatch({
+    effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
+    activeWorktreePath: thread.worktreePath,
+    activeThreadBranch: thread.branch,
+    currentGitBranch: visibleGitStatus?.refName ?? null,
+  });
+  return { checkoutThread, branchMismatch };
+}
+
 function ThreadStatistics({
-  thread,
+  thread: shell,
   label,
   machine,
 }: {
@@ -352,7 +385,7 @@ function ThreadStatistics({
   label: string;
   machine: EnvironmentMachineKind;
 }) {
-  const usage = thread.reportedUsage;
+  const usage = useThreadStatistics(shell).reportedUsage;
   const total = usage ? usage.input + usage.output : 0;
   const hitRate =
     usage && usage.input > 0 && usage.cached !== null
@@ -377,20 +410,15 @@ function ThreadStatistics({
 }
 
 function SidebarThreadTooltip({
-  thread,
+  thread: shell,
   project,
   projectIconFallbacks,
   projectDisplayName,
   environmentLabel,
   environmentMachine,
-  providerEntry,
   providerEntryByInstanceId,
-  showInstanceBadge,
-  modelInstanceId,
-  modelLabel,
   branchMismatch,
-  terminalStatus,
-  terminalProcessCount,
+  searchResult = false,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -398,18 +426,25 @@ function SidebarThreadTooltip({
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
-  providerEntry: SidebarProviderEntry | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
-  showInstanceBadge: boolean;
-  modelInstanceId: string;
-  modelLabel: string;
-  branchMismatch: {
-    threadBranch: string;
-    currentBranch: string;
-  } | null;
-  terminalStatus: TerminalStatusIndicator | null;
-  terminalProcessCount: number;
+  branchMismatch: ReturnType<typeof resolveLocalCheckoutBranchMismatch>;
+  searchResult?: boolean;
 }) {
+  const thread = useThreadStatistics(shell);
+  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
+  const providerEntry = providerEntryByInstanceId.get(modelInstanceId) ?? null;
+  const showInstanceBadge =
+    providerEntry !== null &&
+    shouldShowInstanceBadge(providerEntry, providerEntryByInstanceId.values());
+  const selectedModel = providerEntry?.models.find(
+    (model) => model.slug === thread.modelSelection.model,
+  );
+  const modelLabel = selectedModel
+    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
+    : searchResult
+      ? thread.modelSelection.model
+      : formatModelSlugName(thread.modelSelection.model);
+
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
   const locale = useFormattingLocale();
@@ -427,6 +462,11 @@ function SidebarThreadTooltip({
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
   const m = useMessages();
+  const runningTerminalIds = useThreadRunningTerminalIds({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
+  const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, m);
   return (
     <>
       <ThreadHoverCard
@@ -550,7 +590,7 @@ function SidebarThreadTooltip({
               className={cn("size-3 shrink-0", terminalStatus.colorClass)}
             />
             <div className="min-w-0 truncate text-foreground/75">
-              {terminalProcessLabel(terminalProcessCount, m)}
+              {terminalProcessLabel(runningTerminalIds.length, m)}
             </div>
           </div>
         ) : null}
@@ -908,6 +948,13 @@ export function resolveThreadStatusPresentation(
                       : null;
 }
 
+export function resolveSidebarRowStatus(thread: ThreadListRowStatusInput) {
+  const status = resolveThreadListRowStatus(thread);
+  return status === "ready" && (thread.pendingBackgroundTasks?.length ?? 0) > 0
+    ? "working"
+    : status;
+}
+
 /** Resolves a thread row's status and top-right badge; null `topStatus` leaves the slot to time. */
 export function resolveSidebarThreadStatus(
   thread: SidebarThreadSummary,
@@ -916,14 +963,13 @@ export function resolveSidebarThreadStatus(
   gt: ReturnType<typeof useGT>,
   readingWorkingResult = false,
 ) {
-  const isUnread = hasUnseenCompletion({ ...thread, lastVisitedAt });
-  const rowStatus = resolveThreadListRowStatus({ ...thread, lastVisitedAt });
-  const status =
-    rowStatus === "ready" && (thread.pendingBackgroundTasks?.length ?? 0) > 0
-      ? "working"
-      : rowStatus;
+  const visited =
+    (thread.lastVisitedAt ?? undefined) === lastVisitedAt ? thread : { ...thread, lastVisitedAt };
+  const isUnread = hasUnseenCompletion(visited);
+  const status = resolveSidebarRowStatus(visited);
   const wokeAtDate = wokeAt === null ? null : parseTimestampDate(wokeAt);
-  const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
+  const lastVisitedDate =
+    wokeAtDate && lastVisitedAt !== undefined ? parseTimestampDate(lastVisitedAt) : null;
   const isWoke =
     wokeAtDate !== null &&
     (lastVisitedDate === null || lastVisitedDate < wokeAtDate) &&
@@ -1148,11 +1194,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     onAcknowledgeWoke,
     readOpensPullRequestsInRightPanel,
     renamingTitle,
-    thread: rowThread,
+    thread,
     variant,
     variantAction,
   } = props;
-  const thread = useThreadStatistics(rowThread);
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const { environmentLabel, environmentMachine } = props;
   const threadKey = scopedThreadKey(threadRef);
@@ -1189,8 +1234,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
-  const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
-  const terminalProcessCount = runningTerminalIds.length;
   const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
     event.preventDefault();
@@ -1198,7 +1241,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     discardComposerDraft(threadRef);
   };
 
-  const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
   const linkedPullRequestStatus = useLinkedThreadPullRequestWithSupport(
     thread.environmentId,
     thread.linkedPullRequest,
@@ -1208,24 +1250,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     thread.projectId,
     props.multiplePullRequestsSupported,
   );
-  const branchTarget =
-    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
-      ? { environmentId: thread.environmentId, cwd: gitCwd }
-      : null;
-  const gitStatus = useEnvironmentQuery(
-    branchTarget === null
-      ? null
-      : vcsEnvironment.branch({
-          environmentId: branchTarget.environmentId,
-          input: { cwd: branchTarget.cwd },
-        }),
+  const { checkoutThread, branchMismatch } = useSidebarCheckout(
+    thread,
+    props.project,
+    leaseLiveStatus,
   );
-  useAtomMount(vcsBranchRevalidation(branchTarget));
-  const visibleGitStatus = useRetainedValue(
-    JSON.stringify([thread.environmentId, gitCwd]),
-    gitStatus.data,
-  );
-  const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
   const pr = linkedPullRequestStatus?.pr ?? null;
   const supportsMultiplePullRequests = props.multiplePullRequestsSupported;
   const currentLinkedPr = supportsMultiplePullRequests
@@ -1251,25 +1280,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     "inline-flex items-center gap-1 rounded-md bg-current/10 px-1.5 text-2xs font-semibold leading-4.5 whitespace-nowrap";
   const isWokeStatus = topStatus?.icon === "woke";
 
-  const branchMismatch = resolveLocalCheckoutBranchMismatch({
-    effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
-    activeWorktreePath: thread.worktreePath,
-    activeThreadBranch: thread.branch,
-    currentGitBranch: visibleGitStatus?.refName ?? null,
-  });
   const prStatus = prStatusIndicator(pr, linkedPullRequestStatus?.sourceControlProvider, messages);
-
-  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
-  const showInstanceBadge =
-    providerEntry !== null &&
-    shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());
-  const selectedModel = providerEntry?.models.find(
-    (model) => model.slug === thread.modelSelection.model,
-  );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : formatModelSlugName(thread.modelSelection.model);
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
@@ -1280,14 +1291,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       projectDisplayName={props.projectDisplayName}
       environmentLabel={environmentLabel}
       environmentMachine={environmentMachine}
-      providerEntry={providerEntry}
       providerEntryByInstanceId={props.providerEntryByInstanceId}
-      showInstanceBadge={showInstanceBadge}
-      modelInstanceId={modelInstanceId}
-      modelLabel={modelLabel}
       branchMismatch={branchMismatch}
-      terminalStatus={terminalStatus}
-      terminalProcessCount={terminalProcessCount}
     />
   );
 
@@ -2082,6 +2087,42 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     reservesWrappedTitle: titleWraps && !titleGrows,
   })}rem`;
 
+  const renderTriageActions = () => (
+    <>
+      {showSnoozeButton ? (
+        <SnoozeMenuButton
+          open={snoozeMenuOpen}
+          onOpenChange={setSnoozeMenuOpen}
+          onSnooze={handleSnoozePreset}
+          timestampFormat={props.timestampFormat}
+          environmentId={thread.environmentId}
+          onDismissWoke={handleDismissWoke}
+        />
+      ) : null}
+      {props.settlementSupported ? (
+        <SharedTooltipTrigger
+          side="right"
+          render={
+            <button
+              type="button"
+              aria-label={gt`Settle thread`}
+              onClick={handleSettleClick}
+              onPointerDown={handleActionPointerDown}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent text-xs text-muted-foreground hover:text-foreground",
+                variant === "card" ? "-mr-1 px-1.5" : "px-2",
+              )}
+            />
+          }
+          label={<T>Settle thread</T>}
+        >
+          <CheckIcon className={variant === "card" ? "size-3.5" : "size-3"} />
+          {variant === "card" ? <T>Settle</T> : null}
+        </SharedTooltipTrigger>
+      ) : null}
+    </>
+  );
+
   if (variant !== "card") {
     const outline = variant === "outline";
     const compact = variant === "folder";
@@ -2184,9 +2225,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 outline
                   ? "flex flex-col justify-center px-2.5 py-1 ps-3"
                   : compact
-                    ? "flex h-8 items-center gap-1.5 ps-4 pe-2.5"
+                    ? "flex h-8 items-center gap-1.5 px-2.5"
                     : "flex h-9 items-center gap-2.5 px-2.5",
-                pinnedRow && "ps-2.5",
+                compact &&
+                  !pinnedRow &&
+                  "ps-9 after:pointer-events-none after:absolute after:inset-y-0 after:start-4.5 after:w-px after:bg-sidebar-foreground/14",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2350,37 +2393,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
                   >
-                    {showSnoozeButton ? (
-                      <SnoozeMenuButton
-                        open={snoozeMenuOpen}
-                        onOpenChange={setSnoozeMenuOpen}
-                        onSnooze={handleSnoozePreset}
-                        timestampFormat={props.timestampFormat}
-                        environmentId={thread.environmentId}
-                        onDismissWoke={handleDismissWoke}
-                      />
-                    ) : null}
-                    {props.settlementSupported ? (
-                      <SharedTooltipTrigger
-                        side="right"
-                        render={
-                          <button
-                            type="button"
-                            aria-label={gt`Settle thread`}
-                            onClick={handleSettleClick}
-                            onPointerDown={handleActionPointerDown}
-                            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-2 text-xs text-muted-foreground hover:text-foreground"
-                          />
-                        }
-                        label={
-                          <>
-                            <T>Settle thread</T>
-                          </>
-                        }
-                      >
-                        <CheckIcon className="size-3" />
-                      </SharedTooltipTrigger>
-                    ) : null}
+                    {renderTriageActions()}
                   </span>
                 )}
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
@@ -2526,38 +2539,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         <XIcon className="size-3.5" />
                       </SharedTooltipTrigger>
                     ) : null}
-                    {showSnoozeButton ? (
-                      <SnoozeMenuButton
-                        open={snoozeMenuOpen}
-                        onOpenChange={setSnoozeMenuOpen}
-                        onSnooze={handleSnoozePreset}
-                        timestampFormat={props.timestampFormat}
-                        environmentId={thread.environmentId}
-                        onDismissWoke={handleDismissWoke}
-                      />
-                    ) : null}
-                    {props.settlementSupported ? (
-                      <SharedTooltipTrigger
-                        side="right"
-                        render={
-                          <button
-                            type="button"
-                            aria-label={gt`Settle thread`}
-                            onClick={handleSettleClick}
-                            onPointerDown={handleActionPointerDown}
-                            className="-mr-1 inline-flex cursor-pointer items-center gap-1 rounded-md bg-transparent px-1.5 text-xs text-muted-foreground hover:text-foreground"
-                          />
-                        }
-                        label={
-                          <>
-                            <T>Settle thread</T>
-                          </>
-                        }
-                      >
-                        <CheckIcon className="size-3.5" />
-                        <T>Settle</T>
-                      </SharedTooltipTrigger>
-                    ) : null}
+                    {renderTriageActions()}
                   </span>
                 ) : null}
                 {jumpHintLabel ? <JumpHintBadge label={jumpHintLabel} /> : null}
@@ -2618,11 +2600,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   ) => void;
   onFileDropThreads: (threadRef: ScopedThreadRef, files: File[]) => void;
 }) {
-  const messages = useMessages();
-  const thread = useThreadStatistics(
+  const thread =
     useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
-      props.thread,
-  );
+    props.thread;
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,
@@ -2643,48 +2623,12 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     setDragNodeRef(row);
     return leaseRowRef(row);
   };
-  const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
-  const branchTarget =
-    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
-      ? { environmentId: thread.environmentId, cwd: gitCwd }
-      : null;
-  const gitStatus = useEnvironmentQuery(
-    branchTarget === null
-      ? null
-      : vcsEnvironment.branch({
-          environmentId: branchTarget.environmentId,
-          input: { cwd: branchTarget.cwd },
-        }),
+  const { checkoutThread, branchMismatch } = useSidebarCheckout(
+    thread,
+    props.project,
+    leaseLiveStatus,
   );
-  useAtomMount(vcsBranchRevalidation(branchTarget));
-  const visibleGitStatus = useRetainedValue(
-    JSON.stringify([thread.environmentId, gitCwd]),
-    gitStatus.data,
-  );
-  const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
-  const branchMismatch = resolveLocalCheckoutBranchMismatch({
-    effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
-    activeWorktreePath: thread.worktreePath,
-    activeThreadBranch: thread.branch,
-    currentGitBranch: visibleGitStatus?.refName ?? null,
-  });
-  const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
-  const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
-  const showInstanceBadge =
-    providerEntry !== null &&
-    shouldShowInstanceBadge(providerEntry, props.providerEntryByInstanceId.values());
-  const selectedModel = providerEntry?.models.find(
-    (model) => model.slug === thread.modelSelection.model,
-  );
-  const modelLabel = selectedModel
-    ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
-    : thread.modelSelection.model;
-  const runningTerminalIds = useThreadRunningTerminalIds({
-    environmentId: thread.environmentId,
-    threadId: thread.id,
-  });
-  const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const onFileDropThreads = props.onFileDropThreads;
   const fileDropHandlers = makeWorkspaceFileDropHandlers({
@@ -2710,14 +2654,9 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             projectDisplayName={props.projectDisplayName}
             environmentLabel={environmentLabel}
             environmentMachine={environmentMachine}
-            providerEntry={providerEntry}
             providerEntryByInstanceId={props.providerEntryByInstanceId}
-            showInstanceBadge={showInstanceBadge}
-            modelInstanceId={modelInstanceId}
-            modelLabel={modelLabel}
             branchMismatch={branchMismatch}
-            terminalStatus={terminalStatus}
-            terminalProcessCount={runningTerminalIds.length}
+            searchResult
           />
         }
         render={

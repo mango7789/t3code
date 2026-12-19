@@ -68,21 +68,11 @@ import { formatInlineContextReference } from "../../lib/composerContextReference
 export const draftFanoutSelectionsAtom = Atom.family((_routeKey: string) =>
   Atom.make<ReadonlyArray<ModelSelection> | null>(null).pipe(Atom.keepAlive),
 );
-const draftSendStateByRouteKey = new Map<
-  string,
-  {
-    readonly sendInFlight: { current: boolean };
-    readonly uncertainSubmissions: { current: Map<string, ThreadId> };
-  }
->();
-export function draftSendState(routeKey: string) {
-  let state = draftSendStateByRouteKey.get(routeKey);
-  if (!state) {
-    state = { sendInFlight: { current: false }, uncertainSubmissions: { current: new Map() } };
-    draftSendStateByRouteKey.set(routeKey, state);
-  }
-  return state;
-}
+// A mounted composer or pending send holds the ref. Once both are gone it can be collected.
+export const draftSendInFlight = Atom.family((_routeKey: string) => ({ current: false }));
+
+// The retry key already includes the route. Keep ambiguous requests even after a remount.
+const uncertainSubmissions = new Map<string, ThreadId>();
 
 /**
  * Starts one thread of a multiple-model send. A request that may have
@@ -93,12 +83,11 @@ export function draftSendState(routeKey: string) {
 export async function startFanoutThread(input: {
   readonly retryKey: string;
   readonly model: string;
-  readonly uncertainSubmissions: Map<string, ThreadId>;
   readonly start: (threadId: ThreadId) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly openThread: (threadId: ThreadId) => void;
 }): Promise<boolean> {
   const m = await getMessages();
-  const { retryKey, uncertainSubmissions } = input;
+  const { retryKey } = input;
   const uncertainThreadId = uncertainSubmissions.get(retryKey);
   const targetThreadId = uncertainThreadId ?? newThreadId();
   let requestMayHaveStarted = false;

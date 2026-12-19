@@ -11,7 +11,6 @@ const HANDLE_TAP_SLOP_PX = 6;
 
 export interface PreviewMiniPlayerGesture {
   readonly pointerId: number;
-  readonly pointerType: string;
   readonly pointerX: number;
   readonly pointerY: number;
   readonly frame: PreviewMiniPlayerFrame;

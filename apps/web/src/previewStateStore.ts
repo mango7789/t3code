@@ -5,12 +5,12 @@ import {
   type DesktopPreviewFavicon,
   type PreviewEvent,
   type PreviewListResult,
-  type PreviewSessionSnapshot,
+  PreviewSessionSnapshot,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
 
-import { PREVIEW_RECENT_URL_LIMIT } from "./components/preview/previewConstants";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 
 export interface DesktopPreviewOverlay {
@@ -39,7 +39,6 @@ export interface ThreadPreviewState {
   activeTabId: string | null;
   desktopOverlay: DesktopPreviewOverlay | null;
   desktopByTabId: Record<string, DesktopPreviewOverlay>;
-  recentlySeenUrls: string[];
   listLoaded: boolean;
   serverEpoch: string | null;
   serverRevision: number;
@@ -53,7 +52,6 @@ const EMPTY_THREAD_PREVIEW_STATE: ThreadPreviewState = Object.freeze({
   activeTabId: null,
   desktopOverlay: null,
   desktopByTabId: {},
-  recentlySeenUrls: [] as string[],
   listLoaded: false,
   serverEpoch: null,
   serverRevision: 0,
@@ -65,50 +63,39 @@ const emptyPreviewStateAtom = Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW
 
 export const previewStateAtom = Atom.family((threadKey: string) =>
   Atom.make<ThreadPreviewState>(EMPTY_THREAD_PREVIEW_STATE).pipe(
-    Atom.keepAlive,
+    Atom.setIdleTTL(60_000),
     Atom.withLabel(`preview:thread:${threadKey}`),
   ),
 );
 
-// Only Electron needs this cross-thread index; separate it to avoid unrelated preview subscriptions.
-interface ActivePreviewThreadIndex {
-  readonly keys: ReadonlySet<string>;
-}
-
-const activePreviewThreadKeysAtom = Atom.make<ActivePreviewThreadIndex>({
-  keys: new Set<string>(),
-}).pipe(Atom.keepAlive, Atom.withLabel("preview:active-thread-keys"));
+// Keep open tabs alive across thread switches. Empty threads expire with their sync subscription.
+const activePreviewThreadsAtom = Atom.make<ReadonlyMap<string, () => void>>(new Map()).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("preview:active-threads"),
+);
 
 const activePreviewSessionsAtom = Atom.make((get) => {
   const byThreadKey: Record<string, ThreadPreviewState> = {};
-  for (const threadKey of get(activePreviewThreadKeysAtom).keys) {
+  for (const threadKey of get(activePreviewThreadsAtom).keys()) {
     const state = get(previewStateAtom(threadKey));
-    if (Object.keys(state.sessions).length > 0) {
-      byThreadKey[threadKey] = state;
-    }
+    if (state.snapshot) byThreadKey[threadKey] = state;
   }
   return byThreadKey;
 }).pipe(Atom.withLabel("preview:active-sessions"));
 
-/**
- * Every thread whose preview state has been written. Panel tabs and the mini
- * player follow those threads' states from a store this one cannot import
- * (rightPanelStore -> closedViewStore -> lib/utils -> composerDraftStore ->
- * previewStateStore is a cycle), so they subscribe through this index.
- */
-export const previewThreadRefsAtom = Atom.make<ReadonlyMap<string, ScopedThreadRef>>(
-  new Map(),
-).pipe(Atom.keepAlive, Atom.withLabel("preview:thread-refs"));
+type SessionListener = (
+  ref: ScopedThreadRef,
+  next: ThreadPreviewState,
+  previous: ThreadPreviewState,
+) => void;
 
-function syncActivePreviewThread(threadKey: string, state: ThreadPreviewState): void {
-  const active = Object.keys(state.sessions).length > 0;
-  appAtomRegistry.update(activePreviewThreadKeysAtom, (current) => {
-    if (current.keys.has(threadKey) === active) return current;
-    const next = new Set(current.keys);
-    if (active) next.add(threadKey);
-    else next.delete(threadKey);
-    return { keys: next };
-  });
+// Panel and history stores depend on this store. Notify them without subscribing to every visited thread.
+const sessionListeners = new Set<SessionListener>();
+export function subscribePreviewSessionChanges(listener: SessionListener): () => void {
+  sessionListeners.add(listener);
+  return () => {
+    sessionListeners.delete(listener);
+  };
 }
 
 function updateThreadPreviewState(
@@ -116,38 +103,39 @@ function updateThreadPreviewState(
   update: (current: ThreadPreviewState) => ThreadPreviewState,
 ): void {
   const threadKey = scopedThreadKey(ref);
-  // Indexed before the write so a new thread's subscribers see this change.
-  appAtomRegistry.update(previewThreadRefsAtom, (refs) =>
-    refs.has(threadKey) ? refs : new Map(refs).set(threadKey, ref),
-  );
   const atom = previewStateAtom(threadKey);
-  let nextState = appAtomRegistry.get(atom);
-  const changed = appAtomRegistry.modify(atom, (current) => {
-    nextState = update(current);
-    return [nextState !== current, nextState];
-  });
-  if (changed) syncActivePreviewThread(threadKey, nextState);
+  const current = appAtomRegistry.get(atom);
+  const next = update(current);
+  if (next === current) return;
+  appAtomRegistry.set(atom, next);
+  if ((current.snapshot === null) !== (next.snapshot === null)) {
+    const active = new Map(appAtomRegistry.get(activePreviewThreadsAtom));
+    if (next.snapshot) {
+      active.set(threadKey, appAtomRegistry.mount(atom));
+    } else {
+      active.get(threadKey)?.();
+      active.delete(threadKey);
+    }
+    appAtomRegistry.set(activePreviewThreadsAtom, active);
+  }
+  if (
+    current.sessions !== next.sessions ||
+    current.listLoaded !== next.listLoaded ||
+    current.closingTabIds !== next.closingTabIds
+  ) {
+    for (const listener of sessionListeners) listener(ref, next, current);
+  }
 }
 
-const dedupeRecentUrls = (existing: string[], url: string): string[] => {
-  const next = [url, ...existing.filter((entry) => entry !== url)];
-  return next.slice(0, PREVIEW_RECENT_URL_LIMIT);
-};
-
-const rememberSnapshotUrl = (
-  recentlySeenUrls: string[],
-  snapshot: PreviewSessionSnapshot,
-): string[] =>
-  snapshot.navStatus._tag === "Idle"
-    ? recentlySeenUrls
-    : dedupeRecentUrls(recentlySeenUrls, snapshot.navStatus.url);
-
-const latestSnapshot = (
+function latestSnapshot(
   sessions: Record<string, PreviewSessionSnapshot>,
-): PreviewSessionSnapshot | null =>
-  Object.values(sessions)
-    .toSorted((a, b) => a.updatedAt.localeCompare(b.updatedAt))
-    .at(-1) ?? null;
+): PreviewSessionSnapshot | null {
+  let latest: PreviewSessionSnapshot | null = null;
+  for (const session of Object.values(sessions)) {
+    if (!latest || session.updatedAt >= latest.updatedAt) latest = session;
+  }
+  return latest;
+}
 
 const removeSession = (current: ThreadPreviewState, tabId: string): ThreadPreviewState => {
   if (!current.sessions[tabId]) return current;
@@ -196,10 +184,6 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
         case "resized": {
           const snapshot = event.snapshot;
           if (current.suppressedTabIds.has(snapshot.tabId)) return current;
-          const recentlySeenUrls =
-            snapshot.navStatus._tag === "Idle"
-              ? current.recentlySeenUrls
-              : dedupeRecentUrls(current.recentlySeenUrls, snapshot.navStatus.url);
           const sessions = { ...current.sessions, [snapshot.tabId]: snapshot };
           const activeTabId = event.type === "opened" ? snapshot.tabId : current.activeTabId;
           const activeSnapshot = sessions[activeTabId ?? snapshot.tabId] ?? snapshot;
@@ -209,7 +193,6 @@ export function applyPreviewServerEvent(ref: ScopedThreadRef, event: PreviewEven
             activeTabId: activeTabId ?? snapshot.tabId,
             snapshot: activeSnapshot,
             desktopOverlay: current.desktopByTabId[activeSnapshot.tabId] ?? null,
-            recentlySeenUrls,
           };
         }
         case "failed": {
@@ -274,14 +257,12 @@ export function applyPreviewServerSnapshot(
     if (current.suppressedTabIds.has(snapshot.tabId)) return current;
     const existing = current.sessions[snapshot.tabId];
     if (existing && existing.updatedAt > snapshot.updatedAt) return current;
-    const recentlySeenUrls = rememberSnapshotUrl(current.recentlySeenUrls, snapshot);
     return {
       ...current,
       snapshot,
       sessions: { ...current.sessions, [snapshot.tabId]: snapshot },
       activeTabId: snapshot.tabId,
       desktopOverlay: current.desktopByTabId[snapshot.tabId] ?? null,
-      recentlySeenUrls,
     };
   });
 }
@@ -305,10 +286,11 @@ export function updatePreviewServerSnapshot(
       activeTabId,
       snapshot: activeSnapshot,
       desktopOverlay: current.desktopByTabId[activeTabId] ?? null,
-      recentlySeenUrls: rememberSnapshotUrl(current.recentlySeenUrls, snapshot),
     };
   });
 }
+
+const sameSnapshot = Schema.toEquivalence(PreviewSessionSnapshot);
 
 export function reconcilePreviewServerSessions(
   ref: ScopedThreadRef,
@@ -322,20 +304,22 @@ export function reconcilePreviewServerSessions(
     const snapshots = result.sessions;
     const sessions: Record<string, PreviewSessionSnapshot> = {};
     const currentSuppressedTabIds = sameServer ? current.suppressedTabIds : new Set<string>();
-    let recentlySeenUrls = current.recentlySeenUrls;
     for (const snapshot of snapshots) {
       if (currentSuppressedTabIds.has(snapshot.tabId)) continue;
       const existing = sameServer ? current.sessions[snapshot.tabId] : undefined;
-      const next = existing && existing.updatedAt > snapshot.updatedAt ? existing : snapshot;
+      const next =
+        existing &&
+        (existing.updatedAt > snapshot.updatedAt ||
+          (existing.updatedAt === snapshot.updatedAt && sameSnapshot(existing, snapshot)))
+          ? existing
+          : snapshot;
       sessions[next.tabId] = next;
-      recentlySeenUrls = rememberSnapshotUrl(recentlySeenUrls, next);
     }
 
-    const fallback = latestSnapshot(sessions);
     const activeTabId =
       current.activeTabId && sessions[current.activeTabId]
         ? current.activeTabId
-        : (fallback?.tabId ?? null);
+        : (latestSnapshot(sessions)?.tabId ?? null);
     const snapshot = activeTabId ? (sessions[activeTabId] ?? null) : null;
     const desktopByTabId = sameServer
       ? Object.fromEntries(
@@ -355,7 +339,6 @@ export function reconcilePreviewServerSessions(
       current.activeTabId === activeTabId &&
       current.snapshot === snapshot &&
       current.desktopOverlay === desktopOverlay &&
-      current.recentlySeenUrls === recentlySeenUrls &&
       haveSameValues(current.sessions, sessions) &&
       haveSameValues(current.desktopByTabId, desktopByTabId) &&
       current.suppressedTabIds.size === suppressedTabIds.size
@@ -370,7 +353,6 @@ export function reconcilePreviewServerSessions(
       snapshot,
       desktopByTabId,
       desktopOverlay,
-      recentlySeenUrls,
       listLoaded: true,
       serverEpoch: result.serverEpoch,
       serverRevision: result.revision,
@@ -513,7 +495,6 @@ export function cancelPreviewSessionClose(
       suppressedTabIds,
       activeTabId: active.tabId,
       desktopOverlay: current.desktopByTabId[active.tabId] ?? null,
-      recentlySeenUrls: rememberSnapshotUrl(current.recentlySeenUrls, snapshot),
     };
   });
 }
@@ -556,14 +537,6 @@ export function whenPreviewTabKnown(
   return stop;
 }
 
-export function rememberPreviewUrl(ref: ScopedThreadRef, url: string): void {
-  if (url.trim().length === 0) return;
-  updateThreadPreviewState(ref, (current) => ({
-    ...current,
-    recentlySeenUrls: dedupeRecentUrls(current.recentlySeenUrls, url),
-  }));
-}
-
 export function isPreviewSupportedInRuntime(): boolean {
   if (typeof window === "undefined") return false;
   return Boolean(window.desktopBridge?.preview);
@@ -577,14 +550,19 @@ export function clearThreadPreviewState(ref: ScopedThreadRef): void {
 }
 
 export function resetPreviewStateForTests(): void {
-  for (const threadKey of appAtomRegistry.get(previewThreadRefsAtom).keys()) {
-    appAtomRegistry.set(previewStateAtom(threadKey), EMPTY_THREAD_PREVIEW_STATE);
+  for (const release of appAtomRegistry.get(activePreviewThreadsAtom).values()) release();
+  appAtomRegistry.set(activePreviewThreadsAtom, new Map());
+  for (const atom of appAtomRegistry.getNodes().keys()) {
+    const label = typeof atom === "string" ? undefined : atom.label?.[0];
+    if (label?.startsWith("preview:thread:")) {
+      appAtomRegistry.set(
+        previewStateAtom(label.slice("preview:thread:".length)),
+        EMPTY_THREAD_PREVIEW_STATE,
+      );
+    }
   }
-  appAtomRegistry.set(previewThreadRefsAtom, new Map());
-  appAtomRegistry.set(activePreviewThreadKeysAtom, { keys: new Set<string>() });
 }
 
 export const __testing = {
   EMPTY_THREAD_PREVIEW_STATE,
-  RECENT_URL_LIMIT: PREVIEW_RECENT_URL_LIMIT,
 };

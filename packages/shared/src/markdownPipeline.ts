@@ -579,7 +579,7 @@ const linkDestinationProcessor = unified().use(remarkParse).use(remarkKeepWindow
 // An angle destination cannot hold an unescaped `<` or `>`, or end on a lone backslash.
 const ANGLE_DESTINATION_CONTENT = /^(?:[^\\<>]|\\.)*$/;
 
-/** Reads a destination from `extractMarkdownLinkHrefs` as the renderer's parser does. */
+/** Reads a destination from `extractMarkdownLinkSources` as the renderer's parser does. */
 export function decodeMarkdownLinkEscapes(href: string): string {
   // Only the parser knows character references, so destinations that may have one go through it.
   if (href.includes("&")) {

@@ -13,8 +13,6 @@ import { FULL_TEXT_MAX_BYTES, RENDERED_MAX_LINES } from "./largeTextProtocol";
 
 // A slow download swaps in what has arrived this often, so the reader is not left at 1 MB.
 const SWAP_INTERVAL = "1 second";
-// Switching back to a recently closed file reuses its text instead of downloading it again.
-const RECENT_FILE_TTL_MS = 60_000;
 
 interface Downloaded {
   readonly text: string;
@@ -101,12 +99,44 @@ export const downloadText = (src: string) =>
     Stream.map((swaps) => swaps[swaps.length - 1]!),
   );
 
-/** `src` is the asset URL with its revision, so a changed file downloads again. */
-const fullFileTextAtom = Atom.family((src: string) =>
-  connectionAtomRuntime
-    .atom(downloadText(src))
-    .pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-text:${src}`)),
-);
+function makeFileCache(idleMs: number) {
+  /** `src` is the asset URL with its revision, so a changed file downloads again. */
+  const textAtom = Atom.family((src: string) =>
+    connectionAtomRuntime
+      .atom(downloadText(src))
+      .pipe(Atom.setIdleTTL(idleMs), Atom.withLabel(`full-file-text:${src}`)),
+  );
+
+  /** The finished text's Markdown pieces, kept as long as its text; splitting 12 MB takes 0.5 s. */
+  const makeFullFileMarkdownAtom = (math: boolean) =>
+    Atom.family((src: string) =>
+      Atom.make((get) => {
+        const result = get(textAtom(src));
+        return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
+          ? splitMarkdown(result.value.text, undefined, { math, mathHtmlBlocks: true })
+          : null;
+      }).pipe(Atom.setIdleTTL(idleMs), Atom.withLabel(`full-file-markdown:${src}`)),
+    );
+  const markdown = {
+    math: makeFullFileMarkdownAtom(true),
+    text: makeFullFileMarkdownAtom(false),
+  };
+
+  return { textAtom, markdown };
+}
+
+const recentFiles = makeFileCache(60_000);
+const largeLocalFiles = makeFileCache(30_000);
+
+interface FileSource {
+  readonly src: string;
+  readonly sizeBytes: number;
+  readonly isLocalFile?: boolean;
+}
+
+function fileCache(file: FileSource) {
+  return file.isLocalFile && file.sizeBytes >= 8 * 1024 * 1024 ? largeLocalFiles : recentFiles;
+}
 
 export type FullFileText =
   | { readonly text: string; readonly done: boolean }
@@ -114,8 +144,8 @@ export type FullFileText =
   | "failed";
 
 /** A file past the 1 MB read: the preview at once, then the full file as it downloads. */
-export function useFullFileText(src: string, preview: string): FullFileText {
-  const result = useAtomValue(fullFileTextAtom(src));
+export function useFullFileText(file: FileSource, preview: string): FullFileText {
+  const result = useAtomValue(fileCache(file).textAtom(file.src));
   if (AsyncResult.isFailure(result)) return "failed";
   if (!AsyncResult.isSuccess(result)) return { text: preview, done: false };
   if (tooLarge(result.value)) return "too-large";
@@ -127,24 +157,9 @@ export function useFullFileText(src: string, preview: string): FullFileText {
   return { text: text.length >= preview.length ? text : preview, done: false };
 }
 
-/** The finished text's Markdown pieces, kept as long as its text; splitting 12 MB takes 0.5 s. */
-const makeFullFileMarkdownAtom = (math: boolean) =>
-  Atom.family((src: string) =>
-    Atom.make((get) => {
-      const result = get(fullFileTextAtom(src));
-      return AsyncResult.isSuccess(result) && !result.waiting && !tooLarge(result.value)
-        ? splitMarkdown(result.value.text, undefined, { math, mathHtmlBlocks: true })
-        : null;
-    }).pipe(Atom.setIdleTTL(RECENT_FILE_TTL_MS), Atom.withLabel(`full-file-markdown:${src}`)),
-  );
-const fullFileMarkdownAtoms = {
-  math: makeFullFileMarkdownAtom(true),
-  text: makeFullFileMarkdownAtom(false),
-};
-
 /** Markdown pieces of the text so far; a finished file's are split once and kept. */
-export function useFullFileMarkdown(src: string, text: string): SplitMarkdown {
+export function useFullFileMarkdown(file: FileSource, text: string): SplitMarkdown {
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const atom = fullFileMarkdownAtoms[math ? "math" : "text"](src);
+  const atom = fileCache(file).markdown[math ? "math" : "text"](file.src);
   return useAtomValue(atom) ?? splitMarkdown(text, undefined, { math, mathHtmlBlocks: true });
 }

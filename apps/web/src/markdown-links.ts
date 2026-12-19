@@ -63,35 +63,37 @@ export function isLocalEditorFileHref(href: string): boolean {
 }
 
 // Every message resolves its links and code spans more than once while rendering.
-const MAX_MEMOIZED = 4_000;
-const inlineCodeMetas = new Map<string, MarkdownFileLinkMeta | null>();
-const linkMetas = new Map<string, MarkdownFileLinkMeta | null>();
-
-function memoized(
-  cache: Map<string, MarkdownFileLinkMeta | null>,
-  key: string,
-  resolve: () => MarkdownFileLinkMeta | null,
-): MarkdownFileLinkMeta | null {
-  const cached = cache.get(key);
-  if (cached !== undefined) return cached;
-  if (cache.size >= MAX_MEMOIZED) cache.clear();
-  const meta = resolve();
-  cache.set(key, meta);
-  return meta;
+function memoizeFileLink(resolve: typeof resolveInlineCodeFileLinkMetaUncached) {
+  const cache = new Map<string, MarkdownFileLinkMeta | null>();
+  let keyChars = 0;
+  return (
+    text: string | undefined,
+    cwd?: string,
+    baseDir: string | undefined = cwd,
+    homeDirectory?: string,
+  ): MarkdownFileLinkMeta | null => {
+    if (text === undefined) return null;
+    const length =
+      text.length + (cwd?.length ?? 0) + (baseDir?.length ?? 0) + (homeDirectory?.length ?? 0);
+    if (length > 4_096) return resolve(text, cwd, baseDir, homeDirectory);
+    const key = [cwd, baseDir, homeDirectory, text].join("\0");
+    const cached = cache.get(key);
+    if (cached !== undefined) return cached;
+    if (cache.size >= 4_000 || keyChars + key.length > 500_000) {
+      cache.clear();
+      keyChars = 0;
+    }
+    // A short slice of a reply can keep the whole reply alive in V8. Resolve
+    // from the joined key so cached paths share only its bounded storage.
+    const meta = resolve(key.slice(key.length - text.length), cwd, baseDir, homeDirectory);
+    cache.set(key, meta);
+    keyChars += key.length;
+    return meta;
+  };
 }
 
-export function resolveInlineCodeFileLinkMeta(
-  codeText: string,
-  cwd?: string,
-  baseDir: string | undefined = cwd,
-  homeDirectory?: string,
-): MarkdownFileLinkMeta | null {
-  return memoized(
-    inlineCodeMetas,
-    `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${codeText}`,
-    () => resolveInlineCodeFileLinkMetaUncached(codeText, cwd, baseDir, homeDirectory),
-  );
-}
+export const resolveInlineCodeFileLinkMeta = memoizeFileLink(resolveInlineCodeFileLinkMetaUncached);
+export const resolveMarkdownFileLinkMeta = memoizeFileLink(resolveMarkdownFileLinkMetaUncached);
 
 // Only use literal public GitHub file URLs in command inputs. Never forward a query,
 // credentials, shell substitutions or text from command output to the browser.
@@ -215,7 +217,7 @@ function resolveInlineCodeFileLinkMetaUncached(
   const candidate = inlineCodeFilePathCandidate(codeText);
   if (candidate === null) return null;
 
-  return resolveMarkdownFileLinkMeta(
+  return resolveMarkdownFileLinkMetaUncached(
     candidate,
     cwd,
     inlineCodePathNamesFromWorkspaceRoot(candidate, cwd, baseDir) ? cwd : baseDir,
@@ -232,20 +234,6 @@ function inlineCodePathNamesFromWorkspaceRoot(
   if (/^(?:~|\.{1,2})\//.test(candidate)) return false;
   if (!splitFilePathPosition(candidate).path.includes("/")) return false;
   return workspaceRelativeFilePath(baseDir, cwd) !== null;
-}
-
-export function resolveMarkdownFileLinkMeta(
-  href: string | undefined,
-  cwd?: string,
-  baseDir: string | undefined = cwd,
-  homeDirectory?: string,
-): MarkdownFileLinkMeta | null {
-  if (href === undefined) return null;
-  return memoized(
-    linkMetas,
-    `${cwd ?? ""}\u0000${baseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${href}`,
-    () => resolveMarkdownFileLinkMetaUncached(href, cwd, baseDir, homeDirectory),
-  );
 }
 
 // URL normalizes a numeric SSH alias such as "30" into an IPv4 address.
@@ -291,12 +279,12 @@ export function sshFileCandidate(path: string, cwd: string | undefined) {
 }
 
 function resolveMarkdownFileLinkMetaUncached(
-  href: string | undefined,
+  href: string,
   cwd: string | undefined,
   baseDir: string | undefined,
   homeDirectory: string | undefined,
 ): MarkdownFileLinkMeta | null {
-  if (href?.startsWith("ssh://")) return parseSshFileHref(href);
+  if (href.startsWith("ssh://")) return parseSshFileHref(href);
   const resolved = resolveMarkdownFileLink(href, cwd, baseDir, homeDirectory);
   if (!resolved) return null;
   const {

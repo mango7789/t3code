@@ -582,37 +582,33 @@ function parseFilePathLink(path: string, hash: string, isFileUrl = false): FileP
     : null;
 }
 
-const BACKTICK_RUN_PATTERN = /`+/g;
-
-function collectLineCodeSpans(line: string, spans: string[]) {
-  const runs = line.includes("`") ? [...line.matchAll(BACKTICK_RUN_PATTERN)] : [];
+/** Visit non-overlapping code spans inside a line or paragraph, in reading order. */
+export function visitCodeSpans(
+  text: string,
+  visit: (open: number, contentStart: number, contentEnd: number, end: number) => void,
+) {
+  if (!text.includes("`")) return;
+  const runs = [...text.matchAll(/`+/g)];
   if (runs.length < 2) return;
-  const runsByLength = new Map<number, number[]>();
-  for (const [i, run] of runs.entries()) {
-    const indexes = runsByLength.get(run[0].length);
-    if (indexes) indexes.push(i);
-    else runsByLength.set(run[0].length, [i]);
+
+  // Only an opener loses a backtick to an escape. Index the nearest full closer
+  // from the right so unmatched runs never require rescanning the suffix.
+  const next = new Map<number, number>();
+  const closers = new Array<number | undefined>(runs.length);
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const { index, 0: ticks } = runs[i]!;
+    let slashes = 0;
+    while (text[index - slashes - 1] === "\\") slashes++;
+    closers[i] = next.get(ticks.length - (slashes % 2));
+    next.set(ticks.length, i);
   }
-  const cursorByLength = new Map<number, number>();
-  let textStart = 0;
-  for (let i = 0; i < runs.length; i += 1) {
-    const run = runs[i]!;
-    let backslashes = 0;
-    while (run.index - backslashes > textStart && line[run.index - backslashes - 1] === "\\") {
-      backslashes += 1;
-    }
-    // An escaped backtick is literal outside code spans; only closers keep backslashes literal.
-    const length = run[0].length - (backslashes % 2);
-    const candidates = runsByLength.get(length) ?? [];
-    let cursor = cursorByLength.get(length) ?? 0;
-    while (cursor < candidates.length && candidates[cursor]! <= i) cursor += 1;
-    cursorByLength.set(length, cursor);
-    const close = candidates[cursor];
-    if (length === 0 || close === undefined) continue;
-    const span = line.slice(run.index + run[0].length, runs[close]!.index).trim();
-    if (span) spans.push(span);
+  for (let i = 0; i < runs.length; i++) {
+    const close = closers[i];
+    if (close === undefined) continue;
+    const start = runs[i]!.index + runs[i]![0].length;
+    const { index, 0: ticks } = runs[close]!;
+    visit(start - ticks.length, start, index, index + ticks.length);
     i = close;
-    textStart = runs[close]!.index + runs[close]![0].length;
   }
 }
 
@@ -728,18 +724,7 @@ function normalizeLoneCarriageReturns(text: string): string {
   return text.replace(/\r(?!\n)/g, "\n");
 }
 
-export function extractInlineCodeSpans(text: string): string[] {
-  if (!text.includes("`")) return [];
-  const markdown = normalizeLoneCarriageReturns(text);
-  // Code in a link or image label never becomes a file chip, so mask the whole link.
-  // An enclosing image is visited after the links in its label and replaces their ranges.
-  const links: Array<[number, number]> = [];
-  if (markdown.includes("](")) {
-    visitLinkTails(markdown, (_href, _from, end, start) => {
-      while ((links.at(-1)?.[0] ?? -1) >= start) links.pop();
-      links.push([start, end]);
-    });
-  }
+function inlineCodeSpans(markdown: string, links: Array<[number, number]>): string[] {
   let masked = "";
   let copied = 0;
   for (const [start, end] of links) {
@@ -750,7 +735,11 @@ export function extractInlineCodeSpans(text: string): string[] {
   const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
   visitMarkdownLines(markdown, (line, start, code) => {
     if (code) return;
-    collectLineCodeSpans(inlineMarkdown?.slice(start, start + line.length) ?? line, spans);
+    const source = inlineMarkdown?.slice(start, start + line.length) ?? line;
+    visitCodeSpans(source, (_open, from, to) => {
+      const span = source.slice(from, to).trim();
+      if (span) spans.push(span);
+    });
   });
   return spans;
 }
@@ -1050,7 +1039,7 @@ function linkScanSource(text: string) {
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
 function visitLinkTails(
   text: string,
-  visit?: (href: string, from: number, to: number, start: number, image: boolean) => void,
+  visit?: (href: string, start: number, end: number, image: boolean) => void,
   visitCode?: (start: number, end: number) => void,
 ) {
   const { markdown, boundaries } = linkScanSource(text);
@@ -1102,7 +1091,7 @@ function visitLinkTails(
       if (!image) generation++;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      visit?.(href, match.index + 1, destination.end, opener.start, image);
+      visit?.(href, opener.start, destination.end, image);
     }
   }
 }
@@ -1121,16 +1110,40 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
-export function extractMarkdownLinkHrefs(text: string): string[] {
-  if (!text.includes("](")) return [];
-  const hrefs: Array<{ href: string; offset: number }> = [];
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, from, _to, start, image) => {
-    if (image) {
-      while ((hrefs.at(-1)?.offset ?? -Infinity) > start) hrefs.pop();
-    }
-    if (href) hrefs.push({ href, offset: from });
-  });
-  return hrefs.map(({ href }) => href);
+/** Destinations use expanded directives, but inline code belongs to the original text. */
+export function extractMarkdownLinkSources(text: string, renderedText = text) {
+  const hasCode = text.includes("`");
+  const markdown = hasCode ? normalizeLoneCarriageReturns(text) : "";
+  const links: Array<[number, number]> = [];
+  const hrefs: Array<{ href: string; start: number }> = [];
+  const scan = (source: string) => {
+    if (!source.includes("](")) return;
+    const mask = hasCode && source === text;
+    const collect = source === renderedText;
+    visitLinkTails(
+      mask ? markdown : normalizeLoneCarriageReturns(source),
+      (href, start, end, image) => {
+        // Nested labels are visited inside out. Images hide child destinations,
+        // and both links and images hide any inline code in their labels.
+        if (collect) {
+          if (image) {
+            while ((hrefs.at(-1)?.start ?? -1) > start) hrefs.pop();
+          }
+          if (href) hrefs.push({ href, start });
+        }
+        if (mask) {
+          while ((links.at(-1)?.[0] ?? -1) > start) links.pop();
+          links.push([start, end]);
+        }
+      },
+    );
+  };
+  scan(renderedText);
+  if (hasCode && renderedText !== text) scan(text);
+  return {
+    hrefs: hrefs.map(({ href }) => href),
+    spans: hasCode ? inlineCodeSpans(markdown, links) : [],
+  };
 }
 
 export function resolveMarkdownFileLinkTarget(

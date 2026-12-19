@@ -3,41 +3,32 @@ const SELECTION_SCROLL_SETTLE_MS = 150;
 const SELECTION_TOOLBAR_GAP = 6;
 const SELECTION_TOOLBAR_MARGIN = 8;
 
-type SelectionToolbarSpace = {
+export interface SelectionToolbarPlacement {
   bounds: SelectionRect;
-  viewport: { width: number; height: number };
-};
-
-/** The widest a selection toolbar can be inside the visible part of `bounds`. */
-export function resolveSelectionToolbarMaxWidth({ bounds, viewport }: SelectionToolbarSpace) {
-  const width = Math.min(bounds.right, viewport.width) - Math.max(bounds.left, 0);
-  return Math.max(0, width - 2 * SELECTION_TOOLBAR_MARGIN);
+  selection: SelectionRect;
 }
 
-/**
- * Places a selection toolbar above the selection at `anchorLeft`, an edge that stays put
- * whichever way the selection was dragged and wherever its lines end. The toolbar goes below
- * the selection when there is no room above, and stays inside `bounds` and the window.
- */
-export function resolveSelectionToolbarPosition(
-  options: SelectionToolbarSpace & {
-    selection: { top: number; bottom: number };
-    anchorLeft: number;
-    size: { width: number; height: number };
-  },
+/** Center over the visible selection, flipping below when it is too close to the top. */
+export function positionSelectionToolbar(
+  toolbar: HTMLElement,
+  { bounds, selection }: SelectionToolbarPlacement,
+  view: Window,
 ) {
-  const { bounds, selection, anchorLeft, size, viewport } = options;
-  const minLeft = Math.max(bounds.left, 0) + SELECTION_TOOLBAR_MARGIN;
-  const maxLeft = Math.min(bounds.right, viewport.width) - SELECTION_TOOLBAR_MARGIN - size.width;
+  const left = Math.max(bounds.left, 0);
+  const right = Math.min(bounds.right, view.innerWidth);
+  const minLeft = left + SELECTION_TOOLBAR_MARGIN;
   const minTop = Math.max(bounds.top, 0) + SELECTION_TOOLBAR_MARGIN;
-  const maxTop = Math.min(bounds.bottom, viewport.height) - SELECTION_TOOLBAR_MARGIN - size.height;
-  const above = Math.max(selection.top, bounds.top) - SELECTION_TOOLBAR_GAP - size.height;
-  const below = Math.min(selection.bottom, bounds.bottom) + SELECTION_TOOLBAR_GAP;
-  return {
-    x: Math.max(minLeft, Math.min(anchorLeft, maxLeft)),
-    // A selection that fills the viewport leaves room on neither side, so the toolbar pins to its top.
-    y: above >= minTop ? above : below <= maxTop ? below : minTop,
-  };
+  // Max-content sizing keeps a previous position near the edge from wrapping the buttons.
+  toolbar.style.maxWidth = `${Math.max(0, right - left - 2 * SELECTION_TOOLBAR_MARGIN)}px`;
+  const width = toolbar.offsetWidth;
+  const height = toolbar.offsetHeight;
+  const maxLeft = right - SELECTION_TOOLBAR_MARGIN - width;
+  const maxTop = Math.min(bounds.bottom, view.innerHeight) - SELECTION_TOOLBAR_MARGIN - height;
+  const centered = (Math.max(selection.left, left) + Math.min(selection.right, right) - width) / 2;
+  const above = selection.top - SELECTION_TOOLBAR_GAP - height;
+  const below = selection.bottom + SELECTION_TOOLBAR_GAP;
+  toolbar.style.left = `${Math.max(minLeft, Math.min(centered, maxLeft))}px`;
+  toolbar.style.top = `${above >= minTop ? above : below <= maxTop ? below : minTop}px`;
 }
 
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
@@ -181,6 +172,24 @@ export function observeSelectionActions({
     onDismiss("cancel");
   };
 
+  const selectionChanged = (event?: Event) => {
+    if (isActionTarget(document.activeElement)) return;
+    // Native changes are document-wide. Editors in shadow trees can expose only their focused host.
+    if (
+      event &&
+      !getActionElement?.() &&
+      !element.contains(document.activeElement) &&
+      !element.contains(document.getSelection()?.anchorNode ?? null)
+    )
+      return;
+    if (pointerDown || gestureActive) {
+      onDismiss("cancel");
+    } else if (!dismissed && timer === null && frame === null) {
+      schedule(0);
+    }
+  };
+
+  document.addEventListener("selectionchange", selectionChanged);
   document.addEventListener("pointerdown", onPointerDown, true);
   element.addEventListener("pointerdown", onSelectionStart);
   view.addEventListener("pointerup", onPointerUp);
@@ -195,20 +204,11 @@ export function observeSelectionActions({
   view.addEventListener("resize", dismiss);
 
   return {
-    get pending() {
-      return timer !== null || frame !== null;
-    },
     cancel,
-    selectionChanged() {
-      if (isActionTarget(document.activeElement)) return;
-      if (pointerDown || gestureActive) {
-        onDismiss("cancel");
-      } else if (!dismissed && timer === null && frame === null) {
-        schedule(0);
-      }
-    },
+    selectionChanged,
     dispose() {
       cancel();
+      document.removeEventListener("selectionchange", selectionChanged);
       document.removeEventListener("pointerdown", onPointerDown, true);
       element.removeEventListener("pointerdown", onSelectionStart);
       view.removeEventListener("pointerup", onPointerUp);
