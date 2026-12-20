@@ -51,6 +51,7 @@ import {
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   CircleCheckIcon,
   CircleDashedIcon,
@@ -1029,6 +1030,7 @@ export function ThreadTopStatusLabel(props: {
 
 type SidebarThreadRowProps = {
   familyDepth?: number | undefined;
+  familyChildCount?: number | undefined;
   familyExpanded?: boolean | undefined;
   onToggleFamily?: (key: string) => void;
   thread: SidebarThreadSummary;
@@ -1079,7 +1081,7 @@ type SidebarThreadRowProps = {
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
-  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef, hasChildren: boolean) => void;
+  onThreadClick: (event: ReactMouseEvent, threadRef: ScopedThreadRef) => void;
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
   onStartRename: (threadRef: ScopedThreadRef, title: string) => void;
   onRenameTitleChange: (title: string) => void;
@@ -1300,7 +1302,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
   const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
   const handleClick = (event: ReactMouseEvent) => {
-    onThreadClick(event, threadRef, props.familyExpanded !== undefined);
+    onThreadClick(event, threadRef);
   };
   const wokeAt = isWoke ? props.wokeAt : null;
   const handleDismissWoke = wokeAt === null ? null : () => onAcknowledgeWoke(threadRef, wokeAt);
@@ -1321,11 +1323,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    if (props.familyExpanded !== undefined && props.isRouteThread) {
-      props.onToggleFamily?.(threadKey);
-      return;
-    }
-    if (props.familyExpanded === false) props.onToggleFamily?.(threadKey);
     onThreadActivate(threadRef);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
@@ -2203,7 +2200,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               tabIndex={0}
               style={
                 compact && props.familyDepth
-                  ? { paddingInlineStart: `calc(1rem + ${(props.familyDepth - 1) * 16}px)` }
+                  ? { paddingInlineStart: `calc(1.875rem + ${(props.familyDepth - 1) * 16}px)` }
                   : undefined
               }
               aria-expanded={props.familyExpanded}
@@ -2229,7 +2226,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     : "flex h-9 items-center gap-2.5 px-2.5",
                 compact &&
                   !pinnedRow &&
-                  "ps-9 after:pointer-events-none after:absolute after:inset-y-0 after:start-4.5 after:w-px after:bg-sidebar-foreground/14",
+                  "ps-8.5 after:pointer-events-none after:absolute after:inset-y-0 after:start-6 after:w-px after:bg-sidebar-foreground/14",
+                props.familyExpanded !== undefined && !props.familyDepth && "after:hidden",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -2263,6 +2261,30 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {outline || pinnedRow ? projectFavicon : null}
             {compact ? null : draftIndicator}
             {agentMarker}
+            {props.familyExpanded !== undefined ? (
+              <button
+                type="button"
+                data-sidebar-disclosure=""
+                aria-expanded={props.familyExpanded}
+                aria-label={`${gt`Subagents`} ${props.familyChildCount}`}
+                className={cn(
+                  "flex h-6 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground sidebar-meta tabular-nums hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  !props.familyDepth && "-ms-8 -me-0.5 justify-end",
+                )}
+                onPointerDown={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  props.onToggleFamily?.(threadKey);
+                }}
+              >
+                {props.familyChildCount}
+                <ChevronRightIcon
+                  aria-hidden
+                  className={cn("size-3", props.familyExpanded && "rotate-90")}
+                />
+              </button>
+            ) : null}
             {title}
             {compact && status === "working" ? (
               <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-info" />

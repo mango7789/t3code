@@ -2631,9 +2631,14 @@ code {
   --diff-deletion-foreground: light-dark(var(--color-red-700), var(--color-red-400));
 }
 
+@utility sidebar-section-title {
+  font-size: calc(var(--sidebar-title-size, 13px) + 1px);
+}
+
 @utility sidebar-title {
   font-size: var(--sidebar-title-size, 13px);
 
+  [data-sidebar-folder] &,
   [data-project-thread] & {
     font-size: calc(var(--sidebar-title-size, 13px) - 1px);
   }

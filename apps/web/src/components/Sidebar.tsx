@@ -621,7 +621,6 @@ function sidebarFamilies(threads: readonly EnvironmentThreadShell[]) {
 function projectThreadTree(
   threads: readonly EnvironmentThreadShell[],
   families: ReturnType<typeof sidebarFamilies> | null,
-  folded: ReadonlySet<string>,
 ) {
   const children = new Map<string, EnvironmentThreadShell[]>();
 
@@ -636,13 +635,13 @@ function projectThreadTree(
       children.set(parent, siblings);
     }
   }
-  function expand(page: readonly EnvironmentThreadShell[]) {
+  function expand(page: readonly EnvironmentThreadShell[], expanded: ReadonlySet<string>) {
     const result: EnvironmentThreadShell[] = [];
     function visit(thread: EnvironmentThreadShell) {
       result.push(thread);
       const key = threadShellKey(thread);
 
-      if (!folded.has(key)) {
+      if (expanded.has(key)) {
         for (const child of children.get(key) ?? []) visit(child);
       }
     }
@@ -797,15 +796,31 @@ function useSidebarThreads(input: {
       ? settledTail.count
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
-  const [folded, setFolded] = useState<ReadonlySet<string>>(() => new Set());
+  const families = input.families;
+  const [expandedFamilies, setExpandedFamilies] = useState<ReadonlySet<string>>(() => new Set());
+  const activeChild =
+    routeRowThreadKey && families?.parents.has(routeRowThreadKey) ? routeRowThreadKey : null;
+  const [revealedChild, setRevealedChild] = useState<string | null>(null);
+  // Reveal a deep link once, then let the user collapse even the active branch.
+  if (activeChild !== revealedChild) {
+    setRevealedChild(activeChild);
+    let parent = activeChild && families?.parents.get(activeChild);
+    if (parent) {
+      const next = new Set(expandedFamilies);
+      while (parent) {
+        next.add(parent);
+        parent = families?.parents.get(parent);
+      }
+      setExpandedFamilies(next);
+    }
+  }
   const toggleFamily = useStableCallback((key: string) => {
-    setFolded((previous) => {
+    setExpandedFamilies((previous) => {
       const next = new Set(previous);
       if (!next.delete(key)) next.add(key);
       return next;
     });
   });
-  const families = input.families;
   const partition = partitionSidebarThreads({
     threads:
       families && scopedProjectKeys
@@ -899,7 +914,7 @@ function useSidebarThreads(input: {
     folderGroups === null && completedShelfExpanded
       ? completedThreads.length - renderedCompletedThreads.length
       : 0;
-  const tree = projectThreadTree(folderGroups ? completedThreads : EMPTY_THREADS, families, folded);
+  const tree = projectThreadTree(folderGroups ? completedThreads : EMPTY_THREADS, families);
   const root = routeRowThreadKey && families?.roots.get(routeRowThreadKey);
   const folderRoute = root ? scopeThreadRef(root.environmentId, root.id) : completedRoute;
   const allFolders =
@@ -956,7 +971,7 @@ function useSidebarThreads(input: {
           group: folder.group,
           collapsed,
           containsCurrent: false,
-          threads: tree.expand(visible),
+          threads: tree.expand(visible, expandedFamilies),
           hiddenThreads: hidden,
           canShowLess: showAll && hasMore,
         };
@@ -1052,7 +1067,7 @@ function useSidebarThreads(input: {
     projectSections,
     projectFolders,
     tree,
-    folded,
+    expandedFamilies,
     toggleFamily,
     toggleEnvironment: (key: string) => setProjectExpanded(key, projectExpandedById[key] === false),
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
@@ -1792,7 +1807,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectSections,
     projectFolders,
     tree,
-    folded,
+    expandedFamilies,
     toggleFamily,
     toggleEnvironment,
     toggleProjectFolder,
@@ -2120,11 +2135,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const readOpensPullRequestsInRightPanel = useStableCallback(() => routeThreadRef !== null);
   const clickAnchor = useRef<{ key: string; row: HTMLElement; top: number } | null>(null);
-  const handleThreadClick = (
-    event: ReactMouseEvent,
-    threadRef: ScopedThreadRef,
-    hasChildren: boolean,
-  ) => {
+  const handleThreadClick = (event: ReactMouseEvent, threadRef: ScopedThreadRef) => {
     if (isSidebarNestedLinkClick(event.target)) return;
     const isMac = isMacPlatform(navigator.platform);
     const isModClick = isMac ? event.metaKey : event.ctrlKey;
@@ -2146,13 +2157,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // macOS keeps counting quick clicks across rows, so only the open row's trailing click is a double-click.
     if (isTrailingDoubleClick(event.detail) && routeThreadKey === threadKey) {
       return;
-    }
-    if (hasChildren) {
-      if (routeThreadKey === threadKey) {
-        toggleFamily(threadKey);
-        return;
-      }
-      if (folded.has(threadKey)) toggleFamily(threadKey);
     }
     if (routeThreadKey !== threadKey) {
       markSidebarThreadClick(routeReveal, threadKey);
@@ -4139,6 +4143,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         section === "active" || section === "pinned" || section === "working";
                       const mirror = folderRow !== undefined && visibleWorkingKeys.has(threadKey);
                       const rowKey = mirror ? `folder:${threadKey}` : threadKey;
+                      const parent = folderRow && families?.parents.get(threadKey);
+                      const parentRow = parent && tree.children.has(parent) ? parent : folderRow;
+                      const childCount = folderRow
+                        ? tree.children.get(threadKey)?.length
+                        : undefined;
                       const outline = folderRow ? undefined : outlines.get(threadKey);
                       const rowVariant = outline
                         ? "outline"
@@ -4152,11 +4161,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           key={folderRow ? `project:${threadKey}` : threadKey}
                           sortableId={rowKey}
                           familyDepth={folderRow ? tree.depthOf(threadKey) : undefined}
-                          familyExpanded={
-                            folderRow && tree.children.has(threadKey)
-                              ? !folded.has(threadKey)
-                              : undefined
-                          }
+                          familyChildCount={childCount}
+                          familyExpanded={childCount ? expandedFamilies.has(threadKey) : undefined}
                           onToggleFamily={toggleFamily}
                           contextDrag={isContextDrag}
                           sortableDisabled={
@@ -4189,7 +4195,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           section={section}
                           navigationParent={
                             outline?.id ??
-                            folderRow ??
+                            (parentRow && visibleWorkingKeys.has(parentRow)
+                              ? `folder:${parentRow}`
+                              : parentRow) ??
                             (section === "working" ? workingParent : undefined) ??
                             (section === "active" ? "shelf:completed" : `shelf:${section}`)
                           }
@@ -4322,7 +4330,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         >
                           <span
                             className={cn(
-                              "flex items-center gap-2 font-semibold",
+                              "flex items-center gap-2",
                               ids[0] === localEnvironmentId
                                 ? "text-sidebar-local"
                                 : "text-sidebar-remote",
@@ -4330,7 +4338,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           >
                             <EnvironmentMachineIcon
                               kind={environmentMachineById.get(ids[0]!) ?? "server"}
-                              className="size-3.5 shrink-0"
+                              className="size-4 shrink-0"
                             />
                             <SharedTooltipTrigger
                               render={<span className="truncate" />}

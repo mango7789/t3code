@@ -1584,7 +1584,7 @@ describe("sidebar thread card layout", () => {
       await userEvent.click(page.elementLocator(folder));
     const projectRows = () =>
       screen.container.querySelectorAll("[data-project-thread][data-thread-item]");
-    expect(projectRows()).toHaveLength(3);
+    expect(projectRows()).toHaveLength(1);
 
     const withBadgeRow = screen.container.querySelector<HTMLElement>(
       '[data-sidebar-section="working"][data-thread-item$="thread-working-subagents"]',
@@ -1604,14 +1604,14 @@ describe("sidebar thread card layout", () => {
     expect(projectRows()[0]?.textContent).toContain(workingWithSubagents.title);
     expect(withoutBadgeRow.textContent).toContain("VPS");
     const navigate = vi.spyOn(screen.router!, "navigate").mockResolvedValue(undefined);
-    const parent = page.elementLocator(projectRows()[0]!.querySelector("[data-sidebar-row]")!);
+    const parent = projectRows()[0]!.querySelector<HTMLElement>("[data-sidebar-row]")!;
     const viewport = withBadgeRow.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
     viewport.scrollTop = viewport.scrollHeight;
-    await userEvent.click(parent);
+    await userEvent.click(page.elementLocator(parent));
     const top = viewport.scrollTop;
     expect(top).toBeGreaterThan(0);
     expect(navigate).toHaveBeenCalledOnce();
-    expect(projectRows()).toHaveLength(3);
+    expect(projectRows()).toHaveLength(1);
     vi.mocked(useThreadRouteTarget).mockReturnValue({
       kind: "server",
       threadRef: scopeThreadRef(proj.environmentId, workingWithSubagents.id),
@@ -1619,11 +1619,27 @@ describe("sidebar thread card layout", () => {
     await screen.rerender(view());
     await vi.waitFor(() => expect(routeReveal.pendingKey).toBeNull());
     expect(viewport.scrollTop).toBe(top);
-    await userEvent.click(parent);
+    const disclosure = screen.getByRole("button", { name: "Subagents 2" });
+    await userEvent.click(disclosure);
+    expect(projectRows()).toHaveLength(3);
+    parent.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(projectRows()[1]?.contains(document.activeElement)).toBe(true);
+    await userEvent.keyboard("{ArrowLeft}");
+    expect(document.activeElement).toBe(parent);
+    await userEvent.keyboard("{ArrowLeft}");
     expect(projectRows()).toHaveLength(1);
     expect(withoutBadgeRow.isConnected).toBe(true);
-    await userEvent.click(parent);
     expect(navigate).toHaveBeenCalledOnce();
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(remoteChild.environmentId, remoteChild.id),
+    });
+    await screen.rerender(view());
+    expect(projectRows()).toHaveLength(3);
+    await userEvent.click(disclosure);
+    expect(projectRows()).toHaveLength(1);
+    await userEvent.click(disclosure);
     await userEvent.click(workingToggle);
     expect(projectRows()).toHaveLength(3);
     await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
