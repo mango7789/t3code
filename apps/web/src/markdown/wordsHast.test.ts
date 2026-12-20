@@ -14,7 +14,7 @@ const ASSISTANT: WordsHastOptions = {
   breaks: false,
   escapeHtml: false,
   insights: false,
-  extensions: {},
+  extensions: { assistantMessage: true },
 };
 
 const wordsHtml = (markdown: string, options: Partial<WordsHastOptions> = {}) =>
@@ -72,8 +72,8 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<pre><code class="language-ts" data-code-meta="title=&#x22;a.ts&#x22;">const a = 1;\n</code></pre>',
   ],
   [
-    "Cost ~5 and ~~gone~~ in an answer.",
-    '<p dir="ltr">Cost ~5 and <del>gone</del> in an answer.</p>',
+    "（~72 核）与 `worker`（~46 核），~~已取消~~",
+    '<p dir="ltr">（~72 核）与 <code data-inline-code="" dir="ltr">worker</code>（~46 核），<del>已取消</del></p>',
   ],
   [
     "<details>\n<summary>More</summary>\n\nHidden **bold**\n\n</details>",

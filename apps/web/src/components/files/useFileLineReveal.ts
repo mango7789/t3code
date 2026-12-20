@@ -43,9 +43,6 @@ function updateFileLinkReveal(fileContainer: HTMLElement, line: number | null): 
   root
     .querySelector<HTMLElement>(`[data-line="${line}"]`)
     ?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
-  root
-    .querySelector<HTMLElement>(`[data-column-number="${line}"]`)
-    ?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
 }
 
 const REVEAL_MAX_ATTEMPTS = 30;

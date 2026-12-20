@@ -77,11 +77,12 @@ import { SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
+  type TimelineRowActivityState,
   WorkGroupViewCtx,
   type TimelineRow,
   type TimelineWorkEntry,
 } from "./timelineRowContext";
-import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp } from "./TimelineRowParts";
+import { MESSAGE_HEADING_LEVEL, ActivityDots, TimelineRowTimestamp } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -349,10 +350,17 @@ function ReasoningTraceEntry({
   );
 }
 
+function belongsToActiveRun(entry: TimelineWorkEntry, activity: TimelineRowActivityState) {
+  return (
+    activity.isWorking &&
+    (entry.runId == null ? activity.runlessWorkActive : entry.runId === activity.activeRunId)
+  );
+}
+
 export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
-  const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  const activity = use(TimelineRowActivityCtx);
   const isStreaming = (entry: TimelineWorkEntry) =>
-    isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
+    entry.toolLifecycleStatus === "inProgress" && belongsToActiveRun(entry, activity);
   return (
     <WorkLogDetails followLive={entries.some(isStreaming)}>
       {entries.map((entry) => (
@@ -594,6 +602,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const showWarningIndicator = workEntry.sourceActivityKind === "runtime.warning";
   const showFailedIndicator =
     !showWarningIndicator && workEntryDisplayIndicatesToolFailure(workEntry);
+  const running =
+    workEntry.toolLifecycleStatus === "inProgress" &&
+    !showFailedIndicator &&
+    !showWarningIndicator &&
+    belongsToActiveRun(workEntry, use(TimelineRowActivityCtx));
   const showDestructiveRowStyle =
     !showWarningIndicator &&
     showFailedIndicator &&
@@ -781,7 +794,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             <span
               ref={labelRef}
               className={cn(
-                answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
+                answerPreview || mcpSignIn || running ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
                 selectableLabel && "select-text!",
                 displayLabel === undefined &&
@@ -810,6 +823,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 renderWorkEntryLabel(previewText, workEntry, workspaceRoot)
               )}
             </span>
+            {running ? <ActivityDots /> : null}
             {answerPreview ? (
               <span
                 className={cn(

@@ -12,7 +12,6 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
-import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
@@ -44,7 +43,7 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
-import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { ActivityDots, TimelineRowTimestamp } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -397,12 +396,11 @@ export function WorkDisclosure({
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { onToggleWorkGroup } = use(TimelineRowCtx);
-  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
+  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup, awaitingUser } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
-  const label = isPreparingWorktree ? (
-    <T>Setting up worktree…</T>
+  const status = isPreparingWorktree ? (
+    <T>Setting up worktree</T>
   ) : compacting ? (
     <CompactingLabel createdAt={row.createdAt} />
   ) : row.createdAt ? (
@@ -410,7 +408,13 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       Working for <WorkingTimer createdAt={row.createdAt} />
     </T>
   ) : (
-    <T>Working...</T>
+    <T>Working</T>
+  );
+  const label = (
+    <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
+      {status}
+      {!awaitingUser ? <ActivityDots /> : null}
+    </span>
   );
   const agents = row.agents;
   return (
@@ -429,13 +433,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
             onToggle={() => onToggleWorkGroup(agents.groupId, row.id)}
           />
         ) : (
-          <span
-            ref={shimmer ? observeVisibleAnimation : undefined}
-            className="relative shrink-0 overflow-hidden whitespace-nowrap"
-          >
-            {label}
-            {shimmer ? <ActivityShimmerOverlay>{label}</ActivityShimmerOverlay> : null}
-          </span>
+          label
         )}
         {backgroundWorktreeSetup ? (
           <BackgroundWorktreeSetupChip snapshot={backgroundWorktreeSetup} />
@@ -493,7 +491,7 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
           </T>
         </span>
       ) : (
-        <T>Compacting…</T>
+        <T>Compacting</T>
       )}
     </span>
   );
@@ -506,13 +504,14 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   const {
     isCompacting,
     isPreparingWorktree,
+    awaitingUser,
     liveAnswerPreview,
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
-  const live = ctx.pendingApprovals.size === 0;
+  const live = !awaitingUser && ctx.pendingApprovals.size === 0;
   const activity = (
     <LiveActivityRow
       label={
@@ -532,7 +531,6 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         )
       }
       active={live}
-      shimmer={live}
     />
   );
   const { groupId } = row;
@@ -556,7 +554,6 @@ function LiveActivityRow({
   toolIcon,
   failed = false,
   active = false,
-  shimmer = false,
 }: {
   label: ReactNode;
   iconName?: WorkEntryIconName;
@@ -565,112 +562,50 @@ function LiveActivityRow({
   toolIcon?: ToolActivityIcon | undefined;
   failed?: boolean;
   active?: boolean;
-  shimmer?: boolean;
-}) {
-  const animated = active && !failed;
-  const command = iconName === "terminal";
-  const showShimmer = animated && (shimmer || command);
-  return (
-    <div
-      ref={animated ? observeVisibleAnimation : undefined}
-      className={cn(
-        "relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed",
-        animated && command && "live-command-sweep",
-      )}
-    >
-      <LiveActivityContent
-        label={label}
-        iconName={iconName}
-        iconNode={iconNode}
-        toolIcon={toolIcon}
-        failed={failed}
-        announceFailure={failed}
-        active={animated && !showShimmer}
-      />
-      {showShimmer ? (
-        <ActivityShimmerOverlay>
-          <LiveActivityContent
-            label={label}
-            iconName={iconName}
-            iconNode={iconNode}
-            toolIcon={toolIcon}
-            highlighted
-          />
-        </ActivityShimmerOverlay>
-      ) : null}
-    </div>
-  );
-}
-
-function LiveActivityContent({
-  label,
-  iconName,
-  iconNode,
-  toolIcon,
-  failed = false,
-  announceFailure = false,
-  active = false,
-  highlighted = false,
-}: {
-  label: ReactNode;
-  iconName: WorkEntryIconName | undefined;
-  iconNode?: ReactNode;
-  toolIcon?: ToolActivityIcon | undefined;
-  failed?: boolean;
-  announceFailure?: boolean;
-  active?: boolean;
-  highlighted?: boolean;
 }) {
   const gt = useGT();
-  const highlightColor = iconName === "terminal" ? "text-info-foreground" : "text-foreground";
   const showTrailingFailureMark =
     failed && iconName !== undefined && !toolIconAcceptsTint(toolIcon);
 
   return (
-    <WorkLogRow
-      icon={
-        iconName ? (
-          <span
-            className={cn(
-              "flex size-4 items-center justify-center",
-              failed ? failedToolIconClassName : highlighted ? highlightColor : "text-icon-muted",
-            )}
-            role={announceFailure ? "img" : undefined}
-            aria-label={announceFailure ? gt`Tool call failed` : undefined}
-          >
-            {iconNode ? (
-              <span className={cn("flex", !highlighted && "opacity-70")}>{iconNode}</span>
-            ) : (
-              <ToolActivityIconView
-                icon={toolIcon}
-                fallbackName={iconName}
-                className="block size-4 shrink-0 stroke-2"
-                muted={!highlighted}
-              />
-            )}
+    <div className="min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed">
+      <WorkLogRow
+        icon={
+          iconName ? (
+            <span
+              className={cn(
+                "flex size-4 items-center justify-center",
+                failed ? failedToolIconClassName : "text-icon-muted",
+              )}
+              role={failed ? "img" : undefined}
+              aria-label={failed ? gt`Tool call failed` : undefined}
+            >
+              {iconNode ? (
+                <span className="flex opacity-70">{iconNode}</span>
+              ) : (
+                <ToolActivityIconView
+                  icon={toolIcon}
+                  fallbackName={iconName}
+                  className="block size-4 shrink-0 stroke-2"
+                  muted
+                />
+              )}
+            </span>
+          ) : null
+        }
+        label={
+          <span className="flex items-baseline gap-1">
+            <span className="truncate">{label}</span>
+            {active && !failed ? <ActivityDots /> : null}
           </span>
-        ) : null
-      }
-      label={
-        <span
-          className={cn(
-            "block truncate",
-            highlighted && highlightColor,
-            active && "relative live-tool-shine",
-          )}
-        >
-          {label}
-          {active ? (
-            <ActivityShimmerOverlay className="truncate">{label}</ActivityShimmerOverlay>
-          ) : null}
-        </span>
-      }
-      trailing={
-        showTrailingFailureMark ? (
-          <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
-        ) : null
-      }
-    />
+        }
+        trailing={
+          showTrailingFailureMark ? (
+            <XIcon aria-hidden className={cn("size-3 shrink-0", failedToolIconClassName)} />
+          ) : null
+        }
+      />
+    </div>
   );
 }
 
@@ -689,12 +624,10 @@ export function LiveWorkEntryTimelineRow({
     ctx.threadRef !== null,
   );
   const iconName = workEntryIconName(row.entry, m);
-  // A completed command can remain in the live row while the next response starts.
+  // The live slot can outlast its tool while the next response starts.
   const active =
     row.active &&
-    (iconName !== "terminal" ||
-      !row.entry.toolLifecycleStatus ||
-      row.entry.toolLifecycleStatus === "inProgress");
+    (row.entry.toolLifecycleStatus === undefined || row.entry.toolLifecycleStatus === "inProgress");
   const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 

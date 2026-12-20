@@ -16,7 +16,7 @@ function endpoint(selection: Selection, root: ShadowRoot | null) {
   const row = (isElementOfAnyWindow(node) ? node : node.parentElement)?.closest<HTMLElement>(
     "[data-line],[data-source-cell]",
   );
-  return row ? { row, node, offset } : null;
+  return row ? { row, node, offset, collapsed: range.collapsed } : null;
 }
 
 // A native, non-editable selection keeps the browser's line wrapping and grapheme navigation.
@@ -48,7 +48,7 @@ export function ReadingCaret({
     const draw = () => {
       frame = 0;
       const point = current();
-      if (!point || !point.selection.isCollapsed) {
+      if (!point || !point.collapsed) {
         caret.hidden = true;
         return;
       }
@@ -72,6 +72,12 @@ export function ReadingCaret({
     const schedule = () => {
       if (!frame && (!caret.hidden || doc.activeElement === scroller))
         frame = view.requestAnimationFrame(draw);
+    };
+    const resetBlink = () => {
+      if (!caret.hidden) {
+        for (const animation of caret.getAnimations()) animation.currentTime = 0;
+      }
+      schedule();
     };
     const move = (event: KeyboardEvent) => {
       if (
@@ -129,7 +135,8 @@ export function ReadingCaret({
     scroller.addEventListener("scroll", schedule, true);
     scroller.addEventListener("focusin", schedule);
     scroller.addEventListener("focusout", schedule);
-    doc.addEventListener("selectionchange", schedule);
+    doc.addEventListener("selectionchange", resetBlink);
+    scroller.addEventListener("pointerdown", resetBlink);
     schedule();
     return () => {
       resize.disconnect();
@@ -138,7 +145,8 @@ export function ReadingCaret({
       scroller.removeEventListener("scroll", schedule, true);
       scroller.removeEventListener("focusin", schedule);
       scroller.removeEventListener("focusout", schedule);
-      doc.removeEventListener("selectionchange", schedule);
+      doc.removeEventListener("selectionchange", resetBlink);
+      scroller.removeEventListener("pointerdown", resetBlink);
     };
   }, [container, plain]);
   return (

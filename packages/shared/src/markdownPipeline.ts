@@ -164,12 +164,14 @@ export const CHAT_MARKDOWN_REMARK_PLUGINS_WITH_BREAKS: PluggableList = [
   remarkNormalizeLinksAndTagInlineCode,
 ];
 
-// Users type paths like ~/a and (~/b, which GFM's single-tilde strikethrough hides as <del>.
-// Appended after the base list, this reconfigures its remark-gfm entry; ~~double~~ still strikes.
-// Users also indent lines with spaces, which CommonMark drops from a paragraph.
-export const CHAT_USER_MARKDOWN_REMARK_PLUGINS: PluggableList = [
+// Append after the base list so paths and estimates stay literal while ~~double~~ still strikes.
+export const CHAT_LITERAL_TILDES: PluggableList = [
   [remarkGfm, { singleTilde: false }],
   [remarkCjkFriendlyGfmStrikethrough, { singleTilde: false }],
+];
+
+export const CHAT_USER_MARKDOWN_REMARK_PLUGINS: PluggableList = [
+  ...CHAT_LITERAL_TILDES,
   remarkEnableLeadingWhitespace,
 ];
 

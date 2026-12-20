@@ -1,6 +1,7 @@
 import { useMessages } from "gt-react";
 import { type ReactNode } from "react";
 import { cn } from "~/lib/utils";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -39,6 +40,22 @@ export function TimelineRowTimestamp({
     >
       {formatDayAwareTimestamp(createdAt, timestampFormat, undefined, undefined, m)}
     </SharedTooltipTrigger>
+  );
+}
+
+export function ActivityDots() {
+  return (
+    <span
+      ref={observeVisibleAnimation}
+      aria-hidden
+      className="inline-block w-5.25 shrink-0 overflow-hidden text-secondary-label"
+    >
+      <span className="live-activity-dots flex justify-around">
+        <span className="size-[2.5px] rounded-full bg-current" />
+        <span className="size-[2.5px] rounded-full bg-current" />
+        <span className="size-[2.5px] rounded-full bg-current" />
+      </span>
+    </span>
   );
 }
 

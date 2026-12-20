@@ -32,6 +32,8 @@ export interface MarkdownExtensions {
    * sequence stays, so the bubble shows what the composer showed.
    */
   readonly userMessage?: boolean;
+  /** Keep approximations like (~72 cores) and (~46 cores) literal in replies. */
+  readonly assistantMessage?: boolean;
   /** Spaces typed at the start of a line show, as the composer showed them (keepLeadingWhitespace). */
   readonly leadingWhitespace?: boolean;
   /** A saved file's Markdown, which must not load URLs or act: links, images and HTML are text. */
@@ -1462,7 +1464,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
-    singleTilde: !extensions.userMessage,
+    singleTilde: !extensions.userMessage && !extensions.assistantMessage,
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
     codeMeta: true,

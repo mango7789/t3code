@@ -673,6 +673,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     .sidebar-activity-beam,
     .live-activity-focus,
     .live-activity-focus-counter,
+    .live-activity-dots,
     [class*="animate-spin"],
     [class*="animate-pulse"],
     [class*="animate-status-"],
@@ -787,41 +788,31 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   margin-inline-start: var(--live-activity-focus-width);
 }
 
-@utility live-command-sweep {
-  & > .live-activity-focus,
-  & > .live-activity-focus > .live-activity-focus-counter {
-    animation-timing-function: linear;
-    animation-duration: 1.8s;
+@keyframes code-cursor-blink {
+  50% {
+    opacity: 0;
   }
 }
 
-/* The tool highlight travels from one band before the label to its right edge.
-   Move the mask over stationary text so Chromium never repaints a moving background. */
-@utility live-tool-shine {
-  /* Keep the same glyph edges as the original clipped gradient in both themes. */
-  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-    &,
-    & .live-activity-focus-aligned {
-      color: transparent;
-      background-color: var(--contrast-secondary-label);
-      background-clip: text;
-    }
-    & .live-activity-focus-aligned {
-      background-color: var(--contrast-foreground);
-    }
+@media (prefers-reduced-motion: no-preference) {
+  [data-reading-caret]:not([hidden]) {
+    animation: code-cursor-blink 1s step-end 15 forwards;
   }
+}
 
-  & > .live-activity-focus {
-    --live-activity-focus-padding: var(--live-activity-focus-width);
-    mask-image: linear-gradient(
-      to right,
-      transparent,
-      black calc(var(--live-activity-focus-width) / 2),
-      transparent var(--live-activity-focus-width)
-    );
-    @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-      display: none;
-    }
+@keyframes live-activity-dots {
+  from {
+    transform: translateX(calc(-200% / 3));
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@utility live-activity-dots {
+  @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    animation: live-activity-dots 2.1s steps(3, jump-none) infinite;
+    animation-play-state: var(--visible-animation-state, paused);
   }
 }
 

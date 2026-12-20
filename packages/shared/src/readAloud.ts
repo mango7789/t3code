@@ -14,7 +14,11 @@ import {
 import { fileBasename } from "./path.ts";
 
 // Codex citations and follow-ups are read as the chip or label the reply shows, not as syntax.
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkCodexDirectives).freeze();
+const parser = unified()
+  .use(remarkParse)
+  .use(remarkGfm, { singleTilde: false })
+  .use(remarkCodexDirectives)
+  .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
 // Already ends a sentence, allowing closing quotes or brackets after the punctuation.

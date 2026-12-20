@@ -14,12 +14,12 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import { MiddleTruncate } from "../ui/middle-truncate";
-import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { ActivityDots } from "./TimelineRowParts";
 import { cn } from "~/lib/utils";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { WorkLogRow } from "./WorkLog";
@@ -85,23 +85,10 @@ function stageRowClassName(status: WorktreeSetupStage["status"]): string {
   }
 }
 
-function ShimmerOverlay({ children }: { children: ReactNode }) {
-  return (
-    <span
-      aria-hidden
-      className="live-activity-focus pointer-events-none absolute inset-y-0 select-none"
-    >
-      <span className="live-activity-focus-counter block">
-        <span className="live-activity-focus-aligned block text-foreground">{children}</span>
-      </span>
-    </span>
-  );
-}
-
 function headerLabel(snapshot: WorktreeSetupSnapshot, resolve: MessageResolver): string {
   switch (snapshot.phase) {
     case "running":
-      return resolve(msg("Setting up worktree…"));
+      return resolve(msg("Setting up worktree"));
     case "done":
       return snapshot.stages.some((stage) => stage.status === "failed")
         ? resolve(msg("Worktree ready, setup script failed"))
@@ -133,12 +120,9 @@ function SetupHeaderRow({ snapshot }: { snapshot: WorktreeSetupSnapshot }) {
           tone,
         )}
       >
-        <span
-          ref={running ? observeVisibleAnimation : undefined}
-          className="relative min-w-0 shrink overflow-hidden whitespace-nowrap"
-        >
+        <span className="flex min-w-0 items-baseline gap-1">
           <span className="block truncate">{text}</span>
-          {running ? <ShimmerOverlay>{text}</ShimmerOverlay> : null}
+          {running ? <ActivityDots /> : null}
         </span>
         <span className="ml-auto shrink-0 text-xs text-muted-foreground empty:hidden">
           <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={running} />
@@ -182,12 +166,9 @@ function StageRow({
         </span>
       }
       label={
-        <span
-          ref={running ? observeVisibleAnimation : undefined}
-          className={cn("relative block truncate", stageRowClassName(stage.status))}
-        >
-          {label}
-          {running ? <ShimmerOverlay>{label}</ShimmerOverlay> : null}
+        <span className={cn("flex items-baseline gap-1", stageRowClassName(stage.status))}>
+          <span className="truncate">{label}</span>
+          {running ? <ActivityDots /> : null}
         </span>
       }
       trailing={

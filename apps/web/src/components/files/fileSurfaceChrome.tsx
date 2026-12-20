@@ -32,18 +32,33 @@ export function editorCursorCSS(style: ClientSettings["codeCursorStyle"]) {
     style === "block"
       ? "left: 1px !important; width: 1ch !important; border-radius: 1.5px; background: rgb(255 255 255 / 88%) !important; mix-blend-mode: difference;"
       : "width: 2px; background: var(--code-foreground) !important;";
+  // Pierre defaults to a touch caret below 480px, even in narrow desktop windows.
   return `
+    [data-editor-active-line]:not([data-selected-line]) {
+      --diffs-computed-editor-active-line-bg: var(--diffs-computed-selected-line-bg);
+    }
+    [data-column-number][data-editor-active-line]:not([data-selected-line]) {
+      color: var(--diffs-fg-number);
+    }
     [data-editor-overlay] [data-caret] {
       ${shape}
       animation: none !important;
     }
+    [data-editor-overlay]:has(> [data-selection-range]) > [data-caret] {
+      display: none;
+    }
+    @media (any-pointer: fine) {
+      [data-content]:not([data-composing]) { caret-color: transparent !important; }
+      [data-content]:not([data-composing]):focus ~ [data-editor-overlay] [data-caret] {
+        visibility: visible !important;
+      }
+    }
     @media (prefers-reduced-motion: no-preference) {
       @keyframes code-cursor-blink {
-        0%, 20%, 100% { opacity: 1; }
-        60%, 65% { opacity: 0; }
+        50% { opacity: 0; }
       }
       [data-content]:not([data-composing]):focus ~ [data-editor-overlay] [data-caret] {
-        animation: code-cursor-blink 1s ease-in-out 0.4s infinite !important;
+        animation: code-cursor-blink 1s step-end 15 !important;
       }
     }
   `;
@@ -162,22 +177,6 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
         var(--diffs-bg-selection-override, var(--diffs-selection-base))
       )
     ) !important;
-  }
-
-  [${FILE_LINK_REVEAL_ATTRIBUTE}][data-column-number] {
-    background-color: light-dark(
-      color-mix(
-        in lab,
-        var(--diffs-computed-diff-line-bg) 75%,
-        var(--diffs-bg-selection-number-override, var(--diffs-selection-base))
-      ),
-      color-mix(
-        in lab,
-        var(--diffs-computed-diff-line-bg) 60%,
-        var(--diffs-bg-selection-number-override, var(--diffs-selection-base))
-      )
-    ) !important;
-    color: var(--diffs-selection-number-fg) !important;
   }
 `;
 

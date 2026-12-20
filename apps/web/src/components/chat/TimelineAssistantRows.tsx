@@ -48,6 +48,8 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
+const ASSISTANT_MESSAGE_MARKDOWN = { assistantMessage: true };
+
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -88,6 +90,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             <ChatMarkdown
               className="chat-message-body"
               text={messageText}
+              extensions={ASSISTANT_MESSAGE_MARKDOWN}
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
@@ -183,6 +186,7 @@ export function SentMessageTimelineRow({
         <ChatMarkdown
           className="chat-message-body"
           text={row.text}
+          extensions={ASSISTANT_MESSAGE_MARKDOWN}
           previewMarkdownFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}

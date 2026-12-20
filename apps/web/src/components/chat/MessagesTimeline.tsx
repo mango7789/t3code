@@ -53,7 +53,6 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
-import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
   use,
@@ -104,6 +103,7 @@ import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
+  deriveUnsettledRunId,
   resolveTimelineIsAtEnd,
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapWindow,
@@ -138,7 +138,7 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
-import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { ActivityDots, TimelineRowTimestamp } from "./TimelineRowParts";
 import {
   WorkGroupSection,
   WorkingTimelineRow,
@@ -1508,7 +1508,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     isPreparingWorktree,
     providerStartingLabel,
     providerStarting,
-    latestRunId: latestRun?.runId ?? null,
+    activeRunId: deriveUnsettledRunId(latestRun, runningRunId),
+    runlessWorkActive,
     liveAnswerPreview:
       isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
   };
@@ -2227,6 +2228,8 @@ function ContextCompactionTimelineRow({
             </T>
           )}
         </>
+      ) : row.active ? (
+        label.replace(/(?:…|\.{3})+$/, "")
       ) : (
         label
       )}
@@ -2238,38 +2241,35 @@ function ContextCompactionTimelineRow({
       ) : null}
     </>
   );
-  const renderRow = (highlighted: boolean) => (
-    <WorkLogRow
-      icon={
-        <Icon
-          aria-hidden
-          className={cn(
-            "block size-4 shrink-0 stroke-2",
-            row.failed ? "text-destructive" : highlighted ? "text-foreground" : "text-icon-muted",
-          )}
-        />
-      }
-      label={
-        <span className={cn(row.failed && "text-destructive", highlighted && "text-foreground")}>
-          {content}
-        </span>
-      }
-      wrapLabel
-    />
-  );
   return (
     <div
       role="separator"
       aria-label={row.failure ? `${label}: ${row.failure}` : label}
       className="py-1"
     >
-      <div
-        ref={row.active ? observeVisibleAnimation : undefined}
-        className="relative w-fit max-w-full overflow-hidden"
-      >
-        {renderRow(false)}
-        {row.active ? <ActivityShimmerOverlay>{renderRow(true)}</ActivityShimmerOverlay> : null}
-      </div>
+      <WorkLogRow
+        icon={
+          <Icon
+            aria-hidden
+            className={cn(
+              "block size-4 shrink-0 stroke-2",
+              row.failed ? "text-destructive" : "text-icon-muted",
+            )}
+          />
+        }
+        label={
+          <span className={cn(row.failed && "text-destructive")}>
+            {content}
+            {row.active && !row.failed ? (
+              <>
+                {" "}
+                <ActivityDots />
+              </>
+            ) : null}
+          </span>
+        }
+        wrapLabel
+      />
     </div>
   );
 }

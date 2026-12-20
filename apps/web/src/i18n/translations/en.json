@@ -10854,7 +10854,7 @@
     ["scriptName"],
     ". Show setup progress."
   ],
-  "ff6edf13509031be": "Setting up worktree…",
+  "73ee67d9e0e8f526": "Setting up worktree",
   "eb06160a98c4dd18": [
     "Working for ",
     {
@@ -10862,7 +10862,7 @@
       "i": 1
     }
   ],
-  "90e4f528f3f30fc2": "Working...",
+  "ff1728d6a7065373": "Working",
   "6f4b0e797341e214": "Background setup",
   "e81927b01b8b505c": [
     "Compacting for ",
@@ -10871,7 +10871,7 @@
       "i": 1
     }
   ],
-  "e9b38212eb281365": "Compacting…",
+  "ef7c530ccfe770f0": "Compacting",
   "a78b9776c0784943": "Agent",
   "4a6f2a7f22f6edd4": "Effort",
   "2021121537d174f1": "Reasoning effort",
@@ -11023,7 +11023,7 @@
   "fc1ade45e18cea7e": [["title"], " phase"],
   "44ac2acedecb3119": "Show full script",
   "24eea689f67a94a3": "Workflow started",
-  "9ec40be10697b223": "Setting up worktree…",
+  "268e7d550d80a43c": "Setting up worktree",
   "46f608cd8fa95054": "Worktree ready, setup script failed",
   "969bb2ebedd0a18d": "Worktree ready",
   "82be4cf064746ea6": "Worktree setup failed",
