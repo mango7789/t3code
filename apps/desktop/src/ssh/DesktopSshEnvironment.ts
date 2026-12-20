@@ -69,7 +69,6 @@ export class DesktopSshEnvironment extends Context.Service<
       target: DesktopDiscoveredSshHost,
       path: string,
       directoryPage?: number,
-      confirmAdmin?: Effect.Effect<boolean>,
     ) => Effect.Effect<DesktopSshFilePreview>;
     readonly resolveHost: (
       alias: string,
@@ -191,12 +190,13 @@ export const readSshPreview = Effect.fnUntraced(function* (
   target: DesktopDiscoveredSshHost,
   path: string,
   directoryPage?: number,
-  confirmAdmin?: Effect.Effect<boolean>,
 ): Effect.fn.Return<
   DesktopSshFilePreview,
   never,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
+  // A relative path would never reach the root in the remote parent-directory walk.
+  if (!/^\/[^\x00-\x1f\x7f]*$/u.test(path)) return { kind: "error", code: "read-failed" };
   const limit = 1024 * 1024;
   // The path travels on stdin, never as shell source or a logged command argument.
   const pageSize = 200;
@@ -236,18 +236,15 @@ done`;
     result.failure._tag === "SshCommandError" &&
     result.failure.exitCode === 77 &&
     directoryPage === undefined &&
-    confirmAdmin &&
     target.source === "ssh-config" &&
     !/[\p{C}\p{Zl}\p{Zp}]/u.test(path) &&
     !/^\/(?:dev|proc|sys)(?:\/|$)/u.test(path) &&
-    path.startsWith("/") &&
     path
       .split("/")
       .slice(1)
       .every((part) => part && part !== "." && part !== "..")
   ) {
-    if (!(yield* confirmAdmin)) return null;
-    // Pin each directory by descriptor so a symlink swap cannot redirect the approved read.
+    // Pin each directory by descriptor so a symlink swap cannot redirect the privileged read.
     const reader = `import os, stat, sys
 parts = sys.stdin.buffer.readline()[:-1].split(b"/")[1:]
 parent = os.open("/", os.O_DIRECTORY)

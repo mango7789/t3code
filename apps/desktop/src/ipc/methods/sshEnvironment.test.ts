@@ -63,7 +63,8 @@ describe("SSH environment IPC", () => {
       assert.equal(requestCount, 0);
     }).pipe(Effect.provide(layer));
   });
-  it.effect("requires one-time approval for each permission-denied SSH file", () =>
+
+  it.effect("retries only permission-denied SSH files using noninteractive sudo", () =>
     Effect.gen(function* () {
       const host = {
         alias: "lab",
@@ -73,45 +74,49 @@ describe("SSH environment IPC", () => {
         source: "ssh-config" as const,
       };
       const path = "/opt/private/a 'quoted' file";
-      let approved = false;
-      let approvals = 0;
-      const preview = (file = path, page?: number) =>
-        readSshPreview(
-          host,
-          file,
-          page,
-          Effect.sync(() => {
-            approvals++;
-            return approved;
-          }),
-        );
       const denied = (exitCode: number) =>
         Effect.fail(
           new SshCommandError({ command: ["ssh"], exitCode, message: "failed", stderr: "" }),
         );
       using run = vi.spyOn(Ssh, "runSshCommand").mockReturnValue(denied(77));
+      for (const invalid of ["", "relative", "relative/file", "/a\nb"]) {
+        assert.deepEqual(yield* readSshPreview(host, invalid), {
+          kind: "error",
+          code: "read-failed",
+        });
+      }
+      assert.equal(run.mock.calls.length, 0);
+
+      const file = { kind: "file", host: "lab", text: "sample" } as const;
+      const success = Effect.succeed({ stdout: file.text, stderr: "" });
+      run.mockReturnValueOnce(success);
+      assert.deepEqual(yield* readSshPreview(host, path), file);
+      assert.equal(run.mock.calls.length, 1);
+      run.mockClear();
+
       run.mockReturnValueOnce(denied(1));
-      yield* preview();
-      yield* preview(path, 0);
-      yield* preview("/opt/../private");
-      assert.equal(approvals, 0);
-      assert.isNull(yield* preview());
+      yield* readSshPreview(host, path);
+      yield* readSshPreview(host, path, 0);
+      yield* readSshPreview(host, "/opt/../private");
+      yield* readSshPreview(host, "/proc/version");
       assert.equal(run.mock.calls.length, 4);
-      assert.equal(approvals, 1);
-      approved = true;
-      run
-        .mockReturnValueOnce(denied(77))
-        .mockReturnValueOnce(Effect.succeed({ stdout: "sample", stderr: "" }));
-      assert.deepEqual(yield* preview(), { kind: "file", host: "lab", text: "sample" });
-      approved = false;
-      const retry = run.mock.calls[5]?.[1];
+      assert.isTrue(
+        run.mock.calls.every(([, options]) => options?.remoteCommandArgs?.[0] === "sh"),
+      );
+      run.mockClear();
+
+      run.mockReturnValueOnce(denied(77)).mockReturnValueOnce(success);
+      assert.deepEqual(yield* readSshPreview(host, path), file);
+      const retry = run.mock.calls[1]?.[1];
       assert.equal(retry?.stdin, path + "\n");
       assert.isTrue(retry?.privateOutput);
       assert.deepEqual(retry?.remoteCommandArgs?.slice(0, 3), ["/usr/bin/sudo", "-n", "--"]);
       assert.isFalse(retry?.remoteCommandArgs?.join(" ").includes(path));
-      assert.isNull(yield* preview());
-      assert.equal(approvals, 3);
-      assert.equal(run.mock.calls.length, 7);
+
+      run.mockClear();
+      run.mockReturnValueOnce(denied(77)).mockReturnValueOnce(denied(1));
+      assert.deepEqual(yield* readSshPreview(host, path), { kind: "error", code: "read-failed" });
+      assert.equal(run.mock.calls.length, 2);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
