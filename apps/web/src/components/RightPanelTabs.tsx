@@ -43,6 +43,8 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
   CircleDotIcon,
+  CopyMinus,
+  ListX,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -1521,6 +1523,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     action.onClick();
   };
 
+  const closeOthers = (surface: RightPanelSurface) => {
+    if (visibleTabs.length === props.surfaces.length) props.onCloseOtherSurfaces(surface);
+    else props.onCloseSelectedSurfaces(visibleTabs.filter((tab) => tab.id !== surface.id));
+  };
+  const closeAll = () => {
+    if (visibleTabs.length === props.surfaces.length) props.onCloseAllSurfaces();
+    else props.onCloseSelectedSurfaces(visibleTabs);
+  };
   const handleTabContextMenu = async (event: ReactMouseEvent, surface: RightPanelSurface) => {
     event.preventDefault();
     event.stopPropagation();
@@ -1623,16 +1633,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         props.onCloseSelectedSurfaces(selectedSurfaces);
         break;
       case "close-others":
-        if (visibleTabs.length === props.surfaces.length) props.onCloseOtherSurfaces(surface);
-        else props.onCloseSelectedSurfaces(visibleTabs.filter((tab) => tab.id !== surface.id));
+        closeOthers(surface);
         break;
       case "close-to-right":
         if (visibleTabs.length === props.surfaces.length) props.onCloseSurfacesToRight(surface);
         else props.onCloseSelectedSurfaces(visibleTabs.slice(surfaceIndex + 1));
         break;
       case "close-all":
-        if (visibleTabs.length === props.surfaces.length) props.onCloseAllSurfaces();
-        else props.onCloseSelectedSurfaces(visibleTabs);
+        closeAll();
         break;
       case null:
         break;
@@ -1774,10 +1782,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
         data-right-panel-tabbar
+        data-has-diff-tab={showDiffTab || undefined}
       >
-        {groups.length > 1 || props.filesAvailable || props.browserAvailable ? (
+        {groups.length > 1 ||
+        (!focusedSurface && groups.length > 0) ||
+        props.filesAvailable ||
+        props.browserAvailable ? (
           <div
-            className="flex shrink-0 items-center gap-0.5 pr-1 @max-3xs/panel-tabs:gap-0 @max-3xs/panel-tabs:pr-0 [-webkit-app-region:no-drag]"
+            className="flex shrink-0 items-center gap-0.5 pr-1 @max-sm/panel-tabs:gap-0 @max-sm/panel-tabs:pr-0 [-webkit-app-region:no-drag]"
             data-panel-groups
           >
             {groups.map(({ id, label, Icon }) => (
@@ -1797,7 +1809,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 <Icon className="size-4" />
               </SharedTooltipTrigger>
             ))}
-            <span aria-hidden className="ml-1.5 h-4 w-px bg-border @max-3xs/panel-tabs:hidden" />
+            <span aria-hidden className="ml-1.5 h-4 w-px bg-border @max-sm/panel-tabs:hidden" />
           </div>
         ) : null}
         {showDiffTab ? (
@@ -1806,13 +1818,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             aria-pressed={focusedSurface?.kind === "diff"}
             data-active-tab={focusedSurface?.kind === "diff"}
             className={cn(
-              "relative flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs @max-3xs/panel-tabs:px-0.5 [-webkit-app-region:no-drag]",
+              "relative flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs @max-sm/panel-tabs:px-0.5 [-webkit-app-region:no-drag]",
               focusedSurface?.kind === "diff" ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
             )}
             onClick={() => (diffTab ? props.onActivate(diffTab) : props.onAddDiff())}
           >
             <FileDiff className="size-3.5" />
-            <span className="@max-xs/panel-tabs:sr-only">{gt`Diff`}</span>
+            <span className="@max-sm/panel-tabs:sr-only">{gt`Diff`}</span>
           </button>
         ) : null}
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-initial items-center gap-1">
@@ -2042,6 +2054,40 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 })}
               </MenuPopup>
             </Menu>
+          ) : null}
+          {visibleTabs.length > 1 && focusedSurface ? (
+            <div className="ml-1 flex items-center border-l border-border pl-1 @max-md/panel-tabs:ml-0 @max-md/panel-tabs:pl-0">
+              {visibleTabs.includes(focusedSurface) ? (
+                <SharedTooltipTrigger
+                  label={gt`Close others`}
+                  side="bottom"
+                  render={
+                    <Button
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={gt`Close others`}
+                      onClick={() => closeOthers(focusedSurface)}
+                    />
+                  }
+                >
+                  <CopyMinus className="size-3.5" />
+                </SharedTooltipTrigger>
+              ) : null}
+              <SharedTooltipTrigger
+                label={gt`Close all`}
+                side="bottom"
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Close all`}
+                    onClick={closeAll}
+                  />
+                }
+              >
+                <ListX className="size-3.5" />
+              </SharedTooltipTrigger>
+            </div>
           ) : null}
         </div>
         {props.layoutControls}

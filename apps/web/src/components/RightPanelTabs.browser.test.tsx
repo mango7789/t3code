@@ -311,6 +311,20 @@ it("switches groups without including hidden tabs in bulk close", async () => {
   await vi.waitFor(() => expect(onCloseSelectedSurfaces).toHaveBeenCalledWith([FILE_SURFACE]));
 });
 
+it("closes others or all in one click without dropping Diff or hidden groups", async () => {
+  const other = { ...FILE_SURFACE, id: "file:extra.ts", relativePath: "extra.ts" } as const;
+  const onCloseSelectedSurfaces = vi.fn();
+  await using screen = await render(
+    panel(FILE_SURFACE, [DIFF_SURFACE, FILE_SURFACE, BROWSER_SURFACE, other], {
+      onCloseSelectedSurfaces,
+    }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Close others", exact: true }));
+  expect(onCloseSelectedSurfaces).toHaveBeenLastCalledWith([other]);
+  await userEvent.click(screen.getByRole("button", { name: "Close all", exact: true }));
+  expect(onCloseSelectedSurfaces).toHaveBeenLastCalledWith([FILE_SURFACE, other]);
+});
+
 it("closes the tab even when the pointer moves past the drag threshold", async () => {
   const onCloseSurface = vi.fn();
   const onMoveSurfaces = vi.fn();

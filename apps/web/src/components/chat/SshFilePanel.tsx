@@ -22,7 +22,8 @@ import {
   RefreshCwIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { BackgroundThreadContext } from "./backgroundThread";
+import { use, useEffect, useRef, useState } from "react";
 import { definitionLanguage } from "@t3tools/shared/definitionLanguage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { bindDefinitionLinks, type DefinitionPosition } from "../files/definitionLinks";
@@ -299,11 +300,12 @@ export default function SshFilePanel({
       client?.close();
     };
   }, [canNavigate, navigate]);
-  if (!local || !allowed || !meta?.sshHost || !read)
-    return <div role="alert">{gt`Unable to open file`}</div>;
-  const host = meta.sshHost;
+  const host = meta?.sshHost;
+  const canRead = local && allowed && !!host && !!read;
+  const background = use(BackgroundThreadContext);
+  const isVisible = useStableCallback(() => visible && !background && canRead);
   const open = async (path: string, page?: number, mode: "root" | "branch" | "reload" = "root") => {
-    if (loading) return;
+    if (loading || !canRead) return;
     setFailed(false);
     const display = (listing: Listing) => {
       if (mode === "branch") {
@@ -326,13 +328,12 @@ export default function SshFilePanel({
       return;
     }
     setLoading(true);
-    const result = await read(path, null, host, page).catch(() => {
-      setFailed(true);
-      return null;
-    });
+    const result = await read(path, null, host, page).catch(() => null);
     setLoading(false);
-    if (result === null) return;
-    if (result.kind === "directory") {
+    const store = useRightPanelStore.getState();
+    if (!isVisible() || selectActiveRightPanelSurface(store.byThreadKey, threadRef) !== surface)
+      return;
+    if (result?.kind === "directory") {
       display(rememberPage(cache.current, key, result, page ?? 0));
       return;
     }
@@ -340,8 +341,6 @@ export default function SshFilePanel({
       setFailed(true);
       return;
     }
-    const store = useRightPanelStore.getState();
-    if (selectActiveRightPanelSurface(store.byThreadKey, threadRef) !== surface) return;
     const same = path === meta.filePath;
     if (same) closeTree();
     store.openFile(
@@ -354,6 +353,21 @@ export default function SshFilePanel({
       result.text,
     );
   };
+  const restored = useRef<RightPanelSurface | null>(null);
+  const restore = useStableCallback(() => {
+    if (meta) void open(meta.filePath);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restored tabs retain the SSH address but never persist remote contents.
+  useEffect(() => {
+    if (!visible || background || !canRead) {
+      restored.current = null;
+      return;
+    }
+    if (folder || surface.sshText !== undefined || loading || restored.current === surface) return;
+    restored.current = surface;
+    restore();
+  }, [visible, background, canRead, surface, folder, loading, restore]);
+  if (!canRead) return <div role="alert">{gt`Unable to open file`}</div>;
   const toggleFolder = (path: string, page?: number) => {
     if (page === undefined && expanded.has(path)) {
       const next = new Map(expanded);
@@ -503,9 +517,13 @@ export default function SshFilePanel({
           />
         ) : !folder ? (
           <div className="flex flex-1 items-center justify-center">
-            <Button size="sm" variant="outline" disabled={loading} onClick={() => void open(path)}>
-              {loading ? gt`Loading` : gt`Open file`}
-            </Button>
+            {failed ? (
+              <Button size="sm" variant="outline" onClick={() => void open(path)}>
+                {gt`Reload`}
+              </Button>
+            ) : (
+              <span role="status" className="text-xs text-muted-foreground">{gt`Loading`}</span>
+            )}
           </div>
         ) : null}
         {folder ? (

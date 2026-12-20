@@ -485,9 +485,40 @@ describe("rightPanelStore", () => {
     store.open(refA, "subagents");
     expect(state().groupHistory).toEqual(["file:first.py", "browser:two"]);
     store.closeSurface(refA, "subagents");
-    expect(state().activeSurfaceId).toBe("file:first.py");
+    expect(state().activeSurfaceId).toBeNull();
+    store.activateSurface(refA, "file:first.py");
     store.closeSurface(refA, "file:first.py");
     expect(state().activeSurfaceId).toBe("file:second.py");
+  });
+
+  it("never follows a file opener into another group or lets a browser refresh leave the launcher", async () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openFile(refA, "first.py");
+    store.openBrowser(refA, "one");
+    store.openFile(refA, "second.py");
+    store.closeSurface(refA, "file:second.py");
+    expect(state().activeSurfaceId).toBe("file:first.py");
+    store.closeSurface(refA, "file:first.py");
+    expect(state()).toMatchObject({ isOpen: true, activeSurfaceId: null });
+    store.reconcileBrowserSurfaces(refA, ["one"]);
+    await reloadRightPanelStore();
+    expect(state().activeSurfaceId).toBeNull();
+    expect(state().surfaces.map((tab) => tab.id)).toEqual(["browser:one"]);
+    store.open(refA, "files");
+    store.activateSurface(refA, "browser:one");
+    store.reconcileBrowserSurfaces(refA, []);
+    expect(state().activeSurfaceId).toBeNull();
+    store.openFile(refA, "third.py");
+    store.openBrowser(refA, "two");
+    store.activateSurface(refA, "file:third.py");
+    store.closeSurface(refA, "file:third.py");
+    expect(state().activeSurfaceId).toBe("files");
+    store.activateSurface(refA, "browser:two");
+    store.closeSurface(refA, "browser:two");
+    store.reconcileBrowserSurfaces(refA, []);
+    expect(state().activeSurfaceId).toBeNull();
   });
 
   it("keeps the explorer as the first file’s opener without duplicating tabs", () => {
@@ -795,14 +826,14 @@ describe("rightPanelStore", () => {
     });
   });
 
-  it("closing the active surface activates a neighboring surface", () => {
+  it("closing the last terminal leaves other groups in the background", () => {
     useRightPanelStore.getState().openBrowser(refA, "tab-a");
     useRightPanelStore.getState().openTerminal(refA, "term-1");
     useRightPanelStore.getState().closeSurface(refA, "terminal:term-1");
 
-    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)?.id).toBe(
-      "browser:tab-a",
-    );
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+    ).toBeNull();
   });
 
   it("keeps panel visibility when browser reconciliation removes its last session tab", () => {

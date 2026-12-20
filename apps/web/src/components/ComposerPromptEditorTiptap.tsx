@@ -13,6 +13,7 @@ import {
   type JSONContent,
   type TiptapEditorHTMLElement,
 } from "@tiptap/core";
+import { prefetchLinkTitle } from "./chat/linkTitles";
 import { ComposerLinkIcon } from "./chat/MarkdownExternalLink";
 import {
   ReactRenderer,
@@ -1026,7 +1027,7 @@ const ComposerWebLinks = Extension.create({
   name: "composerWebLinks",
   addProseMirrorPlugins() {
     const editor = this.editor;
-    function decorate(doc: ProseMirrorNode) {
+    function decorate({ doc, selection }: EditorState) {
       const decorations: Decoration[] = [];
       doc.descendants((node, pos) => {
         if (node.type.spec.code) return false;
@@ -1040,31 +1041,53 @@ const ComposerWebLinks = Extension.create({
           const url = URL.parse(href);
           if (!url?.hostname || url.username || url.password) continue;
           const start = pos + match.index;
-          const origin = url.origin;
+          const end = start + href.length;
+          const compact =
+            !node.text.endsWith("](", match.index) &&
+            node.text[match.index - 1] !== "`" &&
+            !(selection.from < end && selection.to > start) &&
+            !(selection.empty && selection.from === end);
           let icon: ReactRenderer | undefined;
           decorations.push(
             Decoration.widget(
               start,
-              () => {
+              (_view, getPos) => {
                 icon = new ReactRenderer(ComposerLinkIcon, {
                   editor,
                   as: "span",
-                  props: { origin },
-                  className: "pointer-events-none select-none",
+                  props: {
+                    url,
+                    compact,
+                    edit: () => {
+                      const from = getPos();
+                      if (from !== undefined)
+                        editor
+                          .chain()
+                          .focus()
+                          .setTextSelection({ from, to: from + href.length })
+                          .run();
+                    },
+                  },
+                  className: compact ? "select-none" : "pointer-events-none select-none",
                 });
                 return icon.element;
               },
               {
-                key: "composer-link:" + origin,
+                key: "composer-link:" + href + ":" + compact,
                 side: -1,
                 ignoreSelection: true,
                 destroy: () => icon?.destroy(),
               },
             ),
-            Decoration.inline(start, start + href.length, {
-              class: "text-primary",
-              "data-composer-link": url.hostname,
-            }),
+            Decoration.inline(
+              start,
+              end,
+              {
+                class: compact ? "hidden" : "text-primary",
+                "data-composer-link": url.hostname,
+              },
+              { webLink: true },
+            ),
           );
         }
       });
@@ -1073,8 +1096,16 @@ const ComposerWebLinks = Extension.create({
     return [
       new Plugin<DecorationSet>({
         state: {
-          init: (_, state) => decorate(state.doc),
-          apply: (tr, previous) => (tr.docChanged ? decorate(tr.doc) : previous),
+          init: (_, state) => decorate(state),
+          apply: (tr, previous, before, state) => {
+            if (tr.docChanged) return decorate(state);
+            if (!tr.selectionSet) return previous;
+            const touches = ({ from, to }: Selection) =>
+              previous.find(from, to, (spec) => spec.webLink).length > 0;
+            return touches(before.selection) || touches(state.selection)
+              ? decorate(state)
+              : previous;
+          },
         },
         props: {
           decorations(state) {
@@ -1388,6 +1419,9 @@ function createComposerExtensions(richText: boolean) {
 
 const RICH_TEXT_EXTENSIONS = createComposerExtensions(true);
 const PLAIN_TEXT_EXTENSIONS = createComposerExtensions(false);
+const LITERAL_EXTENSIONS = PLAIN_TEXT_EXTENSIONS.filter(
+  (extension) => extension !== ComposerWebLinks,
+);
 
 function ComposerPromptEditorTiptapInner(
   props: ComposerPromptEditorProps & {
@@ -1637,6 +1671,34 @@ function ComposerPromptEditorTiptapInner(
       return true;
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
+    if (
+      !literalText &&
+      !onNewLine &&
+      !isInCode(view) &&
+      /^https?:\/\/[^\s<>"\x60]+$/iu.test(text)
+    ) {
+      const url = URL.parse(text);
+      const { $from, $to } = view.state.selection;
+      const left = $from.nodeBefore?.text?.at(-1) ?? "";
+      const right = $to.nodeAfter?.text?.[0] ?? "";
+      if (
+        url?.hostname &&
+        !url.username &&
+        !url.password &&
+        left !== "(" &&
+        left !== "<" &&
+        left !== "`" &&
+        right !== ">"
+      ) {
+        prefetchLinkTitle(url);
+        if (left && !/\s/u.test(left)) text = " " + text;
+        if (!right || !/\s/u.test(right)) text += " ";
+        const tr = view.state.tr.insertText(text);
+        if (/\s/u.test(right)) tr.setSelection(TextSelection.create(tr.doc, tr.selection.to + 1));
+        view.dispatch(markAsClipboardEdit(tr, "paste").scrollIntoView());
+        return true;
+      }
+    }
     const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "mention" ||
@@ -1743,7 +1805,11 @@ function ComposerPromptEditorTiptapInner(
 
   const editor = useEditor(
     {
-      extensions: richText ? RICH_TEXT_EXTENSIONS : PLAIN_TEXT_EXTENSIONS,
+      extensions: literalText
+        ? LITERAL_EXTENSIONS
+        : richText
+          ? RICH_TEXT_EXTENSIONS
+          : PLAIN_TEXT_EXTENSIONS,
       editable: !disabled,
       // The composer parses pasted and dropped text itself; paste rules would restyle literal `*`.
       enablePasteRules: false,

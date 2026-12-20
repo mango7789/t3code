@@ -1,3 +1,5 @@
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useLinkTitle } from "./linkTitles";
 import { FaviconBitmap } from "../FaviconBitmap";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
@@ -21,9 +23,49 @@ type LinkIconProps = {
 };
 
 // Drafts only use local icons. Never send unsubmitted domains to the favicon service.
-export function ComposerLinkIcon({ origin }: { origin: string }) {
+export function ComposerLinkIcon({
+  url,
+  compact,
+  edit,
+}: {
+  url: URL;
+  compact: boolean;
+  edit: () => void;
+}) {
   const { environmentId, projectId } = use(ComposerContextActionsContext);
-  return <LinkIcon origin={origin} environmentId={environmentId} projectId={projectId} draft />;
+  const title = useLinkTitle(url);
+  return (
+    <>
+      <LinkIcon origin={url.origin} environmentId={environmentId} projectId={projectId} draft />
+      {compact && (
+        <SharedTooltipTrigger
+          label={url.href}
+          render={
+            <span
+              data-composer-link-title=""
+              className="cursor-text text-primary"
+              onMouseDown={(event) => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                edit();
+              }}
+            />
+          }
+        >
+          {title}
+        </SharedTooltipTrigger>
+      )}
+    </>
+  );
+}
+
+export function UserLinkTitle({ url, ...props }: LinkIconProps & { url: URL }) {
+  const label = useLinkTitle(url);
+  return (
+    <MarkdownExternalLinkContent {...props} plainText={label}>
+      {label}
+    </MarkdownExternalLinkContent>
+  );
 }
 
 const LinkIcon = memo(function LinkIcon({

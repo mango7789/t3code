@@ -634,20 +634,23 @@ const withoutSurfaces = (
   if (activeSurfaceId !== null && closing.has(activeSurfaceId)) {
     const activeIndex = current.surfaces.findIndex((surface) => surface.id === activeSurfaceId);
     const active = current.surfaces[activeIndex];
+    // Older saved tabs can point at an opener in a different group.
+    const group = active && rightPanelGroup(active.kind);
+    const siblings = surfaces.filter((surface) => rightPanelGroup(surface.kind) === group);
     const opener = active?.kind === "file" ? active.openedFrom : undefined;
-    const sameGroup = (surface: RightPanelSurface) =>
-      active &&
-      surface.kind !== "files" &&
-      rightPanelGroup(surface.kind) === rightPanelGroup(active.kind);
     const nextSibling = current.surfaces
       .slice(activeIndex + 1)
-      .find((surface) => !closing.has(surface.id) && sameGroup(surface));
+      .find(
+        (surface) =>
+          !closing.has(surface.id) &&
+          surface.kind !== "files" &&
+          rightPanelGroup(surface.kind) === group,
+      );
     activeSurfaceId =
-      surfaces.find((surface) => surface.id === opener)?.id ??
+      siblings.find((surface) => surface.id === opener)?.id ??
       nextSibling?.id ??
-      surfaces.findLast(sameGroup)?.id ??
-      current.groupHistory?.find((id) => surfaces.some((surface) => surface.id === id)) ??
-      surfaces[0]?.id ??
+      siblings.findLast((surface) => surface.kind !== "files")?.id ??
+      siblings[0]?.id ??
       null;
   }
   return {
@@ -904,7 +907,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                   : persistedActiveSurfaceId !== null);
               const activeSurfaceId =
                 persistedActiveSurfaceId ??
-                (isOpen || rawActiveSurfaceId === "agents" ? (surfaces[0]?.id ?? null) : null);
+                ((isOpen && rawActiveSurfaceId !== null) || rawActiveSurfaceId === "agents"
+                  ? (surfaces[0]?.id ?? null)
+                  : null);
               return [
                 threadKey,
                 {
@@ -1227,9 +1232,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             else if (sshPreview) surface.sshDirectory = sshPreview;
             const previewIndex = preview ? current.surfaces.findIndex(isPreviewFileSurface) : -1;
             const source = current.surfaces.find((entry) => entry.id === current.activeSurfaceId);
-            if (source?.id === surface.id) {
+            if (
+              !source ||
+              source.id === surface.id ||
+              !current.isOpen ||
+              rightPanelGroup(source.kind) !== "files"
+            ) {
               if (existing?.openedFrom) surface.openedFrom = existing.openedFrom;
-            } else if (source && current.isOpen) {
+            } else {
               // A preview may replace its own tab. Carry its origin forward, not the replaced file.
               const origin =
                 source.kind === "file" && current.surfaces[previewIndex] === source
@@ -1441,9 +1451,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           if (
             kept.length === current.surfaces.length &&
             added.length === 0 &&
-            (current.surfaces.length === 0
-              ? current.activeSurfaceId === null
-              : current.surfaces.some((surface) => surface.id === current.activeSurfaceId))
+            (current.activeSurfaceId === null ||
+              current.surfaces.some((surface) => surface.id === current.activeSurfaceId))
           ) {
             return current;
           }
@@ -1467,10 +1476,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             surfaces,
             activeSurfaceId: activeStillExists
               ? current.activeSurfaceId
-              : (fallbackBrowser?.id ??
-                current.groupHistory?.find((id) => surfaces.some((surface) => surface.id === id)) ??
-                surfaces[0]?.id ??
-                null),
+              : closedActive?.kind === "preview" ||
+                  (!current.isOpen && current.surfaces.length === 0)
+                ? (fallbackBrowser?.id ?? null)
+                : null,
           };
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
@@ -1479,22 +1488,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         if (workspaceAvailable) return;
         const state = get();
         const next = automaticUpdate(state, scopedThreadKey(ref), (current) => {
-          const surfaces = current.surfaces.filter(
+          const closing = current.surfaces.filter(
             (surface) =>
-              surface.kind !== "files" &&
-              (surface.kind !== "file" || surface.attachment !== undefined),
+              surface.kind === "files" || (surface.kind === "file" && !surface.attachment),
           );
-          if (surfaces.length === current.surfaces.length) return current;
-          const activeStillExists = surfaces.some(
-            (surface) => surface.id === current.activeSurfaceId,
-          );
-          return {
-            ...current,
-            surfaces,
-            activeSurfaceId: activeStillExists
-              ? current.activeSurfaceId
-              : (surfaces.at(-1)?.id ?? null),
-          };
+          return closing.length
+            ? withoutSurfaces(current, new Set(closing.map((surface) => surface.id)))
+            : current;
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
       },

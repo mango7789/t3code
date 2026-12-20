@@ -244,7 +244,7 @@ import {
   markdownDestination,
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
-import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
+import { MarkdownExternalLinkContent, UserLinkTitle } from "./chat/MarkdownExternalLink";
 import { SshFileLink } from "./chat/SshFileLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -655,6 +655,7 @@ function resolveFileLinkSources(
 
 function useChatMarkdownState(
   {
+    extensions,
     text,
     inline = false,
     cwd,
@@ -1336,6 +1337,7 @@ function useChatMarkdownState(
   };
 
   const componentState = {
+    userMessage: extensions?.userMessage,
     allowSshHome: allowSshHome && !agentSshHost,
     agentDirectories,
     canOperateHost,
@@ -1627,6 +1629,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const m = useMessages();
     const gt = useGT();
     const {
+      userMessage,
       canOperateHost,
       canOperatePreview,
       cwd,
@@ -1769,12 +1772,21 @@ const CHAT_MARKDOWN_COMPONENTS = {
               : undefined;
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
+      const label = plainHastText(node);
+      const autoTitle =
+        userMessage &&
+        webLink &&
+        !webLink.username &&
+        !webLink.password &&
+        !isPullRequestAutolink &&
+        label &&
+        URL.parse(label)?.href === webLink.href;
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
       const link = (
         <a
           {...props}
           className={cn(props.className, pullRequestAutolink === "commit" && "font-mono")}
-          data-markdown-copy={pullRequestCopy}
+          data-markdown-copy={autoTitle ? label : pullRequestCopy}
           data-markdown-image-link={!hasText || undefined}
           href={href}
           target={isSameDocumentLink ? undefined : "_blank"}
@@ -1937,12 +1949,19 @@ const CHAT_MARKDOWN_COMPONENTS = {
             });
           }}
         >
-          {webLink && faviconHost && hasText && !isPullRequestAutolink ? (
+          {autoTitle && webLink ? (
+            <UserLinkTitle
+              url={webLink}
+              origin={webLink.origin}
+              environmentId={threadRef?.environmentId}
+              projectId={threadRef ? readThreadShell(threadRef)?.projectId : undefined}
+            />
+          ) : webLink && faviconHost && hasText && !isPullRequestAutolink ? (
             <MarkdownExternalLinkContent
               origin={webLink.origin}
               environmentId={threadRef?.environmentId}
               projectId={threadRef ? readThreadShell(threadRef)?.projectId : undefined}
-              plainText={plainHastText(node)}
+              plainText={label}
             >
               {linkChildren}
             </MarkdownExternalLinkContent>
@@ -2594,7 +2613,7 @@ function ChatMarkdown({
       ? (splitMarkdownBlocks(text) ?? [text])
       : null;
   const { componentState, handleCopy, markdownRef, localMediaPreview, closeLocalMediaPreview } =
-    useChatMarkdownState({ text, inline, ...props }, streamingBlocks);
+    useChatMarkdownState({ text, inline, extensions, ...props }, streamingBlocks);
   const Root = inline ? "span" : "div";
   const bindMarkdownRef = (node: HTMLElement | null) => {
     markdownRef.current = node;

@@ -1294,6 +1294,7 @@ export interface DesktopBridge {
   previewLegacyOffice?: (
     input: typeof DesktopLegacyOfficeInputSchema.Type,
   ) => Promise<DesktopLegacyOfficePreview | null>;
+  readLinkTitle?: (url: string) => Promise<string | null>;
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;

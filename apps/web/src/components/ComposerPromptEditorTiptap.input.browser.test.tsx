@@ -23,7 +23,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
 import { serializeEditorDoc } from "~/composer-rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
@@ -462,6 +462,40 @@ it.each([["a **bold** and *soft* word", "a bold and soft word"]])(
     expect(serializeEditorDoc(editor.state.doc).value).toBe(dropped);
     expect(editor.state.doc.textContent).toBe(shown);
     expect(editor.view.hasFocus()).toBe(true);
+  },
+);
+
+it.each([true, false])(
+  "shows a pasted page title without changing the outgoing text (rich=%s)",
+  async (rich) => {
+    await using screen = await mountEditor("", rich);
+    const { editor } = screen;
+    const url = "https://github.com/example/" + (rich ? "docs" : "guide");
+    const title = "T3 Code · Getting started";
+    const pending = Promise.withResolvers<string>();
+    const readLinkTitle = vi.fn(() => pending.promise);
+    using _bridge = stubGlobal("desktopBridge", { readLinkTitle });
+    await focusAt(editor, "end");
+    await act(async () => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", url);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    expect(readLinkTitle).toHaveBeenCalledExactlyOnceWith(url);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(url + " ");
+    await userEvent.keyboard("看看这个");
+    await act(async () => pending.resolve(title));
+    const root = editor.view.dom;
+    await vi.waitFor(() => expect(root.innerText).toContain(title + " 看看这个"));
+    expect(root.innerText).not.toContain(url);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(url + " 看看这个");
+    await userEvent.click(root.querySelector<HTMLElement>("[data-composer-link-title]")!);
+    expect(root.innerText).toContain(url);
+    expect(
+      editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to),
+    ).toBe(url);
   },
 );
 

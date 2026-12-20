@@ -450,6 +450,27 @@ export const openExternal = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const readLinkTitle = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.READ_LINK_TITLE_CHANNEL,
+  payload: Schema.String.check(Schema.isMaxLength(4096)),
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.readLinkTitle")(function* (url, event) {
+    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+    if (!event || Option.isNone(window) || window.value.webContents.id !== event.sender.id)
+      return null;
+    return yield* Effect.tryPromise({
+      try: async (signal) => {
+        const { readPageTitle } = await import("../../preview/linkTitle.ts");
+        return readPageTitle(url, signal);
+      },
+      catch: () => "LinkTitleUnavailable" as const,
+    }).pipe(
+      Effect.timeout("4 seconds"),
+      Effect.orElseSucceed(() => null),
+    );
+  }),
+});
+
 const READ_MEDIA_MAX_BYTES = 256 * 1024 * 1024;
 
 // No URL field: media URLs can carry signed query tokens.

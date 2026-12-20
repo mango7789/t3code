@@ -11,8 +11,8 @@ import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
-import { useRightPanelStore } from "../rightPanelStore";
+import { act, render, stubGlobal } from "../../test/render";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 
 const state = vi.hoisted(() => ({
   allowed: true,
@@ -311,7 +311,38 @@ it("opens a remote environment's localhost link in the system browser through a 
 vi.mock(import("../state/clientHostEnvironment"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const host = Atom.make(true);
-  return { ...(await original()), clientHostEnvironmentAtom: (() => host) as never };
+  return {
+    ...(await original()),
+    clientHostEnvironmentAtom: (() => host) as never,
+    useIsClientHostEnvironment: () => true,
+  };
+});
+
+it("loads a restored SSH tab only when visible and never reopens it after a late read", async () => {
+  state.allowed = true;
+  const { default: SshFilePanel } = await import("./chat/SshFilePanel");
+  const url = "ssh://lab/srv/app/main.ts";
+  const store = useRightPanelStore.getState();
+  const current = () =>
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef);
+  const pending = Promise.withResolvers<unknown>();
+  const read = vi.fn(() => pending.promise);
+  using _bridge = stubGlobal("desktopBridge", { previewSshFile: read });
+  store.openFile(threadRef, url, 12);
+  const surface = current();
+  if (surface?.kind !== "file") return expect.unreachable();
+  const panel = (visible: boolean) => (
+    <SshFilePanel surface={surface} visible={visible} threadRef={threadRef} />
+  );
+  await using screen = await render(panel(false));
+  expect(read).not.toHaveBeenCalled();
+  await screen.rerender(panel(true));
+  expect(read).toHaveBeenCalledExactlyOnceWith("/srv/app/main.ts", null, "lab", undefined);
+  store.closeSurface(threadRef, surface.id);
+  await act(async () =>
+    pending.resolve({ kind: "file", host: "lab", path: "/srv/app/main.ts", text: "late" }),
+  );
+  expect(current()).toBeNull();
 });
 
 it("opens an explicitly linked SSH file in a kept tab only after a click", async () => {

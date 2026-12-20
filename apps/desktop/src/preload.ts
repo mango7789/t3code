@@ -305,6 +305,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     previewLegacyOffice: (input) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_LEGACY_OFFICE_CHANNEL, input),
   }),
+  readLinkTitle: (url) => ipcRenderer.invoke(IpcChannels.READ_LINK_TITLE_CHANNEL, url),
   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
   writeClipboardPng: (png: Uint8Array) =>
     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),

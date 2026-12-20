@@ -6,7 +6,7 @@ import { type ReactElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
@@ -213,6 +213,7 @@ vi.mock(import("../speech/readAloud"), async () => {
   };
 });
 
+import { prefetchLinkTitle } from "./chat/linkTitles";
 import ChatMarkdown from "./ChatMarkdown";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
 import {
@@ -512,6 +513,27 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 }
 
 const USER_MESSAGE = { userMessage: true };
+
+it("uses a late pasted page title only on bare user links and keeps the URL for copying", async () => {
+  setup();
+  const url = "https://my.feishu.cn/wiki/example";
+  const readLinkTitle = vi.fn(async () => "项目笔记 · 枚举策略");
+  using _bridge = stubGlobal("desktopBridge", { readLinkTitle });
+  await using screen = await renderText(url + " 看看这个 [参考](" + url + ")", {
+    extensions: USER_MESSAGE,
+  });
+  expect(readLinkTitle).not.toHaveBeenCalled();
+  await act(async () => {
+    prefetchLinkTitle(new URL(url));
+    prefetchLinkTitle(new URL(url));
+  });
+  expect(readLinkTitle).toHaveBeenCalledOnce();
+  const links = screen.container.querySelectorAll("a");
+  await vi.waitFor(() => expect(links[0]?.textContent).toBe("项目笔记 · 枚举策略"));
+  expect(links[0]?.href).toBe(url);
+  expect(serializeRenderedMarkdownFragment(screen.container)).toContain(url + " 看看这个");
+  expect(links[1]?.textContent).toBe("参考");
+});
 
 it("loads a host image through the page's own route when there is no environment", async () => {
   setup();
