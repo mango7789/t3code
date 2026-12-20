@@ -1,6 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Certificate, Session, WebContents } from "electron";
-import { app, BrowserWindow, session, systemPreferences } from "electron";
+import { BrowserWindow, session, systemPreferences } from "electron";
 import { msg } from "gt-i18n";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -61,50 +61,6 @@ const externalProtocolPromptUrl = (rawUrl: string | undefined): string | null =>
     return NEVER_EXTERNAL_PROTOCOLS.has(url.protocol) ? null : url.href;
   } catch {
     return null;
-  }
-};
-
-const GREASE_CHARS = [" ", "(", ":", "-", ".", "/", ")", ";", "=", "?", "_"];
-const GREASE_VERSIONS = ["8", "99", "24"];
-
-/**
- * The low-entropy User-Agent client hints the renderer sends on fetches. Mirrors Chromium's
- * GenerateBrandVersionList with no embedder brand, as Electron builds it.
- */
-export const lowEntropyClientHints = (
-  chromeVersion: string,
-  platform: NodeJS.Platform,
-): Record<string, string> => {
-  const major = Number.parseInt(chromeVersion, 10);
-  const grease = `"Not${GREASE_CHARS[major % 11]}A${GREASE_CHARS[(major + 1) % 11]}Brand";v="${GREASE_VERSIONS[major % 3]}"`;
-  const chromium = `"Chromium";v="${major}"`;
-  return {
-    "sec-ch-ua": major % 2 === 0 ? `${grease}, ${chromium}` : `${chromium}, ${grease}`,
-    "sec-ch-ua-mobile": "?0",
-    "sec-ch-ua-platform": `"${platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : "Linux"}"`,
-  };
-};
-
-/** Chrome's reduced User-Agent on this engine: Electron's own without its app and `Electron/` tokens. */
-export const chromeUserAgent = (nativeUserAgent: string, chromeVersion: string): string =>
-  nativeUserAgent.replace(
-    /\(KHTML, like Gecko\) .* Safari\/537\.36$/,
-    `(KHTML, like Gecko) Chrome/${Number.parseInt(chromeVersion, 10)}.0.0.0 Safari/537.36`,
-  );
-
-const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
-  try {
-    const { protocol, hostname } = new URL(rawUrl);
-    if (protocol === "https:") return true;
-    return (
-      protocol === "http:" &&
-      (hostname === "localhost" ||
-        hostname.endsWith(".localhost") ||
-        hostname === "[::1]" ||
-        /^127\.\d+\.\d+\.\d+$/.test(hostname))
-    );
-  } catch {
-    return false;
   }
 };
 
@@ -710,15 +666,6 @@ ${{ url: truncateForPrompt(url) }}`),
       if (existing) return Effect.succeed([existing, sessions] as const);
       return Effect.try({
         try: () => {
-          // Sites refuse the app and Electron tokens. Workers read only the app-wide fallback, and a
-          // page whose workers disagree with it fails Turnstile (600010), so a session override can't
-          // do this. The app window's session follows the fallback too, so it is pinned first.
-          const nativeUserAgent = app.userAgentFallback;
-          const previewUserAgent = chromeUserAgent(nativeUserAgent, process.versions.chrome);
-          if (previewUserAgent !== nativeUserAgent) {
-            session.defaultSession.setUserAgent(nativeUserAgent);
-            app.userAgentFallback = previewUserAgent;
-          }
           const browserSession = session.fromPartition(partition);
           // Each session has its own dictionaries; the app window's follow the OS the same way.
           if (platform !== "darwin") {
@@ -924,20 +871,6 @@ ${{ url: truncateForPrompt(url) }}`),
                 );
               }
               return ALLOWED_PREVIEW_PERMISSIONS.has(permission);
-            },
-          );
-          const clientHints = lowEntropyClientHints(process.versions.chrome, platform);
-          // Electron adds client hints to subresources only; sites that compare them across a session reject navigations without them.
-          browserSession.webRequest.onBeforeSendHeaders(
-            { urls: ["http://*/*", "https://*/*"] },
-            ({ url, resourceType, requestHeaders }, callback) => {
-              callback(
-                (resourceType === "mainFrame" || resourceType === "subFrame") &&
-                  !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
-                  isPotentiallyTrustworthy(url)
-                  ? { requestHeaders: { ...requestHeaders, ...clientHints } }
-                  : {},
-              );
             },
           );
           return browserSession;

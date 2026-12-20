@@ -18,7 +18,6 @@ const { fromPartition, sessions } = vi.hoisted(() => ({
       readonly clearStorageData: ReturnType<typeof vi.fn>;
       readonly closeAllConnections: ReturnType<typeof vi.fn>;
       readonly storagePath: string | null;
-      readonly getUserAgent: ReturnType<typeof vi.fn<() => string>>;
       readonly setPermissionRequestHandler: ReturnType<typeof vi.fn>;
       readonly setPermissionCheckHandler: ReturnType<typeof vi.fn>;
       readonly setUserAgent: ReturnType<typeof vi.fn>;
@@ -182,7 +181,6 @@ describe("BrowserSession", () => {
           storage.root !== "" && partition.startsWith("persist:")
             ? `${storage.root}/Partitions/${partition}`
             : null,
-        getUserAgent: vi.fn(() => "Mozilla/5.0 Electron/41.5.0 t3code/0.0.27"),
         setPermissionRequestHandler: vi.fn(),
         setPermissionCheckHandler: vi.fn(),
         setUserAgent: vi.fn(),
@@ -226,121 +224,24 @@ describe("BrowserSession", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("presents preview sessions and their workers as Chrome, not Electron", () =>
+  it.effect("leaves the native browser identity and request headers intact", () =>
     Effect.gen(function* () {
+      const browserSessions = yield* BrowserSession.BrowserSession;
       const nativeUserAgent =
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) T3Code(Alpha)/0.0.33 Chrome/146.0.7680.216 Electron/41.5.0 Safari/537.36";
-      const chromeUserAgent = BrowserSession.chromeUserAgent(
-        nativeUserAgent,
-        process.versions.chrome ?? "",
-      );
+        "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko) T3Code/1.0 Chrome/152.0.0.0 Electron/44.0.0 Safari/537.36";
       electronApp.userAgentFallback = nativeUserAgent;
-      defaultSession.setUserAgent.mockReset();
-      fromPartition.mockReset();
-      fromPartition.mockImplementation((partition: string) => {
-        // Like Electron, a new session starts from the app-wide fallback.
-        const userAgent = electronApp.userAgentFallback;
-        const browserSession = {
-          clearCache: vi.fn(() => Promise.resolve()),
-          clearStorageData: vi.fn(() => Promise.resolve()),
-          closeAllConnections: vi.fn(() => Promise.resolve()),
-          storagePath: null,
-          getUserAgent: vi.fn(() => userAgent),
-          setPermissionRequestHandler: vi.fn(),
-          setPermissionCheckHandler: vi.fn(),
-          setUserAgent: vi.fn(),
-          getSpellCheckerLanguages: vi.fn(() => ["en-US"]),
-          availableSpellCheckerLanguages: ["en-US"],
-          setSpellCheckerLanguages: vi.fn(),
-          webRequest: { onBeforeSendHeaders: vi.fn() },
-        };
-        sessions.set(partition, browserSession);
-        return browserSession;
-      });
+      defaultSession.setUserAgent.mockClear();
 
-      const browserSessions = yield* BrowserSession.BrowserSession;
-      yield* browserSessions.getSession("scope-a");
-      yield* browserSessions.getSession("scope-b", false);
+      yield* browserSessions.getSession("persistent");
+      yield* browserSessions.getSession("private", false, "profile");
 
-      // Workers read only the fallback; a session override alone leaves them on Electron's.
-      assert.strictEqual(electronApp.userAgentFallback, chromeUserAgent);
-      // The app window keeps the identity it had, once, before any preview session exists.
-      assert.deepStrictEqual(defaultSession.setUserAgent.mock.calls, [[nativeUserAgent]]);
+      assert.strictEqual(electronApp.userAgentFallback, nativeUserAgent);
+      assert.strictEqual(defaultSession.setUserAgent.mock.calls.length, 0);
+      assert.strictEqual(sessions.size, 2);
       for (const browserSession of sessions.values()) {
-        assert.strictEqual(browserSession.getUserAgent(), chromeUserAgent);
         assert.strictEqual(browserSession.setUserAgent.mock.calls.length, 0);
-        const [, listener] = browserSession.webRequest.onBeforeSendHeaders.mock.calls[0] ?? [];
-        let response: unknown;
-        listener(
-          {
-            url: "https://teams.microsoft.com/v2/",
-            resourceType: "xhr",
-            requestHeaders: { "User-Agent": chromeUserAgent },
-          },
-          (next: unknown) => {
-            response = next;
-          },
-        );
-        assert.deepStrictEqual(response, {});
+        assert.strictEqual(browserSession.webRequest.onBeforeSendHeaders.mock.calls.length, 0);
       }
-    }).pipe(Effect.provide(layer)),
-  );
-
-  it("drops only the app and Electron tokens, as Chrome's reduced User-Agent", () => {
-    for (const [native, chrome] of [
-      [
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) T3Code(Dev)/0.0 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
-      ],
-      [
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) T3CodeNightly/0.1.8-nightly.20261104.4179 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
-      ],
-      [
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) T3CodeBeta/0.1.9 Chrome/152.0.7977.169 Electron/44.10.1 Safari/537.36",
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36",
-      ],
-    ] as const) {
-      assert.strictEqual(BrowserSession.chromeUserAgent(native, "152.0.7977.169"), chrome);
-      assert.strictEqual(BrowserSession.chromeUserAgent(chrome, "152.0.7977.169"), chrome);
-    }
-  });
-
-  it.effect("adds the renderer's client hints to secure navigations, which Electron omits", () =>
-    Effect.gen(function* () {
-      const browserSessions = yield* BrowserSession.BrowserSession;
-      const partition = yield* browserSessions.getPartition("scope-a");
-      yield* browserSessions.getSession("scope-a");
-      const [, listener] =
-        sessions.get(partition)?.webRequest.onBeforeSendHeaders.mock.calls[0] ?? [];
-      const send = (url: string, resourceType: string, requestHeaders: Record<string, string>) => {
-        let response: { requestHeaders?: Record<string, string> } | undefined;
-        listener({ url, resourceType, requestHeaders }, (next: typeof response) => {
-          response = next;
-        });
-        return response;
-      };
-      const hints = BrowserSession.lowEntropyClientHints(
-        process.versions.chrome ?? "",
-        yield* HostProcess.Platform,
-      );
-
-      for (const [url, resourceType] of [
-        ["https://example.com/login", "mainFrame"],
-        ["http://localhost:3000/", "subFrame"],
-        ["http://127.0.0.1:3000/", "mainFrame"],
-      ] as const) {
-        assert.deepStrictEqual(send(url, resourceType, { Accept: "text/html" }), {
-          requestHeaders: { Accept: "text/html", ...hints },
-        });
-      }
-      // Chromium sends no hints to insecure origins, and subresources already carry the renderer's own.
-      assert.deepStrictEqual(send("http://example.com/", "mainFrame", {}), {});
-      assert.deepStrictEqual(send("https://example.com/api", "xhr", {}), {});
-      assert.deepStrictEqual(
-        send("https://example.com/", "mainFrame", { "Sec-CH-UA": '"Chromium";v="1"' }),
-        {},
-      );
     }).pipe(Effect.provide(layer)),
   );
 
