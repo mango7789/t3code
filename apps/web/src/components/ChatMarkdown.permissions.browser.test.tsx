@@ -316,7 +316,9 @@ vi.mock(import("../state/clientHostEnvironment"), async (original) => {
 
 it("opens an explicitly linked SSH file in a kept tab only after a click", async () => {
   using stack = setup();
-  const read = vi.fn().mockResolvedValue({ kind: "file", host: "30", text: "remote text" });
+  const read = vi
+    .fn()
+    .mockResolvedValue({ kind: "file", host: "30", path: "/srv/app/main.ts", text: "remote text" });
   vi.stubGlobal("desktopBridge", { previewSshFile: read });
   stack.defer(() => vi.unstubAllGlobals());
   await using screen = await renderMarkdown("[main.ts](ssh://30/srv/app/main.ts:12)");
@@ -335,4 +337,56 @@ it("opens an explicitly linked SSH file in a kept tab only after a click", async
     "remote text",
   );
   expect(state.openEditor).not.toHaveBeenCalled();
+});
+
+it("routes server home paths on click without reusing the remote host for local paths", async () => {
+  using stack = setup();
+  const directory = {
+    kind: "directory",
+    host: "lab",
+    path: "/home/dev/data",
+    entries: [],
+    more: false,
+  };
+  const read = vi.fn().mockResolvedValue(directory);
+  vi.stubGlobal("desktopBridge", { previewSshFile: read });
+  stack.defer(() => vi.unstubAllGlobals());
+  await using screen = await render(
+    <ChatMarkdown
+      cwd="/Users/dev/project"
+      threadRef={threadRef}
+      agentDirectories={() => []}
+      text={
+        "`lab` 服务器已清理完成：`~/data` 以及 **53M** 的 `~/other/`。本地 `~/data`。\n\n`~/other/`"
+      }
+    />,
+  );
+  expect(read).not.toHaveBeenCalled();
+  expect(screen.container.querySelectorAll('a[href^="ssh://"]')).toHaveLength(2);
+  await screen.getByText(/lab · data/).click();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith("~/data", null, "lab"));
+  expect(state.openFile).toHaveBeenCalledWith(
+    threadRef,
+    "ssh://lab/home/dev/data",
+    undefined,
+    "kept",
+    directory,
+  );
+  await screen.getByText(/lab · other/).click();
+  expect(read).toHaveBeenLastCalledWith("~/other/", null, "lab");
+  expect(
+    Array.from(screen.container.querySelectorAll("a"), (link) => link.getAttribute("href")),
+  ).toEqual(["ssh://lab/~/data", "ssh://lab/~/other/", "/Users/dev/data", "/Users/dev/other/"]);
+  await screen.rerender(
+    <ChatMarkdown
+      cwd="/Users/dev/project"
+      threadRef={threadRef}
+      agentDirectories={() => []}
+      agentSshHost="lab"
+      text={"已在 **lab 服务器后台启动**。\n\n输出 `~/data/`，见 [report](~/report.txt:12)"}
+    />,
+  );
+  expect(
+    Array.from(screen.container.querySelectorAll("a"), (link) => link.getAttribute("href")),
+  ).toEqual(["ssh://lab/~/data/", "ssh://lab/~/report.txt:12"]);
 });

@@ -1,3 +1,4 @@
+import { sshCommandHost } from "@t3tools/client-runtime/work-log/command-label";
 import { isLocalEditorFileUrl } from "@t3tools/contracts";
 import { fileBasename, isAbsolutePath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import {
@@ -112,18 +113,55 @@ interface ReplySource {
   readonly sourceItemId: string;
 }
 
+interface ReplyItem extends ReplySource {
+  readonly item: {
+    readonly runId?: string | null;
+    readonly type: string;
+    readonly status: string;
+    readonly input?: unknown;
+    readonly exitCode?: number | undefined;
+  };
+}
+
+/** Carry a named server across paragraphs only when this turn confirms the same single host. */
+export function replySshHomeHost(text: string, items: readonly ReplyItem[], reply: ReplyItem) {
+  const lastPath = text.lastIndexOf("~/");
+  if (!reply.item.runId || lastPath < 0) return null;
+  const context = text.slice(0, lastPath);
+  if (/本地|本机|\blocal(?:ly)?\b|\bmac\b|\/Users\/|ssh:\/\//iu.test(context)) return null;
+  const opening =
+    /^\s*(?:目前|已在|在|当前)?\s*[`*]*([\w][\w.-]{0,254})[`*]*\s*(?:服务器|上|server\b)/iu.exec(
+      context,
+    );
+  if (!opening || /服务器|\bserver\b|\b\d+\s*上/iu.test(context.slice(opening[0].length)))
+    return null;
+  const end = items.findIndex(
+    (row) => row.sourceThreadId === reply.sourceThreadId && row.sourceItemId === reply.sourceItemId,
+  );
+  let host: string | null = null;
+  for (let i = end - 1; i >= 0; i--) {
+    const row = items[i]!;
+    const item = row.item;
+    if (
+      row.sourceThreadId !== reply.sourceThreadId ||
+      item.runId !== reply.item.runId ||
+      item.type !== "command_execution" ||
+      item.status !== "completed" ||
+      item.exitCode !== 0 ||
+      typeof item.input !== "string" ||
+      !item.input.includes("ssh")
+    )
+      continue;
+    const alias = sshCommandHost(item.input);
+    if (alias !== opening[1] || /\bssh\s[\s\S]*\bssh\s/u.test(item.input)) return null;
+    host = alias;
+  }
+  return host;
+}
+
 /** Resolve a shortened code citation using only commands above that reply, including earlier turns. */
 export function replyFileSource(
-  items: ReadonlyArray<
-    ReplySource & {
-      readonly item: {
-        readonly type: string;
-        readonly status: string;
-        readonly input?: unknown;
-        readonly exitCode?: number | undefined;
-      };
-    }
-  >,
+  items: readonly ReplyItem[],
   reply: ReplySource,
   path: string,
   homeDirectory?: string,
@@ -245,7 +283,11 @@ export function parseSshFileHref(href: string): MarkdownFileLinkMeta | null {
     );
   if (!match) return null;
   try {
-    const { path, ...lines } = splitFilePathPosition(decodeURIComponent(match[2]!), match[3]);
+    const { path: absolute, ...lines } = splitFilePathPosition(
+      decodeURIComponent(match[2]!),
+      match[3],
+    );
+    const path = absolute.startsWith("/~/") ? absolute.slice(1) : absolute;
     if (path.startsWith("//") || /[\\\x00-\x1f\x7f]/u.test(path) || path.split("/").includes(".."))
       return null;
     return {

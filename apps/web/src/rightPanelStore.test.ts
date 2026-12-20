@@ -986,8 +986,27 @@ describe("rightPanelStore", () => {
   });
 });
 
-it("keeps SSH text out of persisted and recently closed tabs", async () => {
+it("keeps SSH text and directory entries out of persisted and recently closed tabs", async () => {
   const store = useRightPanelStore.getState();
+  const folder = "ssh://30/srv/app";
+  const listing = {
+    kind: "directory",
+    host: "30",
+    path: "/srv/app",
+    entries: [{ name: "private file", directory: false }],
+    more: false,
+  } as const;
+  store.openFile(refA, folder, undefined, "kept", listing);
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+  ).toMatchObject({ sshDirectory: listing });
+  await reloadRightPanelStore();
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+  ).not.toHaveProperty("sshDirectory");
+  store.openFile(refA, folder, undefined, "kept", listing);
+  store.closeSurface(refA, "file:" + folder);
+  expect(JSON.stringify(useClosedViewStore.getState().entries)).not.toContain("private file");
   const path = "ssh://30/srv/app/main.ts";
   store.openFile(refA, path, 42, "preview", "private contents");
   expect(

@@ -738,7 +738,7 @@ function SurfaceIcon({
       return (
         <MaterialEntryIcon
           pathValue={surface.relativePath}
-          kind="file"
+          kind={surface.sshDirectory ? "directory" : "file"}
           theme={theme}
           className="size-3"
         />

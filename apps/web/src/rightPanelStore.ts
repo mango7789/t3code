@@ -3,7 +3,13 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  RunId,
+  ThreadId,
+  type DesktopSshDirectory,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -87,6 +93,7 @@ export type RightPanelSurface =
       openedFrom?: string;
       attachment?: ChatFileAttachment;
       sshText?: string;
+      sshDirectory?: DesktopSshDirectory;
     }
   | {
       id: `pull-request:${string}`;
@@ -232,7 +239,7 @@ interface RightPanelStoreState {
     relativePath: string,
     line?: number,
     tabMode?: FileTabMode,
-    sshText?: string,
+    sshPreview?: string | DesktopSshDirectory,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   navigateFolder: (ref: ScopedThreadRef, path: string, resolvedFolderId?: string) => void;
@@ -482,9 +489,9 @@ export function pullRequestSurface(target: {
 
 /** A pending link belongs to the click that made it, not to a reload or a reopen. */
 const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
-  // Remote file contents must not enter local storage or the recently closed list.
-  if (surface.kind === "file" && surface.sshText !== undefined) {
-    const { sshText: _text, ...rest } = surface;
+  // Remote file contents and listings must not enter local storage or the recently closed list.
+  if (surface.kind === "file" && (surface.sshText !== undefined || surface.sshDirectory)) {
+    const { sshText: _text, sshDirectory: _directory, ...rest } = surface;
     return rest;
   }
   if (surface.kind !== "pull-request" || surface.revealUrl === undefined) return surface;
@@ -1197,7 +1204,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept", sshText) =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", sshPreview) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1216,7 +1223,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ++lastFileRevealRequestId,
               preview ? "preview" : "kept",
             );
-            if (sshText !== undefined) surface.sshText = sshText;
+            if (typeof sshPreview === "string") surface.sshText = sshPreview;
+            else if (sshPreview) surface.sshDirectory = sshPreview;
             const previewIndex = preview ? current.surfaces.findIndex(isPreviewFileSurface) : -1;
             const source = current.surfaces.find((entry) => entry.id === current.activeSurfaceId);
             if (source?.id === surface.id) {

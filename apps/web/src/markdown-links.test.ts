@@ -4,6 +4,7 @@ import {
   isLocalEditorFileHref,
   replyAppBundleRoot,
   replyFileSource,
+  replySshHomeHost,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
   resolveReplyBundleLink,
@@ -60,6 +61,33 @@ describe("relative links inside a rendered host file", () => {
       workspaceRelativePath: "docs/src/main.ts",
     });
   });
+});
+
+it("requires one successful SSH destination in the same turn for home paths across paragraphs", () => {
+  const reply = {
+    sourceItemId: "reply",
+    sourceThreadId: "a",
+    item: { type: "assistant_message", status: "completed", runId: "r" },
+  };
+  const ssh = (host: string, runId = "r") => ({
+    ...reply,
+    sourceItemId: "cmd",
+    item: {
+      type: "command_execution",
+      status: "completed",
+      runId,
+      exitCode: 0,
+      input: `/bin/zsh -lc "ssh -o BatchMode=yes ${host} 'bash -s' <<'EOF'\npwd\nEOF"`,
+    },
+  });
+  const text = "目前 30 上有两个仓库。\n\n## 代码\n\n仓库 `~/src`\n\n仓库 `~/lib`";
+  expect(replySshHomeHost(text, [ssh("30"), reply], reply)).toBe("30");
+  expect(
+    replySshHomeHost("已在 **30 服务器后台启动**。\n\n输出 `~/out/`", [ssh("30"), reply], reply),
+  ).toBe("30");
+  expect(replySshHomeHost(text, [ssh("30"), ssh("144"), reply], reply)).toBeNull();
+  expect(replySshHomeHost(text, [ssh("30", "previous"), reply, ssh("30")], reply)).toBeNull();
+  expect(replySshHomeHost(text + "。本机 `~/src`", [ssh("30"), reply], reply)).toBeNull();
 });
 
 describe("replyFileSource", () => {

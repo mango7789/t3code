@@ -8,7 +8,7 @@ import {
 } from "../../lib/turnFiles";
 import { useTurnChanges } from "../../state/recordedEdits";
 import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
-import { parseSshFileHref, replyFileSource } from "../../markdown-links";
+import { parseSshFileHref, replyFileSource, replySshHomeHost } from "../../markdown-links";
 import { SshFileLink } from "./SshFileLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
@@ -91,6 +91,18 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               renderInsights
               previewMarkdownFences
               cwd={ctx.markdownCwd}
+              agentSshHost={
+                !row.message.streaming &&
+                messageText.includes("~/") &&
+                ctx.threadRef &&
+                row.projectedItem
+                  ? replySshHomeHost(
+                      messageText,
+                      readThreadTurnItems(ctx.threadRef),
+                      row.projectedItem,
+                    )
+                  : null
+              }
               agentFileSource={(path, homeDirectory) =>
                 ctx.threadRef && row.projectedItem
                   ? replyFileSource(

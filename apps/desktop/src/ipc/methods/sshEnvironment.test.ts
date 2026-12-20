@@ -79,7 +79,14 @@ describe("SSH environment IPC", () => {
           new SshCommandError({ command: ["ssh"], exitCode, message: "failed", stderr: "" }),
         );
       using run = vi.spyOn(Ssh, "runSshCommand").mockReturnValue(denied(77));
-      for (const invalid of ["", "relative", "relative/file", "/a\nb"]) {
+      for (const invalid of [
+        "",
+        "relative",
+        "relative/file",
+        "/a\nb",
+        "~/../escape",
+        "/opt/../private",
+      ]) {
         assert.deepEqual(yield* readSshPreview(host, invalid), {
           kind: "error",
           code: "read-failed",
@@ -87,8 +94,43 @@ describe("SSH environment IPC", () => {
       }
       assert.equal(run.mock.calls.length, 0);
 
-      const file = { kind: "file", host: "lab", text: "sample" } as const;
-      const success = Effect.succeed({ stdout: file.text, stderr: "" });
+      run.mockReturnValueOnce(
+        Effect.succeed({ stdout: "d/home/dev/data/\0f./a.txt\0d./sub\0", stderr: "" }),
+      );
+      assert.deepEqual(yield* readSshPreview(host, "~/data/"), {
+        kind: "directory",
+        host: "lab",
+        path: "/home/dev/data",
+        more: false,
+        entries: [
+          { name: "sub", directory: true },
+          { name: "a.txt", directory: false },
+        ],
+      });
+      assert.equal(run.mock.calls[0]?.[1]?.stdin, "~/data/\n");
+      run.mockClear();
+
+      run.mockReturnValueOnce(
+        Effect.succeed({ stdout: "118\nf/srv/Graph.h\0class Graph {};", stderr: "" }),
+      );
+      assert.deepEqual(yield* readSshPreview(host, "/srv/source.cpp", undefined, "Graph"), {
+        kind: "file",
+        host: "lab",
+        path: "/srv/Graph.h",
+        line: 118,
+        text: "class Graph {};",
+      });
+      yield* readSshPreview(host, "/srv/source.cpp", undefined, "secret");
+      assert.equal(run.mock.calls.length, 2);
+      assert.isTrue(
+        run.mock.calls.every(
+          ([, options]) => options?.remoteCommandArgs?.[0] === "/usr/bin/python3",
+        ),
+      );
+      run.mockClear();
+
+      const file = { kind: "file", host: "lab", path, text: "sample" } as const;
+      const success = Effect.succeed({ stdout: `f${path}\0${file.text}`, stderr: "" });
       run.mockReturnValueOnce(success);
       assert.deepEqual(yield* readSshPreview(host, path), file);
       assert.equal(run.mock.calls.length, 1);
@@ -97,9 +139,8 @@ describe("SSH environment IPC", () => {
       run.mockReturnValueOnce(denied(1));
       yield* readSshPreview(host, path);
       yield* readSshPreview(host, path, 0);
-      yield* readSshPreview(host, "/opt/../private");
       yield* readSshPreview(host, "/proc/version");
-      assert.equal(run.mock.calls.length, 4);
+      assert.equal(run.mock.calls.length, 3);
       assert.isTrue(
         run.mock.calls.every(([, options]) => options?.remoteCommandArgs?.[0] === "sh"),
       );

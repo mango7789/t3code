@@ -41,6 +41,7 @@ interface MarkdownFileLinkProps {
   targetPath: string;
   iconPath: string;
   isAppBundle?: boolean;
+  directory?: boolean;
   workspaceRelativePath: string | null;
   panelPath: string | null;
   line?: number | undefined;
@@ -74,6 +75,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   targetPath,
   iconPath,
   isAppBundle = false,
+  directory = false,
   workspaceRelativePath,
   panelPath,
   line,
@@ -99,7 +101,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   const gt = useGT();
   const nativeDrag = useNativeFileDrag(environmentId, resolveDragPath);
   const metadata = useFileMetadata(environmentId, iconPath);
-  const isDirectory = metadata?.kind === "directory";
+  const isDirectory = directory || metadata?.kind === "directory";
   const handleOpenInEditor = () => {
     if (!onOpen) {
       return;
@@ -486,6 +488,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.theme === next.theme &&
     previous.threadRef === next.threadRef &&
     previous.isAppBundle === next.isAppBundle &&
+    previous.directory === next.directory &&
     previous.onOpen === next.onOpen &&
     previous.onOpenInPanel === next.onOpenInPanel &&
     previous.resolveOpenInDiff === next.resolveOpenInDiff &&

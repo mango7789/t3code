@@ -1142,6 +1142,8 @@ export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
 const DesktopSshDirectory = Schema.Struct({
   kind: Schema.Literal("directory"),
+  host: Schema.String,
+  path: Schema.String,
   entries: Schema.Array(Schema.Struct({ name: Schema.String, directory: Schema.Boolean })),
   more: Schema.Boolean,
 });
@@ -1151,7 +1153,13 @@ export const DesktopSshFilePreviewSchema = Schema.NullOr(
   Schema.Union([
     DesktopSshDirectory,
     Schema.Struct({ kind: Schema.Literal("local") }),
-    Schema.Struct({ kind: Schema.Literal("file"), host: Schema.String, text: Schema.String }),
+    Schema.Struct({
+      kind: Schema.Literal("file"),
+      host: Schema.String,
+      path: Schema.String,
+      line: Schema.optionalKey(Schema.Int),
+      text: Schema.String,
+    }),
     Schema.Struct({
       kind: Schema.Literal("error"),
       code: Schema.Literals(["no-hosts", "read-failed", "document-too-large", "text-binary"]),
@@ -1218,6 +1226,7 @@ export interface DesktopBridge {
     localPath: string | null,
     alias?: string,
     directoryPage?: number,
+    definition?: string,
   ) => Promise<DesktopSshFilePreview>;
   discoverSshHosts: () => Promise<readonly DesktopDiscoveredSshHost[]>;
   resolveSshHost: (alias: string) => Promise<DesktopSshEnvironmentTarget>;

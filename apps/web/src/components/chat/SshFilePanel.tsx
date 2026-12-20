@@ -18,7 +18,11 @@ import {
   RefreshCwIcon,
   XIcon,
 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { definitionLanguage } from "@t3tools/shared/definitionLanguage";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { bindDefinitionLinks, type DefinitionPosition } from "../files/definitionLinks";
+import { toastManager } from "../ui/toast";
 import { parseSshFileHref } from "../../markdown-links";
 import {
   selectActiveRightPanelSurface,
@@ -35,7 +39,7 @@ import { previewPositionKey } from "../files/previewPosition";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 
-type Listing = DesktopSshDirectory & { path: string; page: number; expires: number };
+type Listing = DesktopSshDirectory & { page: number; expires: number };
 
 function cachedPage(cache: Map<string, Listing>, key: string) {
   const value = cache.get(key);
@@ -46,10 +50,9 @@ function rememberPage(
   cache: Map<string, Listing>,
   key: string,
   data: DesktopSshDirectory,
-  path: string,
   page: number,
 ) {
-  const listing = { ...data, path, page, expires: performance.now() + 15000 };
+  const listing = { ...data, page, expires: performance.now() + 15000 };
   if (cache.size >= 6) cache.clear();
   cache.set(key, listing);
   return listing;
@@ -74,7 +77,9 @@ export default function SshFilePanel({
   });
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [folder, setFolder] = useState<Listing | null>(null);
+  const [folder, setFolder] = useState<Listing | null>(() =>
+    surface.sshDirectory ? { ...surface.sshDirectory, page: 0, expires: 0 } : null,
+  );
   const cache = useRef(new Map<string, Listing>());
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const local = useIsClientHostEnvironment(threadRef.environmentId);
@@ -86,6 +91,40 @@ export default function SshFilePanel({
     surface.revealRequestId,
   );
   const read = window.desktopBridge?.previewSshFile;
+  const definitionHost = useRef<HTMLDivElement>(null);
+  const navigate = useStableCallback(
+    async ({ line, character }: DefinitionPosition, signal: AbortSignal) => {
+      if (!local || !allowed || !read || !meta?.sshHost || folder || !surface.sshText) return;
+      const source = surface.sshText.split("\n", line + 1)[line];
+      const symbol = source?.slice(character).match(/^[a-zA-Z_]\w*/u)?.[0];
+      if (!symbol) return;
+      const result = await read(meta.filePath, null, meta.sshHost, undefined, symbol).catch(
+        () => null,
+      );
+      const store = useRightPanelStore.getState();
+      if (signal.aborted || selectActiveRightPanelSurface(store.byThreadKey, threadRef) !== surface)
+        return;
+      if (result?.kind !== "file" || !result.line || result.host !== meta.sshHost) {
+        toastManager.add({ type: "info", title: gt`No definition found` });
+        return;
+      }
+      const target = result.path.split("/").map(encodeURIComponent).join("/");
+      store.openFile(threadRef, `ssh://${result.host}${target}`, result.line, "kept", result.text);
+    },
+  );
+  const canNavigate =
+    local &&
+    allowed &&
+    !!read &&
+    !folder &&
+    !!surface.sshText &&
+    !!meta?.sshHost &&
+    definitionLanguage(meta.filePath) === "cpp";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind shadow DOM clicks and cancel stale jumps on tab changes.
+  useEffect(() => {
+    if (canNavigate && definitionHost.current)
+      return bindDefinitionLinks(definitionHost.current, navigate);
+  }, [canNavigate, navigate]);
   if (!local || !allowed || !meta?.sshHost || !read)
     return <div role="alert">{gt`Unable to open file`}</div>;
   const host = meta.sshHost;
@@ -105,8 +144,8 @@ export default function SshFilePanel({
     });
     setLoading(false);
     if (result === null) return;
-    if (result?.kind === "directory" && page !== undefined) {
-      setFolder(rememberPage(cache.current, key, result, path, page));
+    if (result.kind === "directory") {
+      setFolder(rememberPage(cache.current, key, result, page ?? 0));
       return;
     }
     if (result?.kind !== "file") {
@@ -217,7 +256,7 @@ export default function SshFilePanel({
               <FolderOpenIcon className="size-3.5" />
             )}
           </FileSurfaceAction>
-          {folder ? (
+          {folder && surface.sshText !== undefined ? (
             <FileSurfaceAction
               label={gt`Close`}
               disabled={loading}
@@ -237,7 +276,7 @@ export default function SshFilePanel({
           className="px-3 py-2 text-xs text-destructive"
         >{gt`Unable to open file`}</div>
       ) : null}
-      <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div ref={definitionHost} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {surface.sshText !== undefined ? (
           <ReadOnlySourcePreview
             key={surface.revealRequestId}

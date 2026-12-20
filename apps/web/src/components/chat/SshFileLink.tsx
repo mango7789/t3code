@@ -22,17 +22,25 @@ export function SshFileLink({
   const gt = useGT();
   const messages = useMessages();
   const [preview, setPreview] = useState<DesktopSshFilePreview | "loading">(null);
+  const [directory, setDirectory] = useState(false);
   const open = async () => {
     const read = window.desktopBridge?.previewSshFile;
     if (!read || preview === "loading") return;
     setPreview("loading");
     try {
       const result = await read(meta.filePath, localPath, meta.sshHost);
-      if (result?.kind === "file" && link.threadRef) {
-        const path = meta.filePath.split("/").map(encodeURIComponent).join("/");
+      if ((result?.kind === "file" || result?.kind === "directory") && link.threadRef) {
+        setDirectory(result.kind === "directory");
+        const path = result.path.split("/").map(encodeURIComponent).join("/");
         useRightPanelStore
           .getState()
-          .openFile(link.threadRef, `ssh://${result.host}${path}`, meta.line, "kept", result.text);
+          .openFile(
+            link.threadRef,
+            `ssh://${result.host}${path}`,
+            meta.line,
+            "kept",
+            result.kind === "file" ? result.text : result,
+          );
         setPreview(null);
         return;
       }
@@ -61,6 +69,7 @@ export function SshFileLink({
         href={meta.targetPath}
         targetPath={meta.targetPath}
         iconPath={meta.filePath}
+        directory={directory || meta.filePath.endsWith("/")}
         workspaceRelativePath={null}
         panelPath={meta.filePath}
         line={meta.line}

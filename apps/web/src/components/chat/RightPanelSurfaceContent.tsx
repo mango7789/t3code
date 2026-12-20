@@ -299,7 +299,11 @@ export function RightPanelSurfaceContent(props: {
       if (surface.kind === "file" && surface.relativePath.startsWith("ssh://")) {
         return (
           <Suspense fallback={null}>
-            <SshFilePanel key={surface.id} surface={surface} threadRef={threadRef} />
+            <SshFilePanel
+              key={surface.sshDirectory ? surface.revealRequestId : surface.id}
+              surface={surface}
+              threadRef={threadRef}
+            />
           </Suspense>
         );
       }

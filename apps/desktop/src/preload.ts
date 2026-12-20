@@ -215,13 +215,14 @@ contextBridge.exposeInMainWorld("desktopBridge", {
       IpcChannels.SET_CONNECTION_CATALOG_CHANNEL,
       sshTunnelClaim === undefined ? catalog : { catalog, sshTunnelClaim },
     ),
-  previewSshFile: (path, localPath, alias, directoryPage) =>
+  previewSshFile: (path, localPath, alias, directoryPage, definition) =>
     navigator.userActivation.isActive
       ? ipcRenderer.invoke(IpcChannels.PREVIEW_SSH_FILE_CHANNEL, {
           path,
           localPath,
           ...(alias ? { alias } : {}),
           ...(directoryPage === undefined ? {} : { directoryPage }),
+          ...(definition === undefined ? {} : { definition }),
         })
       : Promise.resolve(null),
   discoverSshHosts: () => ipcRenderer.invoke(IpcChannels.DISCOVER_SSH_HOSTS_CHANNEL),

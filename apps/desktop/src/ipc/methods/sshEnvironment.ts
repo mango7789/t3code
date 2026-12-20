@@ -134,7 +134,12 @@ const previewPath = Schema.String.check(
 export const previewSshFile = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_SSH_FILE_CHANNEL,
   payload: Schema.Struct({
-    path: Schema.Union([previewPath, Schema.Literal("/")]),
+    path: Schema.Union([
+      previewPath,
+      Schema.Literal("/"),
+      Schema.String.check(Schema.isMaxLength(4096), Schema.isPattern(/^~\/[^\x00-\x1f\x7f]*$/u)),
+    ]),
+    definition: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-zA-Z_]\w{0,127}$/u))),
     directoryPage: Schema.optionalKey(
       Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100000 })),
     ),
@@ -149,8 +154,11 @@ export const previewSshFile = DesktopIpc.makeIpcMethod({
     localPath,
     alias,
     directoryPage,
+    definition,
   }) {
-    if (directoryPage !== undefined && (!alias || localPath !== null)) return null;
+    if (definition && (directoryPage !== undefined || !alias || localPath !== null)) return null;
+    if ((directoryPage !== undefined || path.startsWith("~/")) && (!alias || localPath !== null))
+      return null;
     const ssh = yield* DesktopSshEnvironment.DesktopSshEnvironment;
     const menu = yield* ElectronMenu.ElectronMenu;
     const window = yield* (yield* ElectronWindow.ElectronWindow).focusedMainOrFirst;
@@ -162,7 +170,8 @@ export const previewSshFile = DesktopIpc.makeIpcMethod({
     }
     const hosts = (yield* ssh.discoverHosts()).filter((host) => host.source === "ssh-config");
     if (!hosts.length && !localPath) return { kind: "error", code: "no-hosts" } as const;
-    const read = (target: DesktopDiscoveredSshHost) => ssh.readPreview(target, path, directoryPage);
+    const read = (target: DesktopDiscoveredSshHost) =>
+      ssh.readPreview(target, path, directoryPage, definition);
     // A link may name a configured alias, never supply connection options or an arbitrary host.
     if (alias !== undefined) {
       const target = hosts.find((host) => host.alias === alias);

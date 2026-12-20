@@ -271,6 +271,7 @@ interface ChatMarkdownProps {
   cwd: string | undefined;
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
+  agentSshHost?: string | null;
   agentFileSource?: ((path: string, homeDirectory?: string) => ReplyFileSource | null) | undefined;
   threadRef?: ScopedThreadRef | undefined;
   pullRequestPanelRef?: ScopedThreadRef | undefined;
@@ -614,17 +615,24 @@ function resolveFileLinkSources(
   imageBaseDir: string | undefined,
   agentReply: boolean,
   homeDirectory: string | undefined,
+  sshHost: string | null,
 ) {
   if (key === EMPTY_LINK_KEY) return EMPTY_FILE_LINKS;
   const [hrefs, spans] = JSON.parse(key) as [string[], string[]];
   const markdownFileLinkMetaByHref = new Map<string, MarkdownFileLinkMeta>();
   for (const href of hrefs) {
-    const meta = resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory);
+    const meta =
+      sshHost && href.startsWith("~/")
+        ? parseSshFileHref(`ssh://${sshHost}/${href}`)
+        : resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd, homeDirectory);
     if (meta) markdownFileLinkMetaByHref.set(href, meta);
   }
   const inlineCodeFileLinkMetaByText = new Map<string, MarkdownFileLinkMeta>();
   for (const span of spans) {
-    const meta = resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory);
+    const meta =
+      sshHost && span.startsWith("~/")
+        ? parseSshFileHref(`ssh://${sshHost}/${span}`)
+        : resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd, homeDirectory);
     if (meta) inlineCodeFileLinkMetaByText.set(span, meta);
   }
   if (agentReply && !imageBaseDir && inlineCodeFileLinkMetaByText.size) {
@@ -651,6 +659,7 @@ function useChatMarkdownState(
     inline = false,
     cwd,
     agentDirectories,
+    agentSshHost,
     agentFileSource,
     threadRef,
     pullRequestPanelRef,
@@ -891,6 +900,8 @@ function useChatMarkdownState(
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- the template literal is what lets the React Compiler treat the key as a primitive string, as the comment above says
   const fileLinksKey = `${fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, streamingBlocks ?? (isStreaming ? (splitMarkdownBlocks(text) ?? [text]) : null))}`;
+  const allowSshHome =
+    isClientHost && agentDirectories !== undefined && !imageBaseDir && cwd?.startsWith("/Users/");
   const { markdownFileLinkMetaByHref, inlineCodeFileLinkMetaByText, fileLinkParentSuffixByPath } =
     resolveFileLinkSources(
       fileLinksKey,
@@ -898,6 +909,7 @@ function useChatMarkdownState(
       imageBaseDir,
       agentDirectories !== undefined,
       homeDirectory,
+      allowSshHome ? (agentSshHost ?? null) : null,
     );
   const resolveThreadPullRequest = (
     href: string,
@@ -1324,6 +1336,7 @@ function useChatMarkdownState(
   };
 
   const componentState = {
+    allowSshHome: allowSshHome && !agentSshHost,
     agentDirectories,
     canOperateHost,
     canOperatePreview,
@@ -1410,6 +1423,46 @@ function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   };
 }
 
+// Keep a server heading scoped to its paragraph. Identical ~/ paths can refer to different machines.
+const SshHomeContext = React.createContext<Map<HastElement, MarkdownFileLinkMeta> | null>(null);
+
+const SERVER_HEADING = /^\s*(?:服务器|server\b)/iu;
+function hasServerHeading(node: HastElement) {
+  const [first, next] = node.children;
+  return (
+    first?.type === "element" &&
+    first.tagName === "code" &&
+    next?.type === "text" &&
+    SERVER_HEADING.test(next.value)
+  );
+}
+
+function sshHomeLinks(node: HastElement) {
+  const [first, next] = node.children;
+  const alias = plainHastText(first);
+  if (!alias || !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254}$/u.test(alias)) return null;
+  const links = new Map<HastElement, MarkdownFileLinkMeta>();
+  function visit(child: HastElement["children"][number]): boolean {
+    if (child.type === "text") {
+      const text = child === next ? child.value.replace(SERVER_HEADING, "") : child.value;
+      return /本地|本机|\blocal(?:ly)?\b|\bmac\b|服务器|\bserver\b/iu.test(text);
+    }
+    if (child.type !== "element") return false;
+    if (child.tagName !== "code" && child.tagName !== "a") return child.children.some(visit);
+    const source =
+      child.tagName === "code"
+        ? inlineCodeFilePathCandidate(plainHastText(child) ?? "")
+        : child.properties.href;
+    if (typeof source === "string" && source.startsWith("~/")) {
+      const meta = parseSshFileHref(`ssh://${alias}/${source}`);
+      if (meta) links.set(child, meta);
+    }
+    return false;
+  }
+  node.children.slice(1).some(visit);
+  return links.size ? links : null;
+}
+
 function MarkdownCode({
   node,
   children,
@@ -1427,6 +1480,7 @@ function MarkdownCode({
   if (node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
     const fileLinkMeta =
+      use(SshHomeContext)?.get(node) ??
       inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
       resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory);
     // Code is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
@@ -1467,12 +1521,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     return <div {...props}>{children}</div>;
   },
-  p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+  p: function MarkdownParagraph({ node, children, ...props }) {
+    const { skills, threadRef, environmentId, allowSshHome } = use(ChatMarkdownRendererContext);
+    const links = allowSshHome && node && hasServerHeading(node) ? sshHomeLinks(node) : null;
+    const content = renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId);
     return (
-      <p {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
-      </p>
+      <p {...props}>{links ? <SshHomeContext value={links}>{content}</SshHomeContext> : content}</p>
     );
   },
   blockquote: function MarkdownBlockquote({ node: _node, children, ...props }) {
@@ -1649,7 +1703,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
-      ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
+      ? ((node && use(SshHomeContext)?.get(node)) ??
+        markdownFileLinkMetaByHref.get(normalizedHref) ??
         resolveMarkdownFileLinkMeta(normalizedHref, cwd, imageBaseDir ?? cwd, homeDirectory))
       : null;
     if (!fileLinkMeta) {
@@ -2436,6 +2491,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           );
         }
         case "p":
+          return (state.allowSshHome && hasServerHeading(node)) || hastTextHasChip(node, skills);
         case "li":
           return hastTextHasChip(node, skills);
         default:
