@@ -30,6 +30,8 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Switch } from "../ui/switch";
 import { NumberField, NumberFieldGroup, NumberFieldInput } from "../ui/number-field";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+import { isElectron } from "../../env";
+import { BrowserAppearanceSetting } from "./IntegrationsSettings";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -185,6 +187,7 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={gt`Interface`}>
+        {isElectron ? <BrowserAppearanceSetting disabled={false} /> : null}
         <SettingsRow
           {...searchableSetting("setting-appearance-contrast")}
           description={gt`Adjust the contrast of colors and borders across the interface.`}

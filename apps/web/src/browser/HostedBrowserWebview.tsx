@@ -13,7 +13,7 @@ import {
 } from "~/components/preview/thumbButtons";
 import { usePreviewBridge } from "~/components/preview/usePreviewBridge";
 import { previewNavStatus, type DesktopPreviewOverlay } from "~/previewStateStore";
-import { useClientSettingsHydrated } from "~/hooks/useSettings";
+import { useClientSettings, useClientSettingsHydrated } from "~/hooks/useSettings";
 import { useViewportSize } from "~/hooks/useViewportSize";
 import { cn } from "~/lib/utils";
 
@@ -108,7 +108,10 @@ export function HostedBrowserWebview(props: {
   usePreviewBridge({ threadRef, tabId, runtimeTabId, serverDriven });
   const viewerSize = overlay?.viewerSize ?? null;
 
-  const serverColorScheme = serverRendering?.colorScheme;
+  const colorScheme = useClientSettings(
+    (settings) => serverRendering?.colorScheme ?? settings.browserDefaultAppearance,
+  );
+  const lastAppearance = useRef(colorScheme);
   const serverZoomFactor = serverRendering?.zoomFactor;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leases the desktop preview tab for this webview and releases it on cleanup
@@ -126,12 +129,16 @@ export function HostedBrowserWebview(props: {
     };
   }, [clientSettingsHydrated, runtimeTabId, serverDriven, tabId, threadRef.threadId]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the server color scheme to the desktop preview tab through the desktop bridge
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- apply preference changes to live pages without reloading or overriding server-controlled tabs
   useEffect(() => {
     const bridge = window.desktopBridge?.preview;
-    if (!bridge || serverColorScheme === undefined) return;
-    withDesktopTab(runtimeTabId, () => bridge.setColorScheme(runtimeTabId, serverColorScheme));
-  }, [runtimeTabId, serverColorScheme]);
+    // Creation already passes the default. Leave per-tab overrides alone until it changes.
+    const changed = lastAppearance.current !== colorScheme;
+    lastAppearance.current = colorScheme;
+    if (!serverDriven && !changed) return;
+    if (!bridge || !clientSettingsHydrated) return;
+    withDesktopTab(runtimeTabId, () => bridge.setColorScheme(runtimeTabId, colorScheme));
+  }, [clientSettingsHydrated, runtimeTabId, colorScheme, serverDriven]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies the server zoom factor to the desktop preview tab through the desktop bridge
   useEffect(() => {
     const bridge = window.desktopBridge?.preview;

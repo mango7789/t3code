@@ -157,7 +157,7 @@ const RESPONSIVE_SEED_SIZE = { width: 1280, height: 800 } as const;
 const NO_GROUPING: Intl.NumberFormatOptions = { useGrouping: false };
 
 const APPEARANCE_LABELS: Readonly<Record<PreviewAppearancePreference, string | Msg>> = {
-  system: msg({ context: "appearance follows the system" })`System`,
+  system: msg("Match app"),
   light: msg({ context: "appearance" })`Light`,
   dark: msg({ context: "appearance" })`Dark`,
 };
@@ -533,7 +533,7 @@ function BrowserZoomSetting({ disabled }: { readonly disabled: boolean }) {
   );
 }
 
-function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) {
+export function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
@@ -544,11 +544,10 @@ function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) 
     <SettingsRow
       {...searchableSetting("browser-default-appearance")}
       devicePreference
-      description={gt`The color scheme pages are told to prefer. System follows your OS setting.`}
       resetAction={
         !disabled && appearance !== DEFAULT_PREVIEW_APPEARANCE ? (
           <SettingResetButton
-            ariaLabel={gt`Reset default browser appearance to default`}
+            ariaLabel={gt`Reset browser appearance`}
             onClick={() => updateSettings({ browserDefaultAppearance: DEFAULT_PREVIEW_APPEARANCE })}
           />
         ) : null
@@ -563,11 +562,7 @@ function BrowserAppearanceSetting({ disabled }: { readonly disabled: boolean }) 
             }
           }}
         >
-          <SelectTrigger
-            size="sm"
-            className="w-full sm:w-40"
-            aria-label={gt`Default browser appearance`}
-          >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Browser appearance`}>
             <SelectValue>{m(APPEARANCE_LABELS[appearance])}</SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1450,6 +1445,7 @@ export function BrowserSettingsPanel() {
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />
           <BrowserLinkTargetSetting disabled={desktopOnly} />
+          <BrowserAppearanceSetting disabled={desktopOnly} />
           <BrowserAutoShowFloatingPreviewSetting disabled={desktopOnly} />
         </SettingsUnavailableGroup>
         {/* Not desktop-only: web clients search from server-run browser tabs too. */}
@@ -1458,13 +1454,11 @@ export function BrowserSettingsPanel() {
           targetIds={[
             searchableSetting("browser-default-viewport").id,
             searchableSetting("browser-default-zoom").id,
-            searchableSetting("browser-default-appearance").id,
           ]}
         >
           <SettingsUnavailableGroup message={desktopOnlyMessage}>
             <BrowserViewportSetting disabled={desktopOnly} />
             <BrowserZoomSetting disabled={desktopOnly} />
-            <BrowserAppearanceSetting disabled={desktopOnly} />
           </SettingsUnavailableGroup>
         </AdvancedSettings>
       </SettingsSection>

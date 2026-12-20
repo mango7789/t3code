@@ -1338,7 +1338,7 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "browser-default-appearance",
-    title: msg("Default browser appearance"),
+    title: msg("Browser appearance"),
     to: "/settings/browser",
     searchTerms: [msg("preview color scheme light dark system os")],
   },

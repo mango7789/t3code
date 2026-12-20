@@ -64,6 +64,7 @@ export default function ReadOnlySourcePreview(props: {
   readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
   readonly wordWrap?: boolean;
+  readonly pointerEventsOnScroll?: boolean;
   /** Files with more lines than this render without highlighting; omitted keeps Pierre's limit. */
   readonly tokenizeMaxLength?: number;
   readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
@@ -224,6 +225,7 @@ export default function ReadOnlySourcePreview(props: {
           unsafeCSSExtra={READ_ONLY_SOURCE_UNSAFE_CSS}
           options={{
             disableFileHeader: true,
+            pointerEventsOnScroll: props.pointerEventsOnScroll ?? false,
             overflow: wordWrap ? "wrap" : "scroll",
             theme: diffThemeName,
             preferredHighlighter: PREFERRED_HIGHLIGHTER,

@@ -39,6 +39,7 @@ import * as Electron from "electron";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import * as SshOnboardingClaims from "../SshOnboardingClaims.ts";
+import { cppSymbol } from "../../ssh/sshCppDefinition.ts";
 import * as DesktopSshEnvironment from "../../ssh/DesktopSshEnvironment.ts";
 import * as DesktopSshPasswordPrompts from "../../ssh/DesktopSshPasswordPrompts.ts";
 
@@ -139,7 +140,7 @@ export const previewSshFile = DesktopIpc.makeIpcMethod({
       Schema.Literal("/"),
       Schema.String.check(Schema.isMaxLength(4096), Schema.isPattern(/^~\/[^\x00-\x1f\x7f]*$/u)),
     ]),
-    definition: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[a-zA-Z_]\w{0,127}$/u))),
+    definition: Schema.optionalKey(Schema.String.check(Schema.isPattern(cppSymbol))),
     directoryPage: Schema.optionalKey(
       Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100000 })),
     ),

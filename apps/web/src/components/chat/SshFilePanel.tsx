@@ -3,12 +3,16 @@ import {
   type DesktopSshDirectory,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { cn } from "~/lib/utils";
 import { useTheme } from "~/hooks/useTheme";
 import { MaterialEntryIcon } from "../files/MaterialEntryIcon";
 import { useGT } from "gt-react";
 import {
   ArrowUpIcon,
   CheckIcon,
+  ChevronsDownUpIcon,
+  EyeIcon,
+  EyeOffIcon,
   CopyIcon,
   DownloadIcon,
   WrapTextIcon,
@@ -22,6 +26,8 @@ import { useEffect, useRef, useState } from "react";
 import { definitionLanguage } from "@t3tools/shared/definitionLanguage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { bindDefinitionLinks, type DefinitionPosition } from "../files/definitionLinks";
+import type { CppMethods } from "../files/cppDefinition.worker";
+import { createWorkerClient } from "../files/office/worker-rpc";
 import { toastManager } from "../ui/toast";
 import { parseSshFileHref } from "../../markdown-links";
 import {
@@ -62,24 +68,149 @@ function parent(path: string) {
   return path.slice(0, path.lastIndexOf("/")) || "/";
 }
 
+type TreeState = {
+  folder: Listing | null;
+  expanded: ReadonlyMap<string, Listing>;
+  showHidden: boolean;
+};
+
+// The active panel unmounts when a file opens. Keep its tree only while the source tab exists.
+const trees = new WeakMap<RightPanelSurface, TreeState>();
+
+function SshEntries(props: {
+  listing: Listing;
+  tree: TreeState;
+  current: string;
+  loading: boolean;
+  onFile: (path: string) => void;
+  onFolder: (path: string, page?: number) => void;
+}) {
+  const gt = useGT();
+  const { resolvedTheme } = useTheme();
+  const { listing, tree, current, loading, onFile, onFolder } = props;
+  const prefix = listing.path.replace(/\/$/u, "") + "/";
+  const entries = tree.showHidden
+    ? listing.entries
+    : listing.entries.filter(
+        (entry) =>
+          !entry.name.startsWith(".") ||
+          current === prefix + entry.name ||
+          current.startsWith(prefix + entry.name + "/"),
+      );
+  return (
+    <>
+      {!entries.length && !listing.more ? (
+        <div className="px-3 py-1.5 text-xs text-muted-foreground">
+          {listing.entries.length ? gt`Only hidden files` : gt`This folder is empty.`}
+        </div>
+      ) : null}
+      {entries.map((entry) => {
+        const path = prefix + entry.name;
+        const child = entry.directory ? tree.expanded.get(path) : undefined;
+        return (
+          <div key={path}>
+            <button
+              type="button"
+              disabled={loading}
+              aria-expanded={entry.directory ? !!child : undefined}
+              aria-current={path === current ? "page" : undefined}
+              className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-info/10 aria-expanded:bg-muted/50"
+              onClick={() => (entry.directory ? onFolder(path) : onFile(path))}
+            >
+              {entry.directory ? (
+                <ChevronRightIcon
+                  className={cn("size-3.5 shrink-0 text-muted-foreground", child && "rotate-90")}
+                />
+              ) : (
+                <span aria-hidden="true" className="size-3.5 shrink-0" />
+              )}
+              <MaterialEntryIcon
+                pathValue={entry.name}
+                kind={entry.directory ? "directory" : "file"}
+                theme={resolvedTheme}
+              />
+              <SharedTooltipTrigger
+                label={path}
+                render={
+                  <span
+                    className={cn(
+                      "truncate",
+                      entry.directory && "font-medium",
+                      entry.name.startsWith(".") && "text-muted-foreground",
+                    )}
+                  />
+                }
+              >
+                {entry.name}
+              </SharedTooltipTrigger>
+            </button>
+            {child ? (
+              <div className="ml-2.5 border-l border-border pl-2">
+                <SshEntries {...props} listing={child} />
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+      {listing.more || listing.page > 0 ? (
+        <div className="flex justify-center gap-2">
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={gt`Previous page`}
+            disabled={loading || !listing.page}
+            onClick={() => onFolder(listing.path, listing.page - 1)}
+          >
+            <ChevronLeftIcon />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            aria-label={gt`Next page`}
+            disabled={loading || !listing.more}
+            onClick={() => onFolder(listing.path, listing.page + 1)}
+          >
+            <ChevronRightIcon />
+          </Button>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 export default function SshFilePanel({
   surface,
   threadRef,
+  visible,
 }: {
+  visible: boolean;
   surface: Extract<RightPanelSurface, { kind: "file" }>;
   threadRef: ScopedThreadRef;
 }) {
   const gt = useGT();
-  const { resolvedTheme } = useTheme();
   const [wrap, setWordWrap] = useState(false);
   const { copyToClipboard, isCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(surface.relativePath),
   });
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [folder, setFolder] = useState<Listing | null>(() =>
-    surface.sshDirectory ? { ...surface.sshDirectory, page: 0, expires: 0 } : null,
+  const [tree, setTree] = useState<TreeState>(
+    () =>
+      trees.get(surface) ?? {
+        folder: surface.sshDirectory ? { ...surface.sshDirectory, page: 0, expires: 0 } : null,
+        expanded: new Map(),
+        showHidden: false,
+      },
   );
+  const { folder, expanded, showHidden } = tree;
+  const updateTree = (next: TreeState) => {
+    setTree(next);
+    trees.set(surface, next);
+  };
+  const closeTree = () => {
+    setFailed(false);
+    updateTree({ ...tree, folder: null, expanded: new Map() });
+  };
   const cache = useRef(new Map<string, Listing>());
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const local = useIsClientHostEnvironment(threadRef.environmentId);
@@ -93,26 +224,55 @@ export default function SshFilePanel({
   const read = window.desktopBridge?.previewSshFile;
   const definitionHost = useRef<HTMLDivElement>(null);
   const navigate = useStableCallback(
-    async ({ line, character }: DefinitionPosition, signal: AbortSignal) => {
+    async (
+      { line, character }: DefinitionPosition,
+      signal: AbortSignal,
+      client: ReturnType<typeof createWorkerClient<CppMethods>>,
+    ) => {
       if (!local || !allowed || !read || !meta?.sshHost || folder || !surface.sshText) return;
       const source = surface.sshText.split("\n", line + 1)[line];
       const symbol = source?.slice(character).match(/^[a-zA-Z_]\w*/u)?.[0];
       if (!symbol) return;
-      const result = await read(meta.filePath, null, meta.sshHost, undefined, symbol).catch(
-        () => null,
-      );
-      const store = useRightPanelStore.getState();
-      if (signal.aborted || selectActiveRightPanelSurface(store.byThreadKey, threadRef) !== surface)
-        return;
-      if (result?.kind !== "file" || !result.line || result.host !== meta.sshHost) {
-        toastManager.add({ type: "info", title: gt`No definition found` });
+      const isCurrent = () =>
+        !signal.aborted &&
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef) ===
+          surface;
+      const lookup = await client
+        .call("find", { contents: surface.sshText, line, character, symbol }, { signal })
+        .catch(() => null);
+      if (!isCurrent()) return;
+      if (typeof lookup === "number") {
+        toastManager.close("ssh-definition-missing");
+        useRightPanelStore
+          .getState()
+          .openFile(threadRef, surface.relativePath, lookup, "kept", surface.sshText);
         return;
       }
+      const result = await read(
+        meta.filePath,
+        null,
+        meta.sshHost,
+        undefined,
+        lookup ?? symbol,
+      ).catch(() => null);
+      const store = useRightPanelStore.getState();
+      if (!isCurrent()) return;
+      if (result?.kind !== "file" || !result.line || result.host !== meta.sshHost) {
+        toastManager.add({
+          id: "ssh-definition-missing",
+          type: "info",
+          title: gt`No definition found`,
+          timeout: 1800,
+        });
+        return;
+      }
+      toastManager.close("ssh-definition-missing");
       const target = result.path.split("/").map(encodeURIComponent).join("/");
       store.openFile(threadRef, `ssh://${result.host}${target}`, result.line, "kept", result.text);
     },
   );
   const canNavigate =
+    visible &&
     local &&
     allowed &&
     !!read &&
@@ -122,19 +282,47 @@ export default function SshFilePanel({
     definitionLanguage(meta.filePath) === "cpp";
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bind shadow DOM clicks and cancel stale jumps on tab changes.
   useEffect(() => {
-    if (canNavigate && definitionHost.current)
-      return bindDefinitionLinks(definitionHost.current, navigate);
+    if (!canNavigate || !definitionHost.current) return;
+    let client: ReturnType<typeof createWorkerClient<CppMethods>> | undefined;
+    const unbind = bindDefinitionLinks(definitionHost.current, (position, signal) => {
+      if (!client || client.failed()) {
+        client = createWorkerClient<CppMethods>(
+          new Worker(new URL("../files/cppDefinition.worker.ts", import.meta.url), {
+            type: "module",
+          }),
+        );
+      }
+      return navigate(position, signal, client);
+    });
+    return () => {
+      unbind();
+      client?.close();
+    };
   }, [canNavigate, navigate]);
   if (!local || !allowed || !meta?.sshHost || !read)
     return <div role="alert">{gt`Unable to open file`}</div>;
   const host = meta.sshHost;
-  const open = async (path: string, page?: number, refresh = false) => {
+  const open = async (path: string, page?: number, mode: "root" | "branch" | "reload" = "root") => {
     if (loading) return;
     setFailed(false);
+    const display = (listing: Listing) => {
+      if (mode === "branch") {
+        updateTree({ ...tree, expanded: new Map(expanded).set(path, listing) });
+      } else if (folder && parent(folder.path) === path && path !== folder.path) {
+        updateTree({
+          ...tree,
+          folder: listing,
+          expanded: new Map(expanded).set(folder.path, folder),
+        });
+      } else {
+        updateTree({ ...tree, folder: listing, expanded: new Map() });
+      }
+    };
+    if (mode === "reload") cache.current.clear();
     const key = `${host}:${page}:${path}`;
     const saved = cachedPage(cache.current, key);
-    if (!refresh && saved) {
-      setFolder(saved);
+    if (saved) {
+      display(saved);
       return;
     }
     setLoading(true);
@@ -145,7 +333,7 @@ export default function SshFilePanel({
     setLoading(false);
     if (result === null) return;
     if (result.kind === "directory") {
-      setFolder(rememberPage(cache.current, key, result, page ?? 0));
+      display(rememberPage(cache.current, key, result, page ?? 0));
       return;
     }
     if (result?.kind !== "file") {
@@ -155,7 +343,7 @@ export default function SshFilePanel({
     const store = useRightPanelStore.getState();
     if (selectActiveRightPanelSurface(store.byThreadKey, threadRef) !== surface) return;
     const same = path === meta.filePath;
-    setFolder(null);
+    if (same) closeTree();
     store.openFile(
       threadRef,
       same
@@ -165,6 +353,17 @@ export default function SshFilePanel({
       "kept",
       result.text,
     );
+  };
+  const toggleFolder = (path: string, page?: number) => {
+    if (page === undefined && expanded.has(path)) {
+      const next = new Map(expanded);
+      for (const key of next.keys()) {
+        if (key === path || key.startsWith(path + "/")) next.delete(key);
+      }
+      updateTree({ ...tree, expanded: next });
+      return;
+    }
+    void open(path, page ?? 0, path === folder?.path ? "root" : "branch");
   };
   const path = folder?.path ?? meta.filePath;
   return (
@@ -238,10 +437,33 @@ export default function SshFilePanel({
               </FileSurfaceAction>
             </>
           ) : null}
+          {folder ? (
+            <>
+              <FileSurfaceAction
+                label={showHidden ? gt`Hide hidden files` : gt`Show hidden files`}
+                pressed={showHidden}
+                disabled={loading}
+                onPress={() => updateTree({ ...tree, showHidden: !showHidden })}
+              >
+                {showHidden ? (
+                  <EyeOffIcon className="size-3.5" />
+                ) : (
+                  <EyeIcon className="size-3.5" />
+                )}
+              </FileSurfaceAction>
+              <FileSurfaceAction
+                label={gt`Collapse all folders`}
+                disabled={loading || !expanded.size}
+                onPress={() => updateTree({ ...tree, expanded: new Map() })}
+              >
+                <ChevronsDownUpIcon className="size-3.5" />
+              </FileSurfaceAction>
+            </>
+          ) : null}
           <FileSurfaceAction
             label={loading ? gt`Loading` : gt`Reload`}
             disabled={loading}
-            onPress={() => void open(path, folder?.page, true)}
+            onPress={() => void open(path, folder?.page, "reload")}
           >
             <RefreshCwIcon className="size-3.5" />
           </FileSurfaceAction>
@@ -257,14 +479,7 @@ export default function SshFilePanel({
             )}
           </FileSurfaceAction>
           {folder && surface.sshText !== undefined ? (
-            <FileSurfaceAction
-              label={gt`Close`}
-              disabled={loading}
-              onPress={() => {
-                setFolder(null);
-                setFailed(false);
-              }}
-            >
+            <FileSurfaceAction label={gt`Close`} disabled={loading} onPress={closeTree}>
               <XIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
@@ -282,6 +497,7 @@ export default function SshFilePanel({
             key={surface.revealRequestId}
             name={meta.basename}
             text={surface.sshText}
+            pointerEventsOnScroll={canNavigate}
             wordWrap={wrap}
             onPostRender={reveal("codeView")}
           />
@@ -297,55 +513,18 @@ export default function SshFilePanel({
             key={folder.path + ":" + folder.page}
             className="absolute inset-0 z-30 flex flex-col overflow-auto bg-background p-1"
           >
-            {!folder.entries.length && !folder.more ? (
-              <span className="p-3 text-xs text-muted-foreground">{gt`This folder is empty.`}</span>
-            ) : null}
-            {folder.entries.map((entry) => {
-              const child = folder.path.replace(/\/$/u, "") + "/" + entry.name;
-              return (
-                <button
-                  key={entry.name}
-                  type="button"
-                  disabled={loading}
-                  aria-current={child === meta.filePath ? "page" : undefined}
-                  className="flex shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-info/10"
-                  onClick={() =>
-                    child === meta.filePath && surface.sshText !== undefined
-                      ? setFolder(null)
-                      : void open(child, entry.directory ? 0 : undefined)
-                  }
-                >
-                  <MaterialEntryIcon
-                    pathValue={entry.name}
-                    kind={entry.directory ? "directory" : "file"}
-                    theme={resolvedTheme}
-                  />
-                  <span className="break-all">{entry.name}</span>
-                </button>
-              );
-            })}
-            {folder.more || folder.page > 0 ? (
-              <div className="flex justify-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={gt`Previous page`}
-                  disabled={loading || !folder.page}
-                  onClick={() => void open(path, folder.page - 1)}
-                >
-                  <ChevronLeftIcon />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={gt`Next page`}
-                  disabled={loading || !folder.more}
-                  onClick={() => void open(path, folder.page + 1)}
-                >
-                  <ChevronRightIcon />
-                </Button>
-              </div>
-            ) : null}
+            <SshEntries
+              listing={folder}
+              tree={tree}
+              current={meta.filePath}
+              loading={loading}
+              onFolder={toggleFolder}
+              onFile={(child) =>
+                child === meta.filePath && surface.sshText !== undefined
+                  ? closeTree()
+                  : void open(child)
+              }
+            />
           </div>
         ) : null}
       </div>

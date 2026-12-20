@@ -55,6 +55,7 @@ vi.mock(import("~/components/preview/usePreviewBridge"), async (original) => ({
 import {
   __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
+  persistClientSettingsUpdate,
 } from "~/hooks/useSettings";
 import {
   applyPreviewServerEvent,
@@ -224,5 +225,33 @@ describe("ElectronBrowserHost", () => {
     const after = webviews();
     expect(after).toHaveLength(2);
     expect(after.every((node, index) => node.isSameNode(before[index]!))).toBe(true);
+  });
+  it("applies the browser appearance to live local tabs without replacing the guest", async () => {
+    using _state = setup();
+    const setColorScheme = vi.fn(async () => {});
+    using stack = new DisposableStack();
+    vi.stubGlobal("desktopBridge", { getWindowZoomFactor: () => 1, preview: { setColorScheme } });
+    stack.defer(() => vi.unstubAllGlobals());
+    reconcilePreviewServerSessions(threadRef, {
+      sessions: [snapshot("tab_test", "2026-01-01T00:00:01.000Z")],
+      serverEpoch: "server-a",
+      revision: 1,
+    });
+    await using screen = await renderHost();
+    const guest = screen.container.querySelector("webview");
+    expect(guest).not.toBeNull();
+    for (const scheme of ["light", "dark", "system"] as const) {
+      await act(async () => {
+        await persistClientSettingsUpdate(
+          (current) => ({ ...current, browserDefaultAppearance: scheme }),
+          async () => {},
+        );
+      });
+      await vi.waitFor(() =>
+        expect(setColorScheme).toHaveBeenLastCalledWith(expect.any(String), scheme),
+      );
+      expect(screen.container.querySelector("webview")).toBe(guest);
+    }
+    expect(mocks.createTab).toHaveBeenCalledTimes(1);
   });
 });

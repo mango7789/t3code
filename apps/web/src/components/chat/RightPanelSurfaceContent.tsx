@@ -301,6 +301,7 @@ export function RightPanelSurfaceContent(props: {
           <Suspense fallback={null}>
             <SshFilePanel
               key={surface.sshDirectory ? surface.revealRequestId : surface.id}
+              visible={visible && props.activeSurfaceId === surface.id}
               surface={surface}
               threadRef={threadRef}
             />

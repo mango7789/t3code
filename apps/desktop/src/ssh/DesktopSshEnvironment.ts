@@ -37,6 +37,7 @@ import serverPackageJson from "../../../server/package.json" with { type: "json"
 import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 
+import { cppDefinition, cppSymbol } from "./sshCppDefinition.ts";
 import * as DesktopSshPasswordPrompts from "./DesktopSshPasswordPrompts.ts";
 
 export type DesktopSshEnvironmentRuntimeServices =
@@ -187,51 +188,6 @@ const makePasswordPrompt = (
     prompts.request(request).pipe(Effect.mapError(toSshPasswordPromptError)),
 });
 
-// A single user-triggered lookup, limited to the source and its direct quoted headers.
-// No project commands, recursive search, background index or elevated reads.
-const cppDefinition = String.raw`import os, re, stat, sys
-source, name = (sys.stdin.buffer.readline().rstrip(b"\n") for _ in range(2))
-base = os.path.dirname(source)
-def read(path):
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_NOCTTY)
-        with os.fdopen(fd, "rb") as f:
-            info = os.fstat(fd)
-            if stat.S_ISREG(info.st_mode) and info.st_size <= 1048576:
-                return f.read(1048576)
-    except OSError:
-        pass
-    return b""
-body = read(source)
-files = {source: body}
-root = os.path.realpath(base)
-for header in re.findall(rb'^[ \t]*#[ \t]*include[ \t]*"([\w.+/-]+)"', body, re.M):
-    if header.startswith(b"/") or b".." in header.split(b"/"):
-        continue
-    if len(files) >= 17:
-        sys.exit(0)
-    path = os.path.normpath(os.path.join(base, header))
-    if os.path.commonpath([root, os.path.realpath(path)]) == root:
-        files[path] = read(path)
-symbol = re.escape(name)
-decl = re.compile(rb"^(?:(?:class|struct|enum|union|using|namespace)\s+" + symbol + rb"\b|(?:[\w:<>,*&~]+\s+)+(?:\w+::)*" + symbol + rb"\s*\()")
-hits = []
-for path, data in files.items():
-    if name not in data or b"\0" in data:
-        continue
-    for number, line in enumerate(data.split(b"\n"), 1):
-        line = line.strip()
-        if name not in line or re.match(rb"(?:return|throw|new|if|while|else|for|case|delete)\b", line):
-            continue
-        if decl.match(line):
-            hits.append((path, number))
-            if len(hits) > 1:
-                sys.exit(0)
-if not hits:
-    sys.exit(0)
-path, number = hits[0]
-sys.stdout.buffer.write(str(number).encode() + b"\nf" + path + b"\0" + files[path])`;
-
 export const readSshPreview = Effect.fnUntraced(function* (
   target: DesktopDiscoveredSshHost,
   path: string,
@@ -246,9 +202,7 @@ export const readSshPreview = Effect.fnUntraced(function* (
     return { kind: "error", code: "read-failed" };
   if (
     definition !== undefined &&
-    (!/^[a-zA-Z_]\w{0,127}$/u.test(definition) ||
-      !path.startsWith("/") ||
-      directoryPage !== undefined)
+    (!cppSymbol.test(definition) || !path.startsWith("/") || directoryPage !== undefined)
   )
     return { kind: "error", code: "read-failed" };
   const limit = 1024 * 1024;
