@@ -7,6 +7,7 @@ import {
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentAuthInvalidError,
+  type DesktopDiscoveredSshHost,
   DesktopDiscoveredSshHostSchema,
   DesktopSshFilePreviewSchema,
   DesktopSshBearerBootstrapInputSchema,
@@ -29,6 +30,10 @@ import { SshHttpBridgeError } from "@t3tools/ssh/errors";
 import { resolveLoopbackSshHttpBaseUrl } from "@t3tools/ssh/tunnel";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as FileSystem from "effect/FileSystem";
+import { msg } from "gt-i18n";
+import { m } from "../../i18n/messages.ts";
+import * as ElectronDialog from "../../electron/ElectronDialog.ts";
 import * as ElectronMenu from "../../electron/ElectronMenu.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as Schema from "effect/Schema";
@@ -153,13 +158,44 @@ export const previewSshFile = DesktopIpc.makeIpcMethod({
     const menu = yield* ElectronMenu.ElectronMenu;
     const window = yield* (yield* ElectronWindow.ElectronWindow).focusedMainOrFirst;
     if (Option.isNone(window)) return null;
+    if (!alias && path === localPath && path.startsWith("/opt/")) {
+      const fs = yield* FileSystem.FileSystem;
+      if (yield* fs.exists(path).pipe(Effect.orElseSucceed(() => false)))
+        return { kind: "local" } as const;
+    }
     const hosts = (yield* ssh.discoverHosts()).filter((host) => host.source === "ssh-config");
     if (!hosts.length && !localPath) return { kind: "error", code: "no-hosts" } as const;
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    const read = (target: DesktopDiscoveredSshHost) =>
+      ssh.readPreview(
+        target,
+        path,
+        directoryPage,
+        Effect.suspend(() =>
+          dialog
+            .showMessageBox(
+              {
+                type: "warning",
+                message: `${target.alias} · ${path}`,
+                detail: m(msg("Permission denied. Read this file once as administrator?")),
+                buttons: [m(msg("Cancel")), m(msg("Preview as Administrator"))],
+                defaultId: 0,
+                cancelId: 0,
+                noLink: true,
+              },
+              window.value,
+            )
+            .pipe(
+              Effect.map(({ response }) => response === 1),
+              Effect.orElseSucceed(() => false),
+            ),
+        ),
+      );
     // A link may name a configured alias, never supply connection options or an arbitrary host.
     if (alias !== undefined) {
       const target = hosts.find((host) => host.alias === alias);
       if (!target) return { kind: "error", code: "no-hosts" } as const;
-      return yield* ssh.readPreview(target, path, directoryPage);
+      return yield* read(target);
     }
     const selected = yield* menu.showContextMenu({
       window: window.value,
@@ -174,7 +210,7 @@ export const previewSshFile = DesktopIpc.makeIpcMethod({
     if (Option.isNone(selected)) return null;
     if (selected.value === "local" && localPath) return { kind: "local" } as const;
     const host = hosts[Number(selected.value)];
-    return host ? yield* ssh.readPreview(host, path) : null;
+    return host ? yield* read(host) : null;
   }),
 });
 

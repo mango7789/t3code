@@ -1644,6 +1644,25 @@ describe("sidebar thread card layout", () => {
     expect(projectRows()).toHaveLength(3);
     await expect.element(screen.getByText(workingWithSubagents.title)).toBeVisible();
     await expect.element(screen.getByText(remoteChild.title)).toBeVisible();
+
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      remoteChild,
+      localChild,
+      workingWithSubagents,
+      ...Array.from({ length: 10 }, (_, index) => ({
+        ...localChild,
+        id: ThreadId.make("sibling-" + index),
+      })),
+    ]);
+    await screen.rerender(view());
+    expect(projectRows()).toHaveLength(6);
+    await expect.element(screen.getByText(remoteChild.title)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Show 5 more" }));
+    expect(projectRows()).toHaveLength(11);
+    await userEvent.click(screen.getByRole("button", { name: "Show 2 more" }));
+    expect(projectRows()).toHaveLength(13);
+    await userEvent.click(screen.getByRole("button", { name: "Show less" }));
+    expect(projectRows()).toHaveLength(6);
   });
 });
 

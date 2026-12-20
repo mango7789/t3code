@@ -208,6 +208,11 @@ describe("chat file chip paths", () => {
     }
     expect(sshFileCandidate(path, root)).toEqual({ localPath: root + "/src/main.cpp" });
     expect(sshFileCandidate("/home/dev/other/src/main.cpp", root)).toEqual({ localPath: null });
+    expect(sshFileCandidate("/etc/systemd/system/sample.timer", root)).toEqual({ localPath: null });
+    expect(sshFileCandidate("/opt/sample/logs/log.txt", root)).toEqual({
+      localPath: "/opt/sample/logs/log.txt",
+    });
+    expect(sshFileCandidate("/opt/homebrew/bin/node", root)).toBeNull();
     expect(sshFileCandidate(path, "/home/dev/repo")).toBeNull();
     expect(sshFileCandidate(root + "/src/main.cpp", root)).toBeNull();
   });
@@ -238,6 +243,12 @@ it("preserves numeric SSH aliases and rejects non-alias destinations and control
     line: 42,
     column: 3,
     workspaceRelativePath: null,
+  });
+  expect(resolveMarkdownFileLinkMeta("ssh://30/src/Engine.cpp#L870-L880")).toMatchObject({
+    sshHost: "30",
+    filePath: "/src/Engine.cpp",
+    line: 870,
+    endLine: 880,
   });
   for (const href of [
     "ssh://user@host/tmp/a",

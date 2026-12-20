@@ -14,6 +14,7 @@ import { useRef, useState, type ReactNode } from "react";
 
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
@@ -57,6 +58,7 @@ export function ReadOnlyThreadTimeline(props: {
 }) {
   const { threadKey, projection } = props;
   const listRef = useRef<LegendListRef | null>(null);
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const { resolvedTheme } = useTheme();
   // The rest is what ChatView derives from the same projection.
   const [projectQuestionHistory] = useState(() => createQuestionHistoryProjector());
@@ -118,7 +120,7 @@ export function ReadOnlyThreadTimeline(props: {
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
             markdownCwd={undefined}
             resolvedTheme={resolvedTheme}
-            timestampFormat="locale"
+            timestampFormat={timestampFormat}
             workspaceRoot={undefined}
             anchorMessageId={null}
             onAnchorReady={ignore}

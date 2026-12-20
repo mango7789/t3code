@@ -239,7 +239,10 @@ function inlineCodePathNamesFromWorkspaceRoot(
 // URL normalizes a numeric SSH alias such as "30" into an IPv4 address.
 export function parseSshFileHref(href: string): MarkdownFileLinkMeta | null {
   if (!href.startsWith("ssh://")) return null;
-  const match = /^ssh:\/\/([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254})(\/[^?#]+)(#L[0-9]+)?$/u.exec(href);
+  const match =
+    /^ssh:\/\/([a-zA-Z0-9_][a-zA-Z0-9_.-]{0,254})(\/[^?#]+)(#[Ll]\d+(?:[Cc]\d+|-[Ll]?\d+)?)?$/u.exec(
+      href,
+    );
   if (!match) return null;
   try {
     const { path, ...lines } = splitFilePathPosition(decodeURIComponent(match[2]!), match[3]);
@@ -261,11 +264,9 @@ export function parseSshFileHref(href: string): MarkdownFileLinkMeta | null {
 }
 
 export function sshFileCandidate(path: string, cwd: string | undefined) {
-  if (
-    !cwd?.startsWith("/Users/") ||
-    !/^\/(?:home\/[^/]+|root|srv|mnt|data|workspace)\//u.test(path)
-  )
-    return null;
+  if (!cwd?.startsWith("/Users/")) return null;
+  if (/^\/opt\/(?!homebrew\/|local\/)/u.test(path)) return { localPath: path };
+  if (!/^\/(?:home\/[^/]+|root|srv|mnt|data|workspace|etc\/systemd)\//u.test(path)) return null;
   const root = cwd.replace(/\/+$/u, "");
   const marker = "/" + fileBasename(root) + "/";
   const index = path.indexOf(marker);

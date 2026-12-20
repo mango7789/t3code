@@ -1,3 +1,4 @@
+import { includeLanguage } from "./sourceDecorations";
 import { ReadingCaret } from "./ReadingCaret";
 import { SourceTools } from "./SourceTools";
 import { useFileFolding } from "./fileFolding";
@@ -153,6 +154,7 @@ export default function ReadOnlySourcePreview(props: {
       file: {
         name: props.name,
         contents: props.text,
+        ...includeLanguage(props.name, props.text),
         ...(props.cacheKey ? { cacheKey: props.cacheKey } : {}),
       },
     },

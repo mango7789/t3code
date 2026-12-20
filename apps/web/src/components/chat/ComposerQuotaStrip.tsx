@@ -20,6 +20,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
+import { formatQuotaResetTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
 import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 
@@ -307,6 +308,7 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
 }) {
   const gt = useGT();
   const locale = useFormattingLocale();
+  const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const showUsed = useClientSettings((s) => s.usageLimitsShowUsed);
 
   const contextInfo = (() => {
@@ -522,14 +524,8 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
                   const pct = remainingPercent(win);
                   const display = usageLimitDisplayPercent(pct, showUsed);
                   const resetsAt =
-                    win.resetsAt && Number.isFinite(Date.parse(win.resetsAt))
-                      ? new Date(win.resetsAt).toLocaleString(locale, {
-                          month: "numeric",
-                          day: "numeric",
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })
-                      : null;
+                    win.resetsAt &&
+                    formatQuotaResetTimestamp(win.resetsAt, timestampFormat, locale);
                   return (
                     <div key={win.kind + win.label} className="space-y-1">
                       <Reading

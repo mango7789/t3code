@@ -30,7 +30,8 @@ import { useEnvironmentScope } from "../../state/session";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { FILE_SURFACE_SUBHEADER_CLASS, FileSurfaceAction } from "../files/fileSurfaceChrome";
 import ReadOnlySourcePreview from "../files/ReadOnlySourcePreview";
-import LargeTextViewer from "../files/LargeTextViewer";
+import { useFileLineReveal } from "../files/useFileLineReveal";
+import { previewPositionKey } from "../files/previewPosition";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Button } from "../ui/button";
 
@@ -78,6 +79,12 @@ export default function SshFilePanel({
   const allowed = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const local = useIsClientHostEnvironment(threadRef.environmentId);
   const meta = parseSshFileHref(surface.relativePath);
+  const reveal = useFileLineReveal(
+    surface.relativePath,
+    previewPositionKey(threadRef.environmentId, threadRef.threadId, "", surface.relativePath),
+    surface.revealLine,
+    surface.revealRequestId,
+  );
   const read = window.desktopBridge?.previewSshFile;
   if (!local || !allowed || !meta?.sshHost || !read)
     return <div role="alert">{gt`Unable to open file`}</div>;
@@ -92,8 +99,12 @@ export default function SshFilePanel({
       return;
     }
     setLoading(true);
-    const result = await read(path, null, host, page).catch(() => null);
+    const result = await read(path, null, host, page).catch(() => {
+      setFailed(true);
+      return null;
+    });
     setLoading(false);
+    if (result === null) return;
     if (result?.kind === "directory" && page !== undefined) {
       setFolder(rememberPage(cache.current, key, result, path, page));
       return;
@@ -120,7 +131,7 @@ export default function SshFilePanel({
   return (
     <div className="relative flex h-full min-h-0 flex-1 flex-col" aria-busy={loading}>
       <div className={FILE_SURFACE_SUBHEADER_CLASS}>
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs">
+        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs [scrollbar-width:none]">
           {[host, ...path.split("/").filter(Boolean)].map((part, index, parts) => {
             const target = "/" + parts.slice(1, index + 1).join("/");
             const current = index === parts.length - 1;
@@ -228,20 +239,19 @@ export default function SshFilePanel({
       ) : null}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {surface.sshText !== undefined ? (
-          surface.sshText.length > 0 &&
-          surface.sshText.length < 128 * 1024 &&
-          !surface.revealLine ? (
-            <ReadOnlySourcePreview name={meta.basename} text={surface.sshText} wordWrap={wrap} />
-          ) : (
-            <LargeTextViewer
-              wordWrap={wrap}
-              key={surface.revealRequestId}
-              name={meta.basename}
-              text={surface.sshText}
-              delimiter={null}
-              revealLine={surface.revealLine}
-            />
-          )
+          <ReadOnlySourcePreview
+            key={surface.revealRequestId}
+            name={meta.basename}
+            text={surface.sshText}
+            wordWrap={wrap}
+            onPostRender={reveal("codeView")}
+          />
+        ) : !folder ? (
+          <div className="flex flex-1 items-center justify-center">
+            <Button size="sm" variant="outline" disabled={loading} onClick={() => void open(path)}>
+              {loading ? gt`Loading` : gt`Open file`}
+            </Button>
+          </div>
         ) : null}
         {folder ? (
           <div

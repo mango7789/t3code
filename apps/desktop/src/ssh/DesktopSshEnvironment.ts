@@ -27,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -68,6 +69,7 @@ export class DesktopSshEnvironment extends Context.Service<
       target: DesktopDiscoveredSshHost,
       path: string,
       directoryPage?: number,
+      confirmAdmin?: Effect.Effect<boolean>,
     ) => Effect.Effect<DesktopSshFilePreview>;
     readonly resolveHost: (
       alias: string,
@@ -185,6 +187,118 @@ const makePasswordPrompt = (
     prompts.request(request).pipe(Effect.mapError(toSshPasswordPromptError)),
 });
 
+export const readSshPreview = Effect.fnUntraced(function* (
+  target: DesktopDiscoveredSshHost,
+  path: string,
+  directoryPage?: number,
+  confirmAdmin?: Effect.Effect<boolean>,
+): Effect.fn.Return<
+  DesktopSshFilePreview,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
+> {
+  const limit = 1024 * 1024;
+  // The path travels on stdin, never as shell source or a logged command argument.
+  const pageSize = 200;
+  const script =
+    directoryPage === undefined
+      ? `IFS= read -r file || exit 1
+if test -f "$file"; then
+  test -r "$file" || exit 77
+  exec head -c ${limit + 1} < "$file"
+fi
+dir=\${file%/*}
+while test -n "$dir"; do
+  if test -d "$dir" && ! test -x "$dir"; then exit 77; fi
+  dir=\${dir%/*}
+done
+exit 1`
+      : `IFS= read -r dir && IFS= read -r skip && cd "$dir" && test -r . && test -x . || exit 1
+count=0
+for file in ./* ./.[!.]* ./..?*; do
+  if test -d "$file"; then kind=d; elif test -f "$file"; then kind=f; else continue; fi
+  if test "$skip" -gt 0; then skip=$((skip-1)); continue; fi
+  printf '%s%s\\000' "$kind" "$file"
+  count=$((count+1))
+  if test "$count" -gt ${pageSize}; then break; fi
+done`;
+  const run = (remoteCommandArgs: string[]) =>
+    runSshCommand(target, {
+      preHostArgs: ["-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"],
+      remoteCommandArgs,
+      stdin: directoryPage === undefined ? path + "\n" : `${path}\n${directoryPage * pageSize}\n`,
+      timeoutMs: 15000,
+      privateOutput: true,
+    }).pipe(Effect.result);
+  let result = yield* run(["sh", "-c", shellSingleQuote(script)]);
+  if (
+    Result.isFailure(result) &&
+    result.failure._tag === "SshCommandError" &&
+    result.failure.exitCode === 77 &&
+    directoryPage === undefined &&
+    confirmAdmin &&
+    target.source === "ssh-config" &&
+    !/[\p{C}\p{Zl}\p{Zp}]/u.test(path) &&
+    !/^\/(?:dev|proc|sys)(?:\/|$)/u.test(path) &&
+    path.startsWith("/") &&
+    path
+      .split("/")
+      .slice(1)
+      .every((part) => part && part !== "." && part !== "..")
+  ) {
+    if (!(yield* confirmAdmin)) return null;
+    // Pin each directory by descriptor so a symlink swap cannot redirect the approved read.
+    const reader = `import os, stat, sys
+parts = sys.stdin.buffer.readline()[:-1].split(b"/")[1:]
+parent = os.open("/", os.O_DIRECTORY)
+for part in parts[:-1]:
+    child = os.open(part, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+    os.close(parent)
+    parent = child
+fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=parent)
+if not stat.S_ISREG(os.fstat(fd).st_mode):
+    sys.exit(1)
+sys.stdout.buffer.write(os.fdopen(fd, "rb").read(${limit + 1}))`;
+    result = yield* run([
+      "/usr/bin/sudo",
+      "-n",
+      "--",
+      "/usr/bin/python3",
+      "-I",
+      "-S",
+      "-B",
+      "-c",
+      shellSingleQuote(reader),
+      "2>/dev/null",
+    ]);
+  }
+  if (Result.isFailure(result)) return { kind: "error", code: "read-failed" };
+  const text = result.success.stdout;
+  if (new TextEncoder().encode(text).length > limit)
+    return { kind: "error", code: "document-too-large" };
+  if (directoryPage !== undefined) {
+    const records = text.split("\0").filter(Boolean);
+    const entries = records.slice(0, pageSize).flatMap((record) => {
+      const name = record.slice(3);
+      if (
+        !/^[df]\.\//u.test(record) ||
+        !name ||
+        name === "." ||
+        name === ".." ||
+        /[\\/\x00-\x1f\x7f\ufffd]/u.test(name)
+      )
+        return [];
+      return [{ name, directory: record.startsWith("d") }];
+    });
+    entries.sort(
+      (a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name),
+    );
+    return { kind: "directory", entries, more: records.length > pageSize };
+  }
+  if (text.includes("\0")) return { kind: "error", code: "text-binary" };
+  return { kind: "file", host: target.alias, text };
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const manager = yield* SshTunnel.SshEnvironmentManager;
@@ -201,58 +315,8 @@ export const make = Effect.gen(function* () {
     discoverHosts: Effect.fn("desktop.ssh.discoverHosts")(function* (input) {
       return yield* discoverDesktopSshHostsEffect(input);
     }, Effect.provide(runtimeContext)),
-    readPreview: Effect.fn("desktop.ssh.readPreview")(function* (
-      target,
-      path,
-      directoryPage,
-    ): Effect.fn.Return<DesktopSshFilePreview, never, DesktopSshEnvironmentRuntimeServices> {
-      const limit = 1024 * 1024;
-      // The path travels on stdin, never as shell source or a logged command argument.
-      const pageSize = 200;
-      const script =
-        directoryPage === undefined
-          ? `IFS= read -r file && test -f "$file" && head -c ${limit + 1} < "$file"`
-          : `IFS= read -r dir && IFS= read -r skip && cd "$dir" && test -r . && test -x . || exit 1
-count=0
-for file in ./* ./.[!.]* ./..?*; do
-  if test -d "$file"; then kind=d; elif test -f "$file"; then kind=f; else continue; fi
-  if test "$skip" -gt 0; then skip=$((skip-1)); continue; fi
-  printf '%s%s\\000' "$kind" "$file"
-  count=$((count+1))
-  if test "$count" -gt ${pageSize}; then break; fi
-done`;
-      const result = yield* runSshCommand(target, {
-        preHostArgs: ["-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no"],
-        remoteCommandArgs: ["sh", "-c", shellSingleQuote(script)],
-        stdin: directoryPage === undefined ? path + "\n" : `${path}\n${directoryPage * pageSize}\n`,
-        timeoutMs: 15000,
-        privateOutput: true,
-      }).pipe(Effect.option);
-      if (Option.isNone(result)) return { kind: "error", code: "read-failed" };
-      const text = result.value.stdout;
-      if (new TextEncoder().encode(text).length > limit)
-        return { kind: "error", code: "document-too-large" };
-      if (directoryPage !== undefined) {
-        const records = text.split("\0").filter(Boolean);
-        const entries = records.slice(0, pageSize).flatMap((record) => {
-          const name = record.slice(3);
-          if (
-            !/^[df]\.\//u.test(record) ||
-            !name ||
-            name === "." ||
-            name === ".." ||
-            /[\\/\x00-\x1f\x7f\ufffd]/u.test(name)
-          )
-            return [];
-          return [{ name, directory: record.startsWith("d") }];
-        });
-        entries.sort(
-          (a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name),
-        );
-        return { kind: "directory", entries, more: records.length > pageSize };
-      }
-      if (text.includes("\0")) return { kind: "error", code: "text-binary" };
-      return { kind: "file", host: target.alias, text };
+    readPreview: Effect.fn("desktop.ssh.readPreview")(function* (...args) {
+      return yield* readSshPreview(...args);
     }, Effect.provide(runtimeContext)),
     resolveHost: Effect.fn("desktop.ssh.resolveHost")(function* (alias) {
       return yield* resolveSshTarget(alias.trim());

@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- vscode-jsonrpc requires the child process's Node streams and file URLs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
+import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
 import { definitionLanguage } from "@t3tools/shared/definitionLanguage";
 import type { ProjectDefinitionInput, ProjectDefinitionResult } from "@t3tools/contracts";
@@ -42,6 +43,9 @@ const clangLanguages: Record<string, string> = {
 };
 type Location = { uri: string; range: { start: { line: number } } };
 
+// In a single-executable build, execPath launches the T3 CLI instead of the language server.
+const nodeExecutable = NodeSea.isSea() ? "node" : process.execPath;
+
 function startTypeScript(cwd: string) {
   const entry = NodeModule.createRequire(import.meta.url)
     .resolve("typescript/lib/tsserver.js")
@@ -51,6 +55,7 @@ function startTypeScript(cwd: string) {
     ["--useNodeIpc", "--disableAutomaticTypingAcquisition", "--noGetErrOnBackgroundUpdate"],
     {
       cwd,
+      execPath: nodeExecutable,
       execArgv: [],
       stdio: ["ignore", "ignore", "ignore", "ipc"],
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
@@ -117,7 +122,7 @@ function startServer(cwd: string, language: Language) {
   if (language === "typescript") return startTypeScript(cwd);
   const python = language === "python";
   const child = NodeChildProcess.spawn(
-    python ? process.execPath : servers[language][0],
+    python ? nodeExecutable : servers[language][0],
     python
       ? [
           // Pyright's worker needs a physical entry and adjacent typeshed files.

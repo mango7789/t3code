@@ -2268,8 +2268,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 aria-expanded={props.familyExpanded}
                 aria-label={`${gt`Subagents`} ${props.familyChildCount}`}
                 className={cn(
-                  "flex h-6 min-w-7 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground sidebar-meta tabular-nums hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                  !props.familyDepth && "-ms-8 -me-0.5 justify-end",
+                  "group/disclosure flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground tabular-nums hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  !props.familyDepth && "-ms-7 -me-0.5",
                 )}
                 onPointerDown={(event) => event.stopPropagation()}
                 onDoubleClick={(event) => event.stopPropagation()}
@@ -2278,10 +2278,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   props.onToggleFamily?.(threadKey);
                 }}
               >
-                {props.familyChildCount}
+                <span
+                  aria-hidden
+                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-md bg-sidebar-foreground/10 px-1 text-3xs font-medium group-hover/disclosure:hidden group-focus-visible/disclosure:hidden group-aria-expanded/disclosure:hidden"
+                >
+                  {props.familyChildCount}
+                </span>
                 <ChevronRightIcon
                   aria-hidden
-                  className={cn("size-3", props.familyExpanded && "rotate-90")}
+                  className="hidden size-3.5 group-hover/disclosure:block group-focus-visible/disclosure:block group-aria-expanded/disclosure:block group-aria-expanded/disclosure:rotate-90"
                 />
               </button>
             ) : null}

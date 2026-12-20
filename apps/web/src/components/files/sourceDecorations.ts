@@ -1,3 +1,13 @@
+// .inc can also be PHP, Pascal or assembly. Only opt into C++ for recognizable source.
+export function includeLanguage(name: string, text: string) {
+  return /\.inc$/i.test(name) &&
+    /(?:^\s*#\s*(?:include\b|pragma once)|\b(?:std::|template\s*<|constexpr\b|static_cast<|uint\d+_t\b|__builtin_))/m.test(
+      text.slice(0, 8192),
+    )
+    ? { lang: "cpp" as const }
+    : {};
+}
+
 interface Block {
   start: number;
   indent: number;

@@ -4,24 +4,8 @@ import { mSource, getLocale, msg } from "gt-react";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import type { MessageResolver } from "./i18n/messages";
 
-function getTimestampFormatOptions(
-  timestampFormat: TimestampFormat,
-  includeSeconds: boolean,
-): Intl.DateTimeFormatOptions {
-  const baseOptions: Intl.DateTimeFormatOptions = {
-    hour: "numeric",
-    minute: "2-digit",
-    ...(includeSeconds ? { second: "2-digit" } : {}),
-  };
-
-  if (timestampFormat === "locale") {
-    return baseOptions;
-  }
-
-  return {
-    ...baseOptions,
-    hour12: timestampFormat === "12-hour",
-  };
+function clockOptions(format: TimestampFormat): Intl.DateTimeFormatOptions {
+  return format === "locale" ? {} : { hourCycle: format === "24-hour" ? "h23" : "h12" };
 }
 
 function resolveTimestampLocale(systemLocale: string | null | undefined): string | undefined {
@@ -82,11 +66,11 @@ const timestampFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
 function getTimestampFormatter(
   timestampFormat: TimestampFormat,
-  includeSeconds: boolean,
+  includeDate: boolean,
   timeZone = "UTC",
   locale = timestampLocale,
 ): Intl.DateTimeFormat {
-  const cacheKey = `${timestampFormat}:${includeSeconds ? "seconds" : "minutes"}:${timeZone}:${locale ?? ""}`;
+  const cacheKey = `${timestampFormat}:${includeDate ? "date" : "time"}:${timeZone}:${locale ?? ""}`;
   const cachedFormatter = timestampFormatterCache.get(cacheKey);
   if (cachedFormatter) {
     return cachedFormatter;
@@ -94,10 +78,13 @@ function getTimestampFormatter(
 
   const hourCycle =
     timestampFormat === "locale" && locale !== timestampLocale
-      ? getTimestampFormatter(timestampFormat, includeSeconds).resolvedOptions().hourCycle
+      ? getTimestampFormatter(timestampFormat, includeDate).resolvedOptions().hourCycle
       : undefined;
   const formatter = new Intl.DateTimeFormat(locale, {
-    ...getTimestampFormatOptions(timestampFormat, includeSeconds),
+    ...clockOptions(timestampFormat),
+    ...(includeDate ? numericDateOptions : {}),
+    hour: timestampFormat === "24-hour" ? "2-digit" : "numeric",
+    minute: "2-digit",
     ...(hourCycle === undefined ? {} : { hourCycle }),
     timeZone,
   });
@@ -175,10 +162,7 @@ export function formatChatTimestampTooltip(
 }
 
 export function formatFullTimestamp(isoDate: string, timestampFormat: TimestampFormat): string {
-  return new Date(isoDate).toLocaleString(
-    timestampLocale,
-    timestampFormat === "locale" ? undefined : { hour12: timestampFormat === "12-hour" },
-  );
+  return new Date(isoDate).toLocaleString(timestampLocale, clockOptions(timestampFormat));
 }
 
 export function formatShortTimestamp(
@@ -189,6 +173,17 @@ export function formatShortTimestamp(
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
   return getTimestampFormatter(timestampFormat, false, "UTC", locale).format(wallClockAsUtc(date));
+}
+
+export function formatQuotaResetTimestamp(
+  isoDate: string,
+  timestampFormat: TimestampFormat,
+  locale?: string,
+): string {
+  const date = parseTimestampDate(isoDate);
+  return date
+    ? getTimestampFormatter(timestampFormat, true, "UTC", locale).format(wallClockAsUtc(date))
+    : "";
 }
 
 const dateTimeFormatterCache = new Map<TimestampFormat, Intl.DateTimeFormat>();
@@ -202,7 +197,7 @@ export function formatDateTimeTimestamp(isoDate: string, timestampFormat: Timest
       dateStyle: "medium",
       timeStyle: "short",
       timeZone: "UTC",
-      ...(timestampFormat === "locale" ? {} : { hour12: timestampFormat === "12-hour" }),
+      ...clockOptions(timestampFormat),
     });
     dateTimeFormatterCache.set(timestampFormat, formatter);
   }

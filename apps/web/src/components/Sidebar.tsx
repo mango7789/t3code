@@ -556,14 +556,12 @@ function completedPage(
 function projectThreadPage(
   threads: readonly EnvironmentThreadShell[],
   limit: number,
-  route: ScopedThreadRef | null,
+  matches: ((thread: EnvironmentThreadShell) => boolean) | null,
 ) {
   const visible = threads.slice(0, limit);
   const hidden = threads.slice(limit);
-  if (route) {
-    const index = hidden.findIndex(
-      (thread) => thread.id === route.threadId && thread.environmentId === route.environmentId,
-    );
+  if (matches) {
+    const index = hidden.findIndex(matches);
     if (index >= 0) {
       // A selection beyond the limit takes the last slot without growing the sidebar.
       const [current] = hidden.splice(index, 1);
@@ -635,18 +633,39 @@ function projectThreadTree(
       children.set(parent, siblings);
     }
   }
-  function expand(page: readonly EnvironmentThreadShell[], expanded: ReadonlySet<string>) {
-    const result: EnvironmentThreadShell[] = [];
+  function expand(
+    page: readonly EnvironmentThreadShell[],
+    expanded: ReadonlyMap<string, number>,
+    limit: number,
+    activeBranch: ReadonlySet<string>,
+  ) {
+    const threads: EnvironmentThreadShell[] = [];
+    const footers = new Map<number, { key: string; count: number }[]>();
     function visit(thread: EnvironmentThreadShell) {
-      result.push(thread);
+      threads.push(thread);
       const key = threadShellKey(thread);
-
-      if (expanded.has(key)) {
-        for (const child of children.get(key) ?? []) visit(child);
+      const pages = expanded.get(key);
+      const siblings = children.get(key);
+      if (!pages || !siblings) return;
+      const visible =
+        siblings.length <= pages * limit
+          ? siblings
+          : projectThreadPage(
+              siblings,
+              pages * limit,
+              activeBranch.size ? (child) => activeBranch.has(threadShellKey(child)) : null,
+            ).visible;
+      for (const child of visible) visit(child);
+      if (siblings.length > limit) {
+        // Nested groups can end at the same row. Render the innermost controls first.
+        const index = threads.length - 1;
+        const controls = footers.get(index) ?? [];
+        controls.push({ key, count: Math.min(limit, siblings.length - visible.length) });
+        footers.set(index, controls);
       }
     }
     for (const root of page) visit(root);
-    return result;
+    return { threads, footers };
   }
   function depthOf(key: string) {
     let parent = families?.parents.get(key);
@@ -797,30 +816,38 @@ function useSidebarThreads(input: {
       : THREAD_LIST_SETTLED_INITIAL_COUNT;
 
   const families = input.families;
-  const [expandedFamilies, setExpandedFamilies] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedFamilies, setExpandedFamilies] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
   const activeChild =
     routeRowThreadKey && families?.parents.has(routeRowThreadKey) ? routeRowThreadKey : null;
+  const activeBranch = new Set<string>();
+  for (let key = activeChild; key; key = families?.parents.get(key) ?? null) {
+    activeBranch.add(key);
+  }
   const [revealedChild, setRevealedChild] = useState<string | null>(null);
   // Reveal a deep link once, then let the user collapse even the active branch.
   if (activeChild !== revealedChild) {
     setRevealedChild(activeChild);
-    let parent = activeChild && families?.parents.get(activeChild);
-    if (parent) {
-      const next = new Set(expandedFamilies);
-      while (parent) {
-        next.add(parent);
-        parent = families?.parents.get(parent);
+    if (activeChild) {
+      const next = new Map(expandedFamilies);
+      for (const key of activeBranch) {
+        if (key !== activeChild && !next.has(key)) next.set(key, 1);
       }
       setExpandedFamilies(next);
     }
   }
   const toggleFamily = useStableCallback((key: string) => {
     setExpandedFamilies((previous) => {
-      const next = new Set(previous);
-      if (!next.delete(key)) next.add(key);
+      const next = new Map(previous);
+      if (!next.delete(key)) next.set(key, 1);
       return next;
     });
   });
+  const pageFamily = (key: string, more: boolean) =>
+    setExpandedFamilies((previous) =>
+      new Map(previous).set(key, more ? (previous.get(key) ?? 1) + 1 : 1),
+    );
   const partition = partitionSidebarThreads({
     threads:
       families && scopedProjectKeys
@@ -928,12 +955,10 @@ function useSidebarThreads(input: {
             keepEmpty,
             (thread) => families?.roots.get(threadShellKey(thread)) ?? thread,
           );
+  const isCurrent = (thread: EnvironmentThreadShell) =>
+    thread.id === folderRoute?.threadId && thread.environmentId === folderRoute.environmentId;
   const containsCurrent = (folder: { threads: readonly EnvironmentThreadShell[] }) =>
-    folderRoute !== null &&
-    folder.threads.some(
-      (thread) =>
-        thread.id === folderRoute.threadId && thread.environmentId === folderRoute.environmentId,
-    );
+    folderRoute !== null && folder.threads.some(isCurrent);
   const projectSections =
     allFolders &&
     groupByEnvironment(
@@ -957,6 +982,7 @@ function useSidebarThreads(input: {
             collapsed,
             containsCurrent: containsCurrent(folder),
             threads: EMPTY_THREADS,
+            footers: null,
             hiddenThreads: folder.threads,
             canShowLess: false,
           };
@@ -966,12 +992,12 @@ function useSidebarThreads(input: {
         const { visible, hidden } =
           showAll || !hasMore
             ? { visible: folder.threads, hidden: EMPTY_THREADS }
-            : projectThreadPage(folder.threads, threadLimit, folderRoute);
+            : projectThreadPage(folder.threads, threadLimit, folderRoute && isCurrent);
         return {
           group: folder.group,
           collapsed,
           containsCurrent: false,
-          threads: tree.expand(visible, expandedFamilies),
+          ...tree.expand(visible, expandedFamilies, threadLimit, activeBranch),
           hiddenThreads: hidden,
           canShowLess: showAll && hasMore,
         };
@@ -1069,6 +1095,7 @@ function useSidebarThreads(input: {
     tree,
     expandedFamilies,
     toggleFamily,
+    pageFamily,
     toggleEnvironment: (key: string) => setProjectExpanded(key, projectExpandedById[key] === false),
     toggleProjectFolder: (group: SidebarProjectSnapshot) => {
       const keys = sidebarFolderExpansionKeys(group);
@@ -1809,6 +1836,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     tree,
     expandedFamilies,
     toggleFamily,
+    pageFamily,
     toggleEnvironment,
     toggleProjectFolder,
     toggleProjectFolderShowAll,
@@ -4277,7 +4305,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                     };
                     const from =
                       isContextDrag || draggedOutline ? null : (dragState?.activeSection ?? null);
-                    const revealRow = (parent: string, id: string, hiddenCount: number) => (
+                    const revealRow = (
+                      parent: string,
+                      id: string,
+                      hiddenCount: number,
+                      familyKey?: string,
+                    ) => (
                       <li
                         key={`project-folder-more:${id}`}
                         data-sidebar-section="active"
@@ -4287,8 +4320,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           type="button"
                           data-sidebar-row={`${parent}:more`}
                           data-sidebar-parent={parent}
-                          onClick={() => toggleProjectFolderShowAll(id)}
-                          className={REVEAL_ROW_CLASS_NAME}
+                          onClick={() =>
+                            familyKey
+                              ? pageFamily(familyKey, hiddenCount > 0)
+                              : toggleProjectFolderShowAll(id)
+                          }
+                          className={cn(
+                            REVEAL_ROW_CLASS_NAME,
+                            familyKey && "min-h-8 gap-1 ps-7 text-xs",
+                          )}
                         >
                           <ChevronDownIcon
                             aria-hidden
@@ -4581,8 +4621,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 onContextMenu={handleProjectFolderContextMenu}
                               />,
                             );
-                            for (const thread of folder.threads) {
+                            for (const [index, thread] of folder.threads.entries()) {
                               items.push(renderThreadRow(thread, "active", folderRow));
+                              for (const { key, count } of folder.footers?.get(index) ?? []) {
+                                const parent = visibleWorkingKeys.has(key) ? `folder:${key}` : key;
+                                items.push(revealRow(parent, `family:${key}`, count, key));
+                              }
                             }
                             if (showMore || folder.canShowLess) {
                               items.push(

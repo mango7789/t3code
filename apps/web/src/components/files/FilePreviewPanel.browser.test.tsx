@@ -699,6 +699,15 @@ describe("source file scroll", () => {
     state.diffWorkersReady = true;
     await screen.rerender(hostFile({ line: 82, requestId: 1 }));
     await vi.waitFor(expectLinePosition);
+
+    scroller()!.dispatchEvent(new WheelEvent("wheel"));
+    scroller()!.scrollTop = 300;
+    await vi.waitFor(() => expect(row(82)).toBeNull());
+    await screen.rerender(<div />);
+    await screen.rerender(hostFile({ line: 82, requestId: 1 }));
+    await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(300));
+    await screen.rerender(hostFile({ line: 82, requestId: 2 }));
+    await vi.waitFor(expectLinePosition);
   });
 
   it.each([
