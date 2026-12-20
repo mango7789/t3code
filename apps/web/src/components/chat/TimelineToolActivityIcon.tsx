@@ -1,8 +1,10 @@
+import { FaviconBitmap } from "../FaviconBitmap";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { type ToolActivityIcon } from "@t3tools/contracts";
 import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import { getProjectFaviconCacheKey } from "@t3tools/shared/projectFavicon";
 import { use, useState } from "react";
+import { themedSiteIcon } from "../siteIcon";
 import { T3Wordmark } from "../T3Wordmark";
 import {
   BotIcon,
@@ -91,6 +93,8 @@ export function ToolActivityIconView(props: {
   }
   if (props.icon._tag === "website") {
     const { resolvedTheme } = use(TimelineRowCtx);
+    const brand = themedSiteIcon(URL.parse(props.icon.pageUrl)?.hostname ?? "", fallbackClassName);
+    if (brand) return brand;
     const src = toolActivityFaviconUrl(props.icon, resolvedTheme, 32);
     return src ? (
       <ToolActivityImageIcon
@@ -203,7 +207,7 @@ function ToolActivityImageIcon(props: {
             props.muted && "dark:opacity-70",
           )}
         >
-          <img
+          <FaviconBitmap
             src={displayedSrc}
             alt=""
             aria-hidden

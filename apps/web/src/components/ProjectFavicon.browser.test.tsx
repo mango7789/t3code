@@ -51,3 +51,42 @@ it("asks for a new URL when a remote icon's URL stops loading", async () => {
     registry.dispose();
   }
 });
+
+it("keeps transparent monochrome icons visible across themes and preserves color on refresh", async () => {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 16;
+  const ctx = canvas.getContext("2d")!;
+  const icon = (color: string) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(2, 2, 12, 12);
+    return canvas.toDataURL();
+  };
+  const registry = AtomRegistry.make();
+  const favicon = Atom.make<string | null>(icon("#fff"));
+  state.favicon = favicon;
+  const project: ProjectFaviconProject = {
+    environmentId: EnvironmentId.make("test"),
+    workspaceRoot: "/theme",
+    title: "Theme",
+    faviconPath: null,
+    projectIcon: null,
+  };
+  try {
+    await using screen = await render(
+      <RegistryContext value={registry}>
+        <ProjectFavicon project={project} />
+      </RegistryContext>,
+    );
+    const filter = () =>
+      getComputedStyle(screen.container.querySelector("img:not([hidden])")!).filter;
+    await expect.poll(filter).toContain("invert(1)");
+    screen.container.classList.add("dark");
+    await expect.poll(filter).toBe("none");
+    registry.set(favicon, icon("#111"));
+    await expect.poll(filter).toContain("invert(1)");
+    registry.set(favicon, icon("#e02520"));
+    await expect.poll(filter).toBe("none");
+  } finally {
+    registry.dispose();
+  }
+});

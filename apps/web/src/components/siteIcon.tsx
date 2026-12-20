@@ -1,12 +1,12 @@
-import type { ReactNode } from "react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
 import feishuIcon from "../assets/feishu.ico?url";
+import { cn } from "../lib/utils";
 import { AppleIcon, ClaudeAI, GeminiIcon, GoogleIcon, OpenAI, VisualStudioCode } from "./Icons";
 import { isFeishuHost } from "./chat/externalLinkContextMenu";
 import { sourceControlIcon } from "../sourceControlPresentation";
 
-const siteIcons = new Map([
+const monochromeIcons = new Map([
   ["apple.com", AppleIcon],
   ["developer.apple.com", AppleIcon],
   ["support.apple.com", AppleIcon],
@@ -14,6 +14,9 @@ const siteIcons = new Map([
   ["openai.com", OpenAI],
   ["platform.openai.com", OpenAI],
   ["developers.openai.com", OpenAI],
+]);
+
+const siteIcons = new Map([
   ["claude.ai", ClaudeAI],
   ["claude.com", ClaudeAI],
   ["anthropic.com", ClaudeAI],
@@ -25,14 +28,24 @@ const siteIcons = new Map([
   ["code.visualstudio.com", VisualStudioCode],
 ]);
 
-export function siteIcon(host: string, className: string): ReactNode {
+// A single captured bitmap can disappear after a theme switch.
+export function themedSiteIcon(host: string, className: string) {
+  const definition = sourceControlClients.findByPublicDomain(host);
+  const Icon = definition
+    ? sourceControlIcon(definition)
+    : monochromeIcons.get(host.replace(/^www\./, ""));
+  return Icon ? <Icon className={cn(className, "text-foreground")} /> : null;
+}
+
+export function siteIcon(host: string, className: string, captured: string | null | undefined) {
+  const themed = themedSiteIcon(host, className);
+  if (themed) return { brand: themed, captured: null };
   if (isFeishuHost(host)) {
-    return <img src={feishuIcon} alt="" draggable={false} className={className} />;
+    return {
+      brand: <img src={feishuIcon} alt="" draggable={false} className={className} />,
+      captured,
+    };
   }
   const Brand = siteIcons.get(host.replace(/^www\./, ""));
-  if (Brand) return <Brand className={className} />;
-  const definition = sourceControlClients.findByPublicDomain(host);
-  if (definition === undefined) return null;
-  const Icon = sourceControlIcon(definition);
-  return <Icon className={className} />;
+  return { brand: Brand ? <Brand className={className} /> : null, captured };
 }

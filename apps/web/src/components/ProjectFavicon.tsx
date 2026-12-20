@@ -1,3 +1,4 @@
+import { FaviconBitmap } from "./FaviconBitmap";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   getProjectFaviconResourceKey,
@@ -101,7 +102,7 @@ function previewProjectIcon(input: ProjectFaviconProps): ReactNode {
     });
     if (cached && !isProjectFaviconFallbackUrl(cached)) {
       return (
-        <img
+        <FaviconBitmap
           src={cached}
           alt=""
           className={cn("size-3.5 shrink-0 rounded-[25%] object-contain", input.className)}
@@ -289,7 +290,7 @@ function ProjectFaviconImage({
         />
       ) : null}
       {displayedSrc ? (
-        <img
+        <FaviconBitmap
           src={displayedSrc}
           alt=""
           className={cn("size-3.5 shrink-0 rounded-[25%] object-contain", className)}

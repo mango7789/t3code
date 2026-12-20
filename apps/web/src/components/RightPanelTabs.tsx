@@ -678,11 +678,11 @@ function surfaceTitle(
 
 function PreviewFavicon({ capturedUrl, url }: { capturedUrl: string | null; url: string | null }) {
   const host = url ? URL.parse(url)?.hostname : null;
-  const brand = host ? siteIcon(host, "size-3 shrink-0") : null;
+  const { brand, captured } = siteIcon(host ?? "", "size-3 shrink-0", capturedUrl);
   const publicProviderUrl = brand ? null : faviconUrlForOrigin(url, 32);
   return (
     <FaviconImage
-      sources={[capturedUrl, publicProviderUrl]}
+      sources={[captured, publicProviderUrl]}
       fallback={brand ?? <Globe2 className="size-3 shrink-0" />}
       className="size-3 shrink-0 rounded-sm object-contain"
     />

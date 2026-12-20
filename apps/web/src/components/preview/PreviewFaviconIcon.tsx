@@ -1,3 +1,4 @@
+import { FaviconBitmap } from "../FaviconBitmap";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type ReactNode, useState } from "react";
 
@@ -32,7 +33,7 @@ function FaviconImageAttempt(props: {
   const source = props.sources.find((candidate) => !failed.has(candidate));
   if (!source) return props.fallback;
   return (
-    <img
+    <FaviconBitmap
       src={source}
       alt=""
       aria-hidden="true"
@@ -49,15 +50,13 @@ export function PreviewFaviconIcon(props: {
   className?: string | undefined;
 }) {
   const source = useFaviconForThreadUrl(props.threadRef, props.url);
-  const fallback = siteIcon(
-    URL.parse(props.url)?.hostname ?? "",
-    cn("size-7 shrink-0", props.className),
-  ) ?? <BrowserMockup className={cn("size-7 shrink-0", props.className)} />;
+  const className = cn("size-7 shrink-0", props.className);
+  const { brand, captured } = siteIcon(URL.parse(props.url)?.hostname ?? "", className, source);
   return (
     <FaviconImage
-      sources={[source]}
-      fallback={fallback}
-      className={cn("size-7 shrink-0 rounded object-contain", props.className)}
+      sources={[captured]}
+      fallback={brand ?? <BrowserMockup className={className} />}
+      className={cn("rounded object-contain", className)}
     />
   );
 }

@@ -1,3 +1,4 @@
+import { FaviconBitmap } from "../FaviconBitmap";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { faviconKey } from "~/browserFaviconLogic";
@@ -35,14 +36,18 @@ const LinkIcon = memo(function LinkIcon({
     environmentId && projectId
       ? faviconKey(scopedProjectKey(scopeProjectRef(environmentId, projectId)), origin, null)
       : null;
-  const captured = useBrowserFaviconStore((state) => (key ? state.byKey[key]?.dataUrl : undefined));
+  const cached = useBrowserFaviconStore((state) => (key ? state.byKey[key]?.dataUrl : undefined));
   const [failed, setFailed] = useState<string | null>(null);
-  const brand = siteIcon(new URL(origin).hostname, MARKDOWN_LINK_FAVICON_CLASS_NAME);
+  const { brand, captured } = siteIcon(
+    new URL(origin).hostname,
+    MARKDOWN_LINK_FAVICON_CLASS_NAME,
+    cached,
+  );
   const source = captured ?? (draft || brand ? null : faviconUrlForOrigin(origin));
   return (
     <span className={draft ? "me-[0.2em]" : "ms-[0.25em] me-[0.2em]"} aria-hidden>
       {source && source !== failed ? (
-        <img
+        <FaviconBitmap
           src={source}
           alt=""
           loading="lazy"
