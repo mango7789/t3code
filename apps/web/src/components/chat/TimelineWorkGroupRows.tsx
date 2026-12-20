@@ -568,11 +568,15 @@ function LiveActivityRow({
   shimmer?: boolean;
 }) {
   const animated = active && !failed;
-  const showShimmer = animated && shimmer;
+  const command = iconName === "terminal";
+  const showShimmer = animated && (shimmer || command);
   return (
     <div
       ref={animated ? observeVisibleAnimation : undefined}
-      className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
+      className={cn(
+        "relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed",
+        animated && command && "live-command-sweep",
+      )}
     >
       <LiveActivityContent
         label={label}
@@ -581,7 +585,7 @@ function LiveActivityRow({
         toolIcon={toolIcon}
         failed={failed}
         announceFailure={failed}
-        active={animated && !shimmer}
+        active={animated && !showShimmer}
       />
       {showShimmer ? (
         <ActivityShimmerOverlay>
@@ -618,6 +622,7 @@ function LiveActivityContent({
   highlighted?: boolean;
 }) {
   const gt = useGT();
+  const highlightColor = iconName === "terminal" ? "text-info-foreground" : "text-foreground";
   const showTrailingFailureMark =
     failed && iconName !== undefined && !toolIconAcceptsTint(toolIcon);
 
@@ -628,11 +633,7 @@ function LiveActivityContent({
           <span
             className={cn(
               "flex size-4 items-center justify-center",
-              failed
-                ? failedToolIconClassName
-                : highlighted
-                  ? "text-foreground"
-                  : "text-icon-muted",
+              failed ? failedToolIconClassName : highlighted ? highlightColor : "text-icon-muted",
             )}
             role={announceFailure ? "img" : undefined}
             aria-label={announceFailure ? gt`Tool call failed` : undefined}
@@ -654,7 +655,7 @@ function LiveActivityContent({
         <span
           className={cn(
             "block truncate",
-            highlighted && "text-foreground",
+            highlighted && highlightColor,
             active && "relative live-tool-shine",
           )}
         >
@@ -687,7 +688,14 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
-  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
+  const iconName = workEntryIconName(row.entry, m);
+  // A completed command can remain in the live row while the next response starts.
+  const active =
+    row.active &&
+    (iconName !== "terminal" ||
+      !row.entry.toolLifecycleStatus ||
+      row.entry.toolLifecycleStatus === "inProgress");
+  const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
 
   const item = row.entry.projectedItem?.item;
@@ -769,10 +777,10 @@ export function LiveWorkEntryTimelineRow({
             renderWorkEntryLabel(label, row.entry, ctx.workspaceRoot)
           )
         }
-        iconName={workEntryIconName(row.entry, m)}
+        iconName={iconName}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
-        active={row.active}
+        active={active}
       />
     </button>
   );

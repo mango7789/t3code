@@ -787,6 +787,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   margin-inline-start: var(--live-activity-focus-width);
 }
 
+@utility live-command-sweep {
+  & > .live-activity-focus,
+  & > .live-activity-focus > .live-activity-focus-counter {
+    animation-timing-function: linear;
+    animation-duration: 1.8s;
+  }
+}
+
 /* The tool highlight travels from one band before the label to its right edge.
    Move the mask over stationary text so Chromium never repaints a moving background. */
 @utility live-tool-shine {

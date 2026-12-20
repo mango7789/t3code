@@ -697,7 +697,10 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   return (
     <NodeViewWrapper
       as="span"
-      className={CHIP_NODE_SELECTION_CLASS_NAME}
+      className={cn(
+        CHIP_NODE_SELECTION_CLASS_NAME,
+        citation.comment && "my-0.5 w-[calc(100%-0.45em)] align-top",
+      )}
       contentEditable={false}
       spellCheck={false}
       data-composer-citation-chip="true"
