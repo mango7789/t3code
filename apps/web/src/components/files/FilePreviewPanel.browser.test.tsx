@@ -279,6 +279,44 @@ function deepActiveElement() {
 }
 
 describe("source file focus", () => {
+  it.each(["src/find.ts", "/outside/find.ts"])(
+    "refreshes an open Find field from the new selection in %s",
+    async (relativePath) => {
+      using _settings = setup();
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await getSyntaxHighlighterPromise("typescript");
+      const contents = "\n\n\nconst server = 1;\nconst client = 2;\n";
+      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      await using screen = await render(
+        <div className="flex h-96 w-96 flex-col">{filePreview(relativePath)}</div>,
+      );
+      const word = (name: string) => {
+        const root = screen.container.querySelector("diffs-container")?.shadowRoot;
+        return Array.from(root?.querySelectorAll("[data-line] span") ?? []).find(
+          (token) => token.textContent?.trim() === name,
+        );
+      };
+      await vi.waitFor(() => expect(word("server")).toBeDefined());
+      await userEvent.dblClick(word("server")!);
+      await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+      const input = deepActiveElement() as HTMLInputElement;
+      expect(input.value).toBe("server");
+      await userEvent.dblClick(word("client")!);
+      await userEvent.keyboard("{Control>}f{/Control}");
+      expect(deepActiveElement()).toBe(input);
+      expect(input.value).toBe("client");
+      await vi.waitFor(() =>
+        expect(Array.from(CSS.highlights.get("diffs-search-current") ?? [], String)).toEqual([
+          "client",
+        ]),
+      );
+      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
+    },
+  );
+
   it.each(["src/example.ts", "/outside/example.ts"])(
     "folds nested blocks and reveals original lines in %s",
     async (relativePath) => {
@@ -331,6 +369,11 @@ describe("source file focus", () => {
       expect(row(12)).toBeNull();
       await screen.rerender(view(401));
       await vi.waitFor(() => expect(row(401)?.textContent).toContain("index.add(389)"));
+      if (relativePath.startsWith("/outside/")) {
+        expect(getComputedStyle(row(401)!).backgroundColor).not.toBe(
+          getComputedStyle(row(402)!).backgroundColor,
+        );
+      }
       expect(state.writeFile).not.toHaveBeenCalled();
       if (relativePath.startsWith("src/")) {
         await userEvent.click(row(401)!);
@@ -430,6 +473,11 @@ describe("source file focus", () => {
       await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
       await userEvent.keyboard("401{Enter}");
       await vi.waitFor(() => expect(row(401)?.hasAttribute("data-jump-line")).toBe(true));
+      if (relativePath.startsWith("/outside/")) {
+        expect(getComputedStyle(row(401)!).backgroundColor).not.toBe(
+          getComputedStyle(row(402)!).backgroundColor,
+        );
+      }
       await vi.waitFor(() => expect(sticky()?.textContent).toContain("buildIndex"));
       await vi.waitFor(() => {
         const tokens = sticky()!.querySelectorAll<HTMLElement>("span[style]");

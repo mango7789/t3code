@@ -3070,7 +3070,7 @@ address {
   [data-right-panel-tabbar] > :has(> [data-panel-layout-controls]) {
     gap: 0;
   }
-  [data-right-panel-tabbar] button:not([data-right-panel-tab-list] button) {
+  [data-right-panel-tabbar] button:not([data-right-panel-tab-list] button, [data-active-tab]) {
     max-width: 22px;
   }
 }
@@ -3078,7 +3078,6 @@ address {
 @container panel-tabs (width < 23rem) {
   [data-right-panel-tab-list] [data-active-tab] {
     gap: 0;
-    max-width: 66px;
     padding-inline: 2px;
   }
 }

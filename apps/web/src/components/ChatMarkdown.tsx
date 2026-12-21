@@ -219,6 +219,7 @@ import {
 import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
+import { FoldableCode } from "./chat/FoldableCode";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
 import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
@@ -1337,6 +1338,7 @@ function useChatMarkdownState(
   };
 
   const componentState = {
+    assistantMessage: extensions?.assistantMessage,
     userMessage: extensions?.userMessage,
     allowSshHome: allowSshHome && !agentSshHost,
     agentDirectories,
@@ -2261,6 +2263,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       resolvedTheme,
       diffThemeName,
       expandMedia,
+      assistantMessage,
       isStreaming,
       onRunShellCommand,
       previewMarkdownFences,
@@ -2273,7 +2276,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
 
     const language = extractFenceLanguage(codeBlock.className);
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
-    const highlightedCode = (
+    const source = (
       <RenderErrorBoundary
         resetKeys={[codeBlock.code, language, diffThemeName, isStreaming]}
         fallback={<pre {...props}>{children}</pre>}
@@ -2294,6 +2297,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         </Suspense>
       </RenderErrorBoundary>
     );
+    const highlightedCode = assistantMessage ? <FoldableCode>{source}</FoldableCode> : source;
     if (language === "mermaid") {
       return (
         <MarkdownMermaidCodeBlock

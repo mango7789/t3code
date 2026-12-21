@@ -203,6 +203,15 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
     if (!container || disabled) return;
     const clear = () => setActiveSelection(null);
     const update = () => {
+      // Find lives in the editor's shadow root, or beside the file in read-only previews.
+      const focused = container.ownerDocument.activeElement;
+      if (
+        focused?.matches("[data-search-panel]") ||
+        focused?.shadowRoot?.activeElement?.matches("[data-search-panel]")
+      ) {
+        clear();
+        return;
+      }
       const next = readSelection();
       setActiveSelection(next ? { container, resetKey, value: next } : null);
     };

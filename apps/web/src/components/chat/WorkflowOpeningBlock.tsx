@@ -16,21 +16,16 @@ import type {
   ServerProvider,
 } from "@t3tools/contracts";
 import { ChevronRightIcon, WorkflowIcon } from "lucide-react";
-import { useState } from "react";
 
 import { cn } from "../../lib/utils";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import ChatMarkdown from "../ChatMarkdown";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
-import { Button } from "../ui/button";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { WorkflowMemberElapsed } from "./AgentElapsed";
-import { findRevealRef } from "./markdownFindContext";
-import { useTallEnoughToFold } from "./useTallEnoughToFold";
+import { FoldableCode } from "./FoldableCode";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
-
-const FOLDED_SCRIPT_MASK = "linear-gradient(to bottom, black calc(100% - 1.75rem), transparent)";
 
 function scriptMarkdown(script: string) {
   const longestRun = Math.max(2, ...(script.match(/`+/g) ?? []).map((run) => run.length));
@@ -104,7 +99,11 @@ export function WorkflowOpeningBlock(props: {
       {opening.group && opening.group.unphasedMembers.length > 0 ? (
         <ul className="m-0 list-none p-0">{opening.group.unphasedMembers.map(memberRow)}</ul>
       ) : null}
-      <WorkflowScript script={opening.script} />
+      <div data-thread-find-text="true">
+        <FoldableCode expandLabel={gt`Show full script`}>
+          <ChatMarkdown text={scriptMarkdown(opening.script)} cwd={undefined} />
+        </FoldableCode>
+      </div>
     </section>
   );
 }
@@ -207,46 +206,5 @@ function WorkflowMemberRow(props: {
         </ThreadHoverCardPopup>
       </Tooltip>
     </li>
-  );
-}
-
-function WorkflowScript(props: { readonly script: string }) {
-  const gt = useGT();
-  const [expanded, setExpanded] = useState(false);
-  const revealRef = findRevealRef(() => setExpanded(true));
-  const { ref: contentRef, tallEnough: canFold } = useTallEnoughToFold();
-  const folded = canFold && !expanded;
-  return (
-    <div>
-      <div
-        ref={revealRef}
-        className={cn("relative", folded && "max-h-44 overflow-hidden")}
-        data-thread-find-text="true"
-        data-thread-find-fold={folded ? "" : undefined}
-        style={
-          folded
-            ? { WebkitMaskImage: FOLDED_SCRIPT_MASK, maskImage: FOLDED_SCRIPT_MASK }
-            : undefined
-        }
-      >
-        <div ref={contentRef}>
-          <ChatMarkdown text={scriptMarkdown(props.script)} cwd={undefined} />
-        </div>
-      </div>
-      {canFold ? (
-        <div className="-ms-1">
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost-muted"
-            aria-expanded={expanded}
-            data-scroll-anchor-ignore
-            onClick={() => setExpanded((value) => !value)}
-          >
-            {expanded ? gt`Show less` : gt`Show full script`}
-          </Button>
-        </div>
-      ) : null}
-    </div>
   );
 }

@@ -55,6 +55,10 @@ const READ_ONLY_SOURCE_UNSAFE_CSS = `${FILE_LINK_REVEAL_UNSAFE_CSS}
 [data-file] {
   transition: none;
 }
+/* Read-only rows paint their own tint underneath the indent guides. */
+[data-line] {
+  background-color: var(--diffs-line-bg);
+}
 `;
 
 export default function ReadOnlySourcePreview(props: {

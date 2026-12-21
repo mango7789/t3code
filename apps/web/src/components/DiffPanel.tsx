@@ -1370,12 +1370,19 @@ export default function DiffPanel({
     }
   };
 
-  // Two pickers leave no room for these in a phone-width panel, where a split view cannot fit anyway.
-  const narrowHeaderHidden =
-    repositorySections.length > 0 ? "@max-[30rem]/diff-header:hidden" : undefined;
   const headerRow = (
     <>
-      <div className="@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]">
+      <div
+        className={cn(
+          "@container/diff-refs flex min-w-0 flex-1 items-center gap-3 [-webkit-app-region:no-drag]",
+          repositorySections.length > 0 ||
+            gitRepositories.length > 0 ||
+            canSelectBranchBase ||
+            headerCommitSha
+            ? "basis-56"
+            : "basis-28",
+        )}
+      >
         {!isGitSelection ? (
           <span className="truncate text-xs font-medium">{selectedScopeLabel}</span>
         ) : (
@@ -1756,22 +1763,20 @@ export default function DiffPanel({
           </div>
         )}
       </div>
+      {codeViewFiles.length > 0 || (isGitSelection && selectedGitSource?.files?.length) ? (
+        <DiffStatLabel
+          additions={diffLineStat.additions}
+          deletions={diffLineStat.deletions}
+          className="text-2xs"
+          layout="inline"
+        />
+      ) : null}
       <div
         className={cn(
-          "flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]",
+          "ml-auto flex max-w-full flex-wrap items-center justify-end gap-1 [-webkit-app-region:no-drag]",
           headerCommitSha !== null && "gap-0",
         )}
       >
-        {codeViewFiles.length > 0 || (isGitSelection && selectedGitSource?.files?.length) ? (
-          <span className={cn("contents", narrowHeaderHidden)}>
-            <DiffStatLabel
-              additions={diffLineStat.additions}
-              deletions={diffLineStat.deletions}
-              className="mr-1 text-2xs"
-              layout="inline"
-            />
-          </span>
-        ) : null}
         {canRefreshGitDiff && (
           <SharedTooltipTrigger
             render={
@@ -1808,27 +1813,25 @@ export default function DiffPanel({
             )}
           </SharedTooltipTrigger>
         )}
-        <span className={cn("contents", narrowHeaderHidden)}>
-          <ToggleGroup
-            aria-label={gt`Diff layout`}
-            className="shrink-0"
-            variant="segmented"
-            value={[diffLayout]}
-            onValueChange={(value) => {
-              const next = value[0];
-              if (next === "stacked" || next === "split") {
-                updateClientSettings({ diffLayout: next });
-              }
-            }}
-          >
-            <Toggle aria-label={gt`Stacked diff view`} value="stacked">
-              <Rows3Icon className="size-3.5" />
-            </Toggle>
-            <Toggle aria-label={gt`Split diff view`} value="split">
-              <Columns2Icon className="size-3.5" />
-            </Toggle>
-          </ToggleGroup>
-        </span>
+        <ToggleGroup
+          aria-label={gt`Diff layout`}
+          className="shrink-0"
+          variant="segmented"
+          value={[diffLayout]}
+          onValueChange={(value) => {
+            const next = value[0];
+            if (next === "stacked" || next === "split") {
+              updateClientSettings({ diffLayout: next });
+            }
+          }}
+        >
+          <Toggle aria-label={gt`Stacked diff view`} value="stacked">
+            <Rows3Icon className="size-3.5" />
+          </Toggle>
+          <Toggle aria-label={gt`Split diff view`} value="split">
+            <Columns2Icon className="size-3.5" />
+          </Toggle>
+        </ToggleGroup>
         <SharedTooltipTrigger
           render={
             <Toggle

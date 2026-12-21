@@ -616,6 +616,30 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
 }
 
 export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
+:host {
+  --diffs-bg-search-match-override: light-dark(#0069cc1a, #27678280);
+  --diffs-bg-search-match-current-override: light-dark(#0069cc40, #276782d9);
+  --diffs-fg-search-match-override: currentColor;
+}
+::highlight(diffs-search-current) {
+  text-decoration: underline light-dark(#0069cc, #64bce2) 2px;
+}
+
+@container search-panel (310px <= width < 400px) {
+  [data-editor-widget] {
+    --diffs-search-panel-padding: 4px;
+    max-width: calc(100% - 24px);
+  }
+  [data-search-grid][data-mode="find"] {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "find matches nav";
+  }
+  [data-search-grid][data-mode="find"][data-can-replace] {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "toggle find matches nav";
+  }
+}
+
 [data-diffs-header],
 [data-diff],
 [data-file],

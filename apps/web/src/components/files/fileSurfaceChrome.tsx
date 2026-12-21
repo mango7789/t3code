@@ -142,6 +142,13 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
   ::highlight(t3-bracket-0) { color: var(--t3-bracket-0); }
   ::highlight(t3-bracket-1) { color: var(--t3-bracket-1); }
   ::highlight(t3-bracket-2) { color: var(--t3-bracket-2); }
+  [data-line]:is([data-jump-line], [${FILE_LINK_REVEAL_ATTRIBUTE}]) {
+    background-clip: content-box;
+  }
+  [data-line]:is([data-jump-line], [${FILE_LINK_REVEAL_ATTRIBUTE}])::after {
+    padding-inline: inherit;
+    background-clip: content-box;
+  }
   [data-jump-line] { --diffs-line-bg: color-mix(in srgb, var(--diffs-bg) 82%, #408ad6); }
   [data-folded] {
     --diffs-line-bg: color-mix(in srgb, var(--diffs-bg) 92%, #408ad6);

@@ -1223,7 +1223,9 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 max-w-40 @max-md/panel-tabs:max-w-32 @max-xs/panel-tabs:max-w-24 @max-3xs/panel-tabs:max-w-22 shrink-0 items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 min-w-[min(4.5rem,100%)] max-w-[min(13rem,100%)] items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
+        props.active && "min-w-[min(6rem,100%)]",
+        props.badge && "min-w-[min(7rem,100%)]",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
         props.selected &&
@@ -1336,24 +1338,27 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     },
   }));
 
-  const updateTabScrollState = (viewport: HTMLDivElement, availableWidth: number) => {
-    // The arrows take up space in the strip only while the tabs overflow.
-    const hasOverflow = viewport.scrollWidth - availableWidth > TAB_SCROLL_EDGE_TOLERANCE;
-    const canScrollLeft = hasOverflow && viewport.scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
-    const canScrollRight =
-      hasOverflow &&
-      viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - TAB_SCROLL_EDGE_TOLERANCE;
-    setTabScrollState((current) => {
-      if (
-        current.hasOverflow === hasOverflow &&
-        current.canScrollLeft === canScrollLeft &&
-        current.canScrollRight === canScrollRight
-      ) {
-        return current;
-      }
-      return { hasOverflow, canScrollLeft, canScrollRight };
-    });
-  };
+  const updateTabScrollState = useStableCallback(
+    (viewport: HTMLDivElement, availableWidth: number) => {
+      // The arrows take up space in the strip only while the tabs overflow.
+      const hasOverflow = viewport.scrollWidth - availableWidth > TAB_SCROLL_EDGE_TOLERANCE;
+      const canScrollLeft = hasOverflow && viewport.scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
+      const canScrollRight =
+        hasOverflow &&
+        viewport.scrollLeft + viewport.clientWidth <
+          viewport.scrollWidth - TAB_SCROLL_EDGE_TOLERANCE;
+      setTabScrollState((current) => {
+        if (
+          current.hasOverflow === hasOverflow &&
+          current.canScrollLeft === canScrollLeft &&
+          current.canScrollRight === canScrollRight
+        ) {
+          return current;
+        }
+        return { hasOverflow, canScrollLeft, canScrollRight };
+      });
+    },
+  );
 
   const scrollTabs = (direction: -1 | 1) => {
     const viewport = tabScrollViewport(tabListRef.current);
@@ -1682,13 +1687,23 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     },
   );
 
-  // A newly active tab, or tabs that start overflowing, can sit outside the scrolled strip.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the active tab DOM node into view after it changes or the tab strip starts overflowing
-  useEffect(() => {
-    if (!props.activeSurfaceId || !tabScrollState.hasOverflow) return;
-    const activeTab = tabListRef.current?.querySelector<HTMLElement>("[data-active-tab='true']");
-    activeTab?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [props.activeSurfaceId, tabScrollState.hasOverflow]);
+  // Flex tabs can start overflowing without resizing their viewport or its content box.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measure the new scroll extent after tabs are added or removed
+  useLayoutEffect(() => {
+    const list = tabListRef.current;
+    const viewport = tabScrollViewport(list);
+    if (!viewport || !list?.parentElement) return;
+    updateTabScrollState(viewport, list.parentElement.clientWidth);
+    if (
+      visibleTabs.length === 0 ||
+      !props.activeSurfaceId ||
+      viewport.scrollWidth <= viewport.clientWidth
+    )
+      return;
+    list
+      .querySelector<HTMLElement>("[data-active-tab='true']")
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [props.activeSurfaceId, visibleTabs.length, updateTabScrollState]);
 
   const attachTabStrip = (strip: HTMLDivElement | null) => {
     const list = strip?.querySelector<HTMLDivElement>("[data-right-panel-tab-list]");
@@ -1712,20 +1727,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       update();
     };
 
-    const content = viewport.firstElementChild;
     let previousWidth = viewport.clientWidth;
-    const stopObserving = observeResize(
-      content ? [strip, viewport, content] : [strip, viewport],
-      () => {
-        if (viewport.clientWidth < previousWidth) {
-          list
-            .querySelector<HTMLElement>("[data-active-tab='true']")
-            ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-        }
-        previousWidth = viewport.clientWidth;
-        update();
-      },
-    );
+    const stopObserving = observeResize([strip, viewport], () => {
+      if (viewport.clientWidth !== previousWidth) {
+        list
+          .querySelector<HTMLElement>("[data-active-tab='true']")
+          ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      previousWidth = viewport.clientWidth;
+      update();
+    });
     viewport.addEventListener("scroll", update, { passive: true });
     viewport.addEventListener("wheel", handleWheel, { passive: false });
     update();
@@ -1813,19 +1824,25 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           </div>
         ) : null}
         {showDiffTab ? (
-          <button
-            type="button"
-            aria-pressed={focusedSurface?.kind === "diff"}
-            data-active-tab={focusedSurface?.kind === "diff"}
-            className={cn(
-              "relative flex h-6 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-xs @max-sm/panel-tabs:px-0.5 [-webkit-app-region:no-drag]",
-              focusedSurface?.kind === "diff" ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
-            )}
-            onClick={() => (diffTab ? props.onActivate(diffTab) : props.onAddDiff())}
+          <SharedTooltipTrigger
+            label={gt`Diff`}
+            side="bottom"
+            render={
+              <button
+                type="button"
+                aria-pressed={focusedSurface?.kind === "diff"}
+                data-active-tab={focusedSurface?.kind === "diff"}
+                className={cn(
+                  "relative flex h-6 w-7 shrink-0 cursor-pointer items-center justify-center rounded-md [-webkit-app-region:no-drag]",
+                  focusedSurface?.kind === "diff" ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
+                )}
+                onClick={() => (diffTab ? props.onActivate(diffTab) : props.onAddDiff())}
+              />
+            }
           >
-            <FileDiff className="size-3.5" />
-            <span className="@max-sm/panel-tabs:sr-only">{gt`Diff`}</span>
-          </button>
+            <FileDiff className="size-4 shrink-0" />
+            <span className="sr-only">{gt`Diff`}</span>
+          </SharedTooltipTrigger>
         ) : null}
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-initial items-center gap-1">
           <ScrollArea
@@ -1843,7 +1860,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               clearSelection();
             }}
           >
-            <div className="flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
+            <div className="flex h-full w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
               <SortableTabList
                 key={props.selectionScope}
                 surfaces={visibleTabs}
@@ -1904,7 +1921,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           </ScrollArea>
           {tabScrollState.hasOverflow ? (
             <div
-              className="hidden shrink-0 items-center gap-0.5 @md/panel-tabs:flex [-webkit-app-region:no-drag]"
+              className="hidden shrink-0 items-center gap-0.5 @min-[32rem]/panel-tabs:flex [-webkit-app-region:no-drag]"
               role="group"
               aria-label={gt`Scroll panel tabs`}
             >
@@ -2056,7 +2073,14 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </Menu>
           ) : null}
           {visibleTabs.length > 1 && focusedSurface ? (
-            <div className="ml-1 flex items-center border-l border-border pl-1 @max-md/panel-tabs:ml-0 @max-md/panel-tabs:pl-0">
+            <div
+              className={cn(
+                "ml-1 flex items-center border-l border-border pl-1 @max-md/panel-tabs:ml-0 @max-md/panel-tabs:pl-0",
+                groups.length > 2 || props.layoutControls
+                  ? "@max-[20rem]/panel-tabs:hidden"
+                  : "@max-[14rem]/panel-tabs:hidden",
+              )}
+            >
               {visibleTabs.includes(focusedSurface) ? (
                 <SharedTooltipTrigger
                   label={gt`Close others`}

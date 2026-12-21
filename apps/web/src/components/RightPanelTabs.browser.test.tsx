@@ -311,6 +311,30 @@ it("switches groups without including hidden tabs in bulk close", async () => {
   await vi.waitFor(() => expect(onCloseSelectedSurfaces).toHaveBeenCalledWith([FILE_SURFACE]));
 });
 
+it("shrinks tabs before scrolling and updates overflow at a fixed panel width", async () => {
+  const files = Array.from({ length: 12 }, (_, i): RightPanelSurface => ({
+    ...FILE_SURFACE,
+    id: `file:SourceFilePreview${i}.ts`,
+    relativePath: `SourceFilePreview${i}.ts`,
+  }));
+  const view = (count: number) => (
+    <div style={{ width: 640 }}>
+      {panel(files[0]!, [DIFF_SURFACE, ...files.slice(0, count)], { mode: "sheet" })}
+    </div>
+  );
+  await using screen = await render(view(3));
+  const viewport = screen.container.querySelector(
+    "[data-right-panel-tab-list] [data-slot=scroll-area-viewport]",
+  )!;
+  const arrows = () => screen.container.querySelector('[aria-label="Scroll panel tabs"]');
+  expect(arrows()).toBeNull();
+  expect(viewport.scrollWidth).toBe(viewport.clientWidth);
+  await screen.rerender(view(12));
+  await vi.waitFor(() => expect(arrows()).toBeTruthy());
+  await screen.rerender(view(3));
+  await vi.waitFor(() => expect(arrows()).toBeNull());
+});
+
 it("closes others or all in one click without dropping Diff or hidden groups", async () => {
   const other = { ...FILE_SURFACE, id: "file:extra.ts", relativePath: "extra.ts" } as const;
   const onCloseSelectedSurfaces = vi.fn();

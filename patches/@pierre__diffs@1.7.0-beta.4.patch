@@ -1,5 +1,5 @@
 diff --git a/dist/components/CodeView.js b/dist/components/CodeView.js
-index 0b14f54..9747bf8 100644
+index 0b14f54..257f7e2 100644
 --- a/dist/components/CodeView.js
 +++ b/dist/components/CodeView.js
 @@ -667,7 +667,7 @@ var CodeView = class CodeView {
@@ -20,6 +20,16 @@ index 0b14f54..9747bf8 100644
  	}
  	getSearchTopInset() {
  		const { root, searchPanel } = this;
+@@ -2471,7 +2471,8 @@ var CodeView = class CodeView {
+ 		if (shortcut != null && this.options.searchOptions?.disableShortcuts !== true) {
+ 			event.preventDefault();
+ 			event.stopPropagation();
+-			this.openSearch();
++			const selection = this.searchPanel != null && !this.isSearchPanelFocused() ? this.getSearchQueryFromScope() : "";
++			this.openSearch({ query: selection || void 0 });
+ 		}
+ 	};
+ 	hasLayout() {
 diff --git a/dist/components/VirtualizedFile.d.ts b/dist/components/VirtualizedFile.d.ts
 index 2f3e1a6..f0f1399 100644
 --- a/dist/components/VirtualizedFile.d.ts
@@ -177,8 +187,33 @@ index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ddb71ccb45915f5011ca0eed5aa2d09e
  	}
  	customElements.define(DIFFS_TAG_NAME, FileDiffContainer);
  }
+diff --git a/dist/editor/command.js b/dist/editor/command.js
+index 6f7294d..de2f0df 100644
+--- a/dist/editor/command.js
++++ b/dist/editor/command.js
+@@ -30,6 +30,7 @@ const compiledDefaultKeymap = getCompiledEditorKeymap([
+ 	{
+ 		platform: "mac",
+ 		bindings: {
++			"ctrl+f": "openSearchPanel",
+ 			"ctrl+k": "deleteHardLineForward",
+ 			"ctrl+alt+p": "moveLineUp",
+ 			"ctrl+alt+n": "moveLineDown",
+@@ -118,9 +119,10 @@ function resolveEditorCommandFromKeyboardEvent(event, keymap, isMac = isMacLike(
+ 	return bindings?.get(eventKey) ?? (codeKey === void 0 ? void 0 : bindings?.get(codeKey));
+ }
+ function resolveSearchShortcut(event, isMac = isMacLike()) {
++	const find = !event.shiftKey && (event.key.toLowerCase() === "f" || event.code === "KeyF");
++	if (isMac && find && event.ctrlKey && !event.metaKey && !event.altKey) return "find";
+ 	if (!isPrimaryModifier(event, isMac)) return;
+-	const normalizedKey = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+-	if (!event.shiftKey && (normalizedKey === "f" || event.code === "KeyF")) return event.altKey ? "replace" : "find";
++	if (find) return event.altKey ? "replace" : "find";
+ 	return resolveFindAgainShortcut(event, isMac);
+ }
+ function resolveFindAgainShortcut(event, isMac = isMacLike()) {
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c2803..c4fa927 100644
+index b4c2803..c595121 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
 @@ -95,6 +95,8 @@ var Editor = class {
@@ -463,7 +498,17 @@ index b4c2803..c4fa927 100644
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -3370,6 +3473,7 @@ var Editor = class {
+@@ -3258,6 +3361,9 @@ var Editor = class {
+ 	}
+ 	#openSearchPanel(mode) {
+ 		if (this.#searchPanel !== void 0) {
++			const doc = this.#editSession?.document;
++			const query = doc && getSearchQueryFromSelection(doc, this.#selections?.at(-1));
++			if (query) this.#searchPanel.setQuery(query);
+ 			this.#searchPanel.setMode(mode);
+ 			return;
+ 		}
+@@ -3370,6 +3476,7 @@ var Editor = class {
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();
