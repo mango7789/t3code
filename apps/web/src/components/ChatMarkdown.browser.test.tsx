@@ -446,14 +446,14 @@ it("finds a paragraph whose last word is a rendered formula, not an earlier head
   await act(() => readAloudWords.emit({ start: hat, end: hat + 1 }));
   const tinted = (level: string) =>
     [...document.querySelectorAll(`[data-read-aloud="${level}"]`)].map((element) =>
-      element.querySelector("svg")?.getAttribute("aria-label"),
+      element.getAttribute("data-markdown-copy"),
     );
-  expect(tinted("word")).toEqual(["\\hat{y}_i"]);
+  expect(tinted("word")).toEqual(["\\(\\hat{y}_i\\)"]);
   expect(tinted("block")).toHaveLength(3);
   expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])]).toEqual([]);
-  const svgs = [...document.querySelectorAll("svg")];
+  const formulas = [...document.querySelectorAll("[data-markdown-math]")];
   for (const painted of CSS.highlights.get("t3-read-aloud-block") ?? [])
-    expect(svgs.some((svg) => (painted as Range).intersectsNode(svg))).toBe(false);
+    expect(formulas.some((formula) => (painted as Range).intersectsNode(formula))).toBe(false);
   readAloudController.stop();
   await reading;
   expect(document.querySelector("[data-read-aloud]")).toBeNull();

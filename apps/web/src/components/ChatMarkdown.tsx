@@ -1508,7 +1508,27 @@ function MarkdownCode({
   );
 }
 
+const MarkdownMath = React.lazy(() => import("./chat/MarkdownMath"));
+
 const CHAT_MARKDOWN_COMPONENTS = {
+  span: function MarkdownSpan({ node, children, ...props }) {
+    const mode = node?.properties.dataMarkdownMath;
+    const svg = node?.children[0];
+    const tex = svg?.type === "element" && svg.tagName === "svg" && svg.properties.ariaLabel;
+    if (!mode || typeof tex !== "string" || !tex) return <span {...props}>{children}</span>;
+    return (
+      <span {...props}>
+        <RenderErrorBoundary fallback={children} resetKeys={[tex, mode]}>
+          <Suspense fallback={children}>
+            <MarkdownMath tex={tex} display={mode === "display"}>
+              {children}
+            </MarkdownMath>
+          </Suspense>
+        </RenderErrorBoundary>
+      </span>
+    );
+  },
+
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
   h3: markdownHeadingRenderer(3),
@@ -2492,6 +2512,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     variant: String(headingLevelOffset),
     isIsland: (node) => {
       switch (node.tagName) {
+        case "span":
+          return node.properties.dataMarkdownMath !== undefined;
         case "a":
         case "img":
         case "pre":

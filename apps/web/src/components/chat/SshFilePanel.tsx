@@ -8,7 +8,8 @@ import { useTheme } from "~/hooks/useTheme";
 import { MaterialEntryIcon } from "../files/MaterialEntryIcon";
 import { useGT, useMessages } from "gt-react";
 import { showPathMenu } from "~/fileContextMenu";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { MenuItem } from "../ui/menu";
+import { FolderMenu, FolderMenuEntry } from "../files/FolderMenu";
 import {
   ArrowUpIcon,
   CheckIcon,
@@ -41,11 +42,7 @@ import {
 import { useIsClientHostEnvironment } from "../../state/clientHostEnvironment";
 import { useEnvironmentScope } from "../../state/session";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import {
-  FILE_CRUMB_TRIGGER_CLASS,
-  FILE_SURFACE_SUBHEADER_CLASS,
-  FileSurfaceAction,
-} from "../files/fileSurfaceChrome";
+import { FILE_SURFACE_SUBHEADER_CLASS, FileSurfaceAction } from "../files/fileSurfaceChrome";
 import ReadOnlySourcePreview from "../files/ReadOnlySourcePreview";
 import { useFileLineReveal } from "../files/useFileLineReveal";
 import { previewPositionKey } from "../files/previewPosition";
@@ -84,6 +81,19 @@ type TreeState = {
 // The active panel unmounts when a file opens. Keep its tree only while the source tab exists.
 const trees = new WeakMap<RightPanelSurface, TreeState>();
 
+function visibleEntries(listing: Listing, showHidden: boolean, current: string) {
+  const prefix = listing.path.replace(/\/$/u, "") + "/";
+  const entries = showHidden
+    ? listing.entries
+    : listing.entries.filter(
+        (entry) =>
+          !entry.name.startsWith(".") ||
+          current === prefix + entry.name ||
+          current.startsWith(prefix + entry.name + "/"),
+      );
+  return { prefix, entries };
+}
+
 function SshEntries(props: {
   listing: Listing;
   tree: TreeState;
@@ -95,15 +105,7 @@ function SshEntries(props: {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
   const { listing, tree, current, loading, onFile, onFolder } = props;
-  const prefix = listing.path.replace(/\/$/u, "") + "/";
-  const entries = tree.showHidden
-    ? listing.entries
-    : listing.entries.filter(
-        (entry) =>
-          !entry.name.startsWith(".") ||
-          current === prefix + entry.name ||
-          current.startsWith(prefix + entry.name + "/"),
-      );
+  const { prefix, entries } = visibleEntries(listing, tree.showHidden, current);
   return (
     <>
       {!entries.length && !listing.more ? (
@@ -193,82 +195,82 @@ function collapseBranch(tree: TreeState, path: string) {
   return { ...tree, expanded };
 }
 
-function SshFolderCrumb(props: {
+function SshFolderMenuContent(props: {
   path: string;
-  label: string;
   current: string;
-  disabled: boolean;
   showHidden: boolean;
   load: (path: string, page: number) => Promise<Listing | null>;
   onFile: (path: string) => void;
 }) {
   const gt = useGT();
-  const [tree, setTree] = useState<TreeState | null>(null);
-  const [pending, setPending] = useState(false);
-  const request = useRef(0);
-  const close = () => {
-    request.current++;
-    setTree(null);
-  };
-  const browse = async (path: string, page?: number) => {
-    if (tree?.expanded.has(path) && page === undefined) {
-      setTree(collapseBranch(tree, path));
-      return;
-    }
-    const id = ++request.current;
-    setPending(true);
-    const listing = await props.load(path, page ?? 0);
-    if (id !== request.current) return;
-    setPending(false);
-    if (tree && listing && path !== props.path) {
-      setTree({ ...tree, expanded: new Map(tree.expanded).set(path, listing) });
-    } else {
-      setTree({ folder: listing, expanded: new Map(), showHidden: props.showHidden });
-    }
+  const { resolvedTheme } = useTheme();
+  const [listing, setListing] = useState<Listing | null>();
+  const [page, setPage] = useState(0);
+  const load = useStableCallback(props.load);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Each open submenu owns its SSH request; ignore replies after closing or paging.
+  useEffect(() => {
+    if (listing !== undefined) return;
+    let active = true;
+    void load(props.path, page).then((result) => {
+      if (active) setListing(result);
+    });
+    return () => {
+      active = false;
+    };
+  }, [load, props.path, page, listing]);
+
+  if (listing === undefined)
+    return <MenuItem density="compact" disabled>{gt`Loading folder…`}</MenuItem>;
+  if (!listing)
+    return (
+      <MenuItem
+        density="compact"
+        closeOnClick={false}
+        onClick={() => setListing(undefined)}
+      >{gt`Retry loading folder`}</MenuItem>
+    );
+
+  const { prefix, entries } = visibleEntries(listing, props.showHidden, props.current);
+  const goToPage = (next: number) => {
+    setListing(undefined);
+    setPage(next);
   };
   return (
-    <Popover
-      open={tree !== null}
-      onOpenChange={(open) => {
-        if (!open) return close();
-        setTree({ folder: null, expanded: new Map(), showHidden: props.showHidden });
-        void browse(props.path, 0);
-      }}
-    >
-      <PopoverTrigger
-        disabled={props.disabled}
-        aria-label={gt`Browse ${{ folder: props.label }}`}
-        render={<button type="button" className={FILE_CRUMB_TRIGGER_CLASS} />}
-      >
-        <span className="max-w-40 truncate">{props.label}</span>
-        <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
-      </PopoverTrigger>
-      <PopoverPopup align="start" width="sm" padding="none">
-        <div className="max-h-72 overflow-auto p-1 text-xs" aria-busy={pending}>
-          {tree?.folder ? (
-            <SshEntries
-              listing={tree.folder}
-              tree={tree}
-              loading={pending}
-              current={props.current}
-              onFolder={(path, page) => void browse(path, page)}
-              onFile={(path) => {
-                close();
-                props.onFile(path);
-              }}
-            />
-          ) : pending ? (
-            <div className="p-2 text-muted-foreground">{gt`Loading folder…`}</div>
-          ) : (
-            <Button
-              variant="ghost"
-              size="xs"
-              onClick={() => void browse(props.path, 0)}
-            >{gt`Retry loading folder`}</Button>
-          )}
-        </div>
-      </PopoverPopup>
-    </Popover>
+    <>
+      {page > 0 && (
+        <MenuItem density="compact" closeOnClick={false} onClick={() => goToPage(page - 1)}>
+          <ChevronLeftIcon />
+          {gt`Previous page`}
+        </MenuItem>
+      )}
+      {!entries.length && !listing.more && (
+        <MenuItem density="compact" disabled>
+          {listing.entries.length ? gt`Only hidden files` : gt`This folder is empty.`}
+        </MenuItem>
+      )}
+      {entries.map((entry) => {
+        const path = prefix + entry.name;
+        return (
+          <FolderMenuEntry
+            key={path}
+            path={path}
+            label={entry.name}
+            theme={resolvedTheme}
+            muted={entry.name.startsWith(".")}
+            current={path === props.current}
+            onOpen={props.onFile}
+          >
+            {entry.directory && <SshFolderMenuContent {...props} path={path} />}
+          </FolderMenuEntry>
+        );
+      })}
+      {listing.more && (
+        <MenuItem density="compact" closeOnClick={false} onClick={() => goToPage(page + 1)}>
+          {gt`Next page`}
+          <ChevronRightIcon />
+        </MenuItem>
+      )}
+    </>
   );
 }
 
@@ -499,22 +501,22 @@ export default function SshFilePanel({
                     {part}
                   </SharedTooltipTrigger>
                 ) : (
-                  <SshFolderCrumb
-                    path={target}
-                    label={part}
-                    current={meta.filePath}
-                    disabled={loading}
-                    showHidden={showHidden}
-                    onFile={(file) =>
-                      file === meta.filePath && surface.sshText !== undefined
-                        ? closeTree()
-                        : void open(file)
-                    }
-                    load={async (dir, page) => {
-                      const result = await readEntry(dir, page);
-                      return result?.kind === "directory" ? result : null;
-                    }}
-                  />
+                  <FolderMenu path={target} label={part} disabled={loading}>
+                    <SshFolderMenuContent
+                      path={target}
+                      current={meta.filePath}
+                      showHidden={showHidden}
+                      onFile={(file) =>
+                        file === meta.filePath && surface.sshText !== undefined
+                          ? closeTree()
+                          : void open(file)
+                      }
+                      load={async (dir, page) => {
+                        const result = await readEntry(dir, page);
+                        return result?.kind === "directory" ? result : null;
+                      }}
+                    />
+                  </FolderMenu>
                 )}
               </span>
             );

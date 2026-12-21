@@ -43,7 +43,6 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
   CircleDotIcon,
-  Ellipsis,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -1192,7 +1191,8 @@ function RightPanelTab(
       />
       <span
         className={cn(
-          "ml-0.5 flex shrink-0",
+          "flex shrink-0",
+          !props.badge && "ml-0.5",
           !props.active &&
             "pointer-events-none opacity-0 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
         )}
@@ -1229,7 +1229,7 @@ function RightPanelTab(
       className={cn(
         "cursor-pointer group/tab relative isolate flex h-6 min-w-[min(4.5rem,100%)] max-w-52 items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
         props.active && "min-w-[min(6rem,100%)]",
-        props.badge && "min-w-[min(7rem,100%)]",
+        props.badge && "min-w-[min(7rem,100%)] gap-0",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
         props.active ? ACTIVE_TAB_CLASS : INACTIVE_TAB_CLASS,
         props.selected &&
@@ -2000,32 +2000,29 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         </div>
         <div className="flex flex-1 items-center">
           {props.open !== false && canShowMenu ? (
-            <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
-              {primaryAction ? (
-                <SharedTooltipTrigger
-                  render={
-                    <Button
-                      aria-label={primaryAction.label}
-                      className="shrink-0 [-webkit-app-region:no-drag]"
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      onClick={primaryAction.onClick}
-                    />
-                  }
-                  label={primaryAction.label}
-                  side="bottom"
-                >
-                  <Plus className="size-3.5" />
-                </SharedTooltipTrigger>
-              ) : null}
-              {primaryAction && <div className="flex-1" />}
+            <Menu
+              open={addSurfaceMenuOpen}
+              onOpenChange={(open, details) => {
+                if (open && primaryAction && details.reason === "trigger-press") {
+                  details.cancel();
+                  return;
+                }
+                setAddSurfaceMenuOpen(open);
+              }}
+            >
               <SharedTooltipTrigger
                 render={
                   <MenuTrigger
                     ref={addSurfaceTriggerRef}
+                    onContextMenu={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setAddSurfaceMenuOpen(true);
+                    }}
+                    onClick={primaryAction?.onClick}
                     render={
                       <Button
-                        aria-label={primaryAction ? gt`Tab actions` : gt`Add panel surface`}
+                        aria-label={primaryAction?.label ?? gt`Add panel surface`}
                         className="shrink-0 [-webkit-app-region:no-drag]"
                         size="icon-xs"
                         variant="ghost-muted"
@@ -2034,19 +2031,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                   />
                 }
                 label={
-                  !primaryAction && addSurfaceShortcutLabel
+                  primaryAction?.label ??
+                  (addSurfaceShortcutLabel
                     ? gt`Add panel surface (${{ shortcut: addSurfaceShortcutLabel }})`
-                    : primaryAction
-                      ? gt`Tab actions`
-                      : gt`Add panel surface`
+                    : gt`Add panel surface`)
                 }
                 side="bottom"
                 disabled={addSurfaceMenuOpen}
               >
-                {primaryAction ? <Ellipsis className="size-4" /> : <Plus className="size-3.5" />}
+                <Plus className="size-3.5" />
               </SharedTooltipTrigger>
               <MenuPopup
-                align={primaryAction ? "end" : "start"}
+                align="start"
                 side="bottom"
                 sideOffset={6}
                 onKeyDownCapture={handleAddSurfaceMenuKeyDown}

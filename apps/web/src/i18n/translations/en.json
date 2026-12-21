@@ -7591,7 +7591,6 @@
   "eb2279b8e7b7659f": "Scroll panel tabs",
   "0a4d897ac2f3206b": "Scroll tabs left",
   "325de97987514769": "Scroll tabs right",
-  "3da0fb1ae5079bbb": "Tab actions",
   "f8eb9982a2ef2897": "Open a surface",
   "15c3625e1fb38d6f": "Scroll tabs left",
   "9d797b98df95cd23": "Scroll tabs right",
@@ -11847,13 +11846,6 @@
   "563b351c3bb037ee": "Loading folder…",
   "9d6c1a9ab08746fd": "Retry loading folder",
   "19a5b23d64e76959": "File path",
-  "f51ea2facbb51ec2": [
-    "Back to ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "e5612e9fec20f0c9": "Loading folder…",
   "44bbb4a5e6fbd4bb": "Retry loading folder",
   "1156c17fac334260": "This folder is no longer available.",

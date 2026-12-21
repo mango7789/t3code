@@ -185,7 +185,8 @@ describe("add surface launcher", () => {
     expect(await pressModT()).toBe(true);
     expect(onAddBrowser).toHaveBeenCalledTimes(2);
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    expect(screen.getByRole("button", { name: "Tab actions" }).query()).toBeNull();
+    await userEvent.click(add, { button: "right" });
     await expect.element(page.getByRole("menuitem", { name: /A long tab name/ })).toBeVisible();
     await userEvent.keyboard("{Escape}");
   });
@@ -364,10 +365,14 @@ it("closes only the current group from the tab actions menu, keeping Diff", asyn
       onCloseSelectedSurfaces,
     }),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+  await userEvent.click(screen.getByRole("button", { name: "Open file", exact: true }), {
+    button: "right",
+  });
   await userEvent.click(page.getByRole("menuitem", { name: "Close others", exact: true }));
   expect(onCloseSelectedSurfaces).toHaveBeenLastCalledWith([other]);
-  await userEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+  await userEvent.click(screen.getByRole("button", { name: "Open file", exact: true }), {
+    button: "right",
+  });
   await userEvent.click(page.getByRole("menuitem", { name: "Close all", exact: true }));
   expect(onCloseSelectedSurfaces).toHaveBeenLastCalledWith([FILE_SURFACE, other]);
 });

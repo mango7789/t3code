@@ -69,9 +69,3 @@ export function fileBreadcrumbChildren(
       return collator.compare(left.label, right.label);
     });
 }
-
-export function fileBreadcrumbParent(directoryPath: string): string | null {
-  if (!directoryPath) return null;
-  const separatorIndex = directoryPath.lastIndexOf("/");
-  return separatorIndex === -1 ? "" : directoryPath.slice(0, separatorIndex);
-}

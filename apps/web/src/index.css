@@ -2609,6 +2609,14 @@ code {
   font-size: 1.21em;
 }
 
+.chat-markdown [data-markdown-math] .katex-display {
+  margin: 0.4em 0;
+}
+
+.chat-markdown [data-markdown-math="inline"] .katex {
+  font-size: 1.08em;
+}
+
 /* Formula cells keep their natural width and scroll with the table. */
 .chat-markdown :is(th, td):has([data-markdown-math]) {
   max-width: none;
@@ -3049,8 +3057,8 @@ code {
   outline: none;
 }
 
-/* Custom fork: disable all italic/oblique rendering globally */
-*,
+/* Keep text upright without overriding KaTeX’s mathematical glyph selection. */
+*:not(:where([data-markdown-math] .katex *)),
 *::before,
 *::after,
 em,
