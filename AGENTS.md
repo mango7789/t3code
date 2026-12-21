@@ -52,6 +52,12 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
   - 桌面端打开期间防休眠并保持显示器唤醒；任务运行期间独立开关仅防系统空闲睡眠，不改系统锁屏/屏保偏好（安装后用 `pmset` 核对断言）。
   - **禁止**写真实用户库做测试，**禁止**将真实凭据、本地密钥或个人记录写入仓库或随包附带。
 
+### 项目文件存放规则
+
+- 禁止在桌面或项目目录旁另建文件或文件夹，展示截图时直接引用已有文件。
+- 临时脚本、运行日志、测试数据、草稿和临时截图、录屏统一放在系统 `/tmp` 下，用 `mktemp -d /tmp/t3-XXXXXX` 为任务创建独立目录。任务完成后清理本次创建的临时文件。
+- 发布产物和验收记录放在 `release/<批次>/`，交付截图和录屏放在该批次的 `screenshots/`。展示时直接引用项目内的文件，禁止在项目外另存副本。临时文件和发布产物均不提交到 Git。
+
 ### Mac 本地开发与目录
 
 - **应用与数据目录**：正式版为 `/Applications/T3 Code.app`（保留原 bundle ID 与签名身份）。Mac 统一以真实目录 `~/.t3` 作为唯一数据根目录（不创建兼容软链或额外 `runtime` 层；**运行中禁止移动数据库或浏览器配置**）：
@@ -64,7 +70,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 ### 发布、构建、签名与清理
 
-- **验收与截图**：功能修改完成后统一检查、打包并验签，通过后直接安装并重启本机 T3，再核验运行状态。重启前告知即可，无需逐次确认。用户明确要求暂不安装时例外，推送与上游同步仍需各自授权。差异验收必须看真实会话末尾的原生卡片（含重启中断轮次）；界面改动附改动区域真实渲染截图（注明测试数据或安装版实拍），放入对应发布批次的 `screenshots/` 或仓库外（不堆在 `release/` 顶层、不提交源码），并检查窄窗口与控件对齐。
+- **验收与截图**：功能修改完成后统一检查、打包并验签，通过后直接安装并重启本机 T3，再核验运行状态。重启前告知即可，无需逐次确认。用户明确要求暂不安装时例外，推送与上游同步仍需各自授权。差异验收必须看真实会话末尾的原生卡片（含重启中断轮次）；界面改动附改动区域真实渲染截图（注明测试数据或安装版实拍），按上方项目文件存放规则归档，并检查窄窗口与控件对齐。
 - **仅发布核对**：不合入上游。打包前确认本机未跟踪的 `.env.local` 包含 `.env.example` 四项公开配置（Clerk 发布密钥、JWT 模板、CLI OAuth 客户端 ID、Relay 地址），避免重打包后丢失 T3 Connect；保留现有手机绑定，不重置凭据。
 - **串行检查与打包**：本机检查与打包必须串行，禁止重复启动。先用仓库指定 Node 跑 `vp run check:changed`（设置 `CHECK_CHANGED_CONCURRENCY=1 GOMAXPROCS=3 RAYON_NUM_THREADS=3 VITEST_MAX_WORKERS=2`），通过后切 Node 24 打包（未提交改动加 `-local-<时间>` 后缀；分发 DMG 改用 `pnpm run dist:desktop:dmg:arm64` 并跑 `hdiutil verify`）：
   ```sh
@@ -72,7 +78,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
   export T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true
   export T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH="/Applications/T3 Code.app/Contents/Resources/apple-speech/t3-apple-speech"
   export T3CODE_DESKTOP_OUTPUT_DIR="$PWD/release/$(git rev-parse --short HEAD)"
-  test -x "$T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH" && test ! -e "$T3CODE_DESKTOP_OUTPUT_DIR" && pnpm run dist:desktop:local:arm64
+  test -x "$T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH" && test ! -e "$T3CODE_DESKTOP_OUTPUT_DIR" && TMPDIR=/tmp TMP=/tmp TEMP=/tmp pnpm run dist:desktop:local:arm64
   ```
 - **快速增量构建**：Node 24 下可用 `python3 scripts/swap_local_app.py build "$T3CODE_DESKTOP_OUTPUT_DIR"`（需先建目录；直接组装并签名验签，不生成 ZIP、不退出当前应用）。在构建锁内核对摘要，仅重编变化端（网页/桌面/服务端；测试与场景文件不触发），外壳摘要匹配时优先复用并替换网页资源；保留 `node_modules/.cache/desktop-local.sha256`，禁止跳过检查。
 - **签名、原子交换与回退**：统一使用 `scripts/swap_local_app.py`（配套文档：[定制版同步、打包与重装](https://my.feishu.cn/wiki/NwZIwr5EgijdkAk4RufcnLCAngb)）：
@@ -150,7 +156,7 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Process lifecycle:** Start dev servers, Metro, and builds from your own shell so they exit with your session—never detach with `systemd-run`, `nohup`, `setsid`, or `tmux` unless asked. Stop background tasks with your harness's own stop (`vp` does not forward SIGTERM to child Vite/server processes).
 - **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
 - **Test data:** Always copy in (never symlink) and refresh `statev2.sqlite`, not `state.sqlite`. Bring `secrets` / `settings.json` only if the flow under test needs them.
-- **Extra checkouts:** Put `git worktree add` next to this worktree, not in `/tmp`, and remove it when done.
+- **Extra checkouts:** Keep additional local checkouts under the project’s ignored `.t3/worktrees/` directory and remove them when done.
 
 ## Verifying
 
@@ -186,7 +192,7 @@ Most code changes do not need an internal documentation change. Agents can read 
 
 ## Plans and work artifacts
 
-- Do not commit implementation plans, research notes, or agent scratch files (keep temporary material outside the worktree).
+- Keep temporary plans, research notes, and agent scratch files in a task-specific directory under `/tmp`. Do not commit them.
 - Track active maintainer work in its GitHub issue or project item; external proposals belong in Ideas discussions. A merged PR is the implementation record.
 
 ## Where code lives
