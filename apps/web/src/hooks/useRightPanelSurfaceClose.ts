@@ -37,6 +37,7 @@ import { useStableCallback } from "./useStableCallback";
  */
 export function useRightPanelSurfaceClose(input: {
   readonly threadRef: ScopedThreadRef | null;
+  readonly filesAvailable?: boolean;
   readonly terminalLabelsById: ReadonlyMap<string, string>;
 }) {
   const m = useMessages();
@@ -98,11 +99,7 @@ export function useRightPanelSurfaceClose(input: {
     toClose: readonly RightPanelSurface[],
     closeSurfaces: () => void,
   ) => {
-    const message = agentControlledBrowserCloseConfirmation(
-      toClose,
-      previewState.desktopByTabId,
-      m,
-    );
+    const message = agentControlledBrowserCloseConfirmation(toClose, previewState, m);
     if (!message) {
       closeSurfaces();
       return;
@@ -124,9 +121,17 @@ export function useRightPanelSurfaceClose(input: {
     const closingSurfaces = toClose.filter((surface) => openIds.has(surface.id));
     if (closingSurfaces.length === 0) return;
     // Close the tabs before releasing sessions, which can prune the tabs during reconciliation.
+    const active = closingSurfaces.find((tab) => tab.id === activeSurfaceId);
     store.closeSurfaces(
       threadRef,
       closingSurfaces.map((surface) => surface.id),
+      {
+        filesAvailable: input.filesAvailable === true,
+        browserOpener:
+          active?.kind === "preview" && active.resourceId
+            ? previewState.sessions[active.resourceId]?.openerTabId
+            : undefined,
+      },
     );
     // The active tab's session closes last so reopening restores it first.
     const releaseOrder = closingSurfaces.toSorted(

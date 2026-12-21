@@ -29,6 +29,17 @@ export interface DesktopPreviewOverlay {
   favicon: DesktopPreviewFavicon | null;
 }
 
+export function isAgentBrowserTab(
+  session: PreviewSessionSnapshot | undefined,
+  overlay: DesktopPreviewOverlay | undefined,
+) {
+  return (
+    session?.automationOwner !== undefined ||
+    (session?.runtime === "server" && session.reveal === false) ||
+    overlay?.controller === "agent"
+  );
+}
+
 export interface ThreadPreviewState {
   snapshot: PreviewSessionSnapshot | null;
   sessions: Record<string, PreviewSessionSnapshot>;

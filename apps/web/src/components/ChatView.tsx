@@ -2501,6 +2501,7 @@ export default function ChatView(props: ChatViewProps) {
     closeAllSurfaces: closeAllRightPanelSurfacesStable,
   } = useRightPanelSurfaceClose({
     threadRef: activeThreadRef,
+    filesAvailable: activeProject !== null,
     terminalLabelsById: activeTerminalLabelsById,
   });
   const closeRightPanelSurfaceStable = closeRightPanelSurface;

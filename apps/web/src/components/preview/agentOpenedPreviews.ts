@@ -59,20 +59,24 @@ export function revealServerTabs(
   }
 }
 
-const isHiddenFromPanel = (session: PreviewSessionSnapshot, closingTabIds: ReadonlySet<string>) =>
-  (session.runtime === "server" && session.reveal === false) || closingTabIds.has(session.tabId);
-
-/** The tab the browser shortcut opens: never one an agent keeps in the background or one closing. */
+/** Prefer the user's page, but make an agent's background browser reachable too. */
 export function panelBrowserTabId(
   state: ThreadPreviewState,
   panelTabId: string | null,
 ): string | null {
-  const shown = (session: PreviewSessionSnapshot | undefined) =>
-    session && !isHiddenFromPanel(session, state.closingTabIds) ? session : undefined;
+  const available = (id: string | null) =>
+    id && !state.closingTabIds.has(id) ? state.sessions[id] : undefined;
+  const active = available(state.activeTabId);
+  const selected = available(panelTabId);
+  if (active && active.reveal !== false) return active.tabId;
+  if (selected) return selected.tabId;
+  const tabs = Object.values(state.sessions).filter(
+    (session) => !state.closingTabIds.has(session.tabId),
+  );
   return (
-    shown(state.activeTabId ? state.sessions[state.activeTabId] : undefined)?.tabId ??
-    shown(panelTabId ? state.sessions[panelTabId] : undefined)?.tabId ??
-    Object.values(state.sessions).findLast((session) => shown(session))?.tabId ??
+    tabs.findLast((session) => session.reveal !== false)?.tabId ??
+    active?.tabId ??
+    tabs.at(-1)?.tabId ??
     null
   );
 }
@@ -103,11 +107,8 @@ export function followPreviewSessions(
   useRightPanelStore.getState().reconcileBrowserSurfaces(
     threadRef,
     sessions.map((session) => session.tabId),
-    new Set(
-      sessions
-        .filter((session) => isHiddenFromPanel(session, state.closingTabIds))
-        .map((session) => session.tabId),
-    ),
+    // A background tab belongs in the strip even when it must not float or take focus.
+    state.closingTabIds,
     openerTabIds,
   );
   if (panelTabId && !state.sessions[panelTabId]) {

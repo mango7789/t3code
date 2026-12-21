@@ -158,14 +158,35 @@ describe("add surface launcher", () => {
       panel(BROWSER_SURFACE, undefined, {
         keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
         onAddBrowser,
+        previewSessions: {
+          "tab-1": {
+            threadId: "thread-1",
+            tabId: "tab-1",
+            navStatus: {
+              _tag: "Loading",
+              url: "https://example.com/",
+              title: "A long tab name ".repeat(6),
+            },
+            canGoBack: false,
+            canGoForward: false,
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            runtime: "server",
+            reveal: false,
+          },
+        },
       }),
     );
-    await userEvent.click(screen.getByRole("button", { name: "Open browser", exact: true }));
+    const add = screen.getByRole("button", { name: "Open browser", exact: true });
+    const tab = screen.container.querySelector("[data-active-tab=true]")!;
+    expect(
+      add.element().getBoundingClientRect().left - tab.getBoundingClientRect().right,
+    ).toBeLessThanOrEqual(6);
+    await userEvent.click(add);
     expect(await pressModT()).toBe(true);
     expect(onAddBrowser).toHaveBeenCalledTimes(2);
     await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Add panel surface" }));
-    await expect.element(page.getByRole("menu")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+    await expect.element(page.getByRole("menuitem", { name: /A long tab name/ })).toBeVisible();
     await userEvent.keyboard("{Escape}");
   });
 
@@ -335,7 +356,7 @@ it("shrinks tabs before scrolling and updates overflow at a fixed panel width", 
   await vi.waitFor(() => expect(arrows()).toBeNull());
 });
 
-it("closes others or all in one click without dropping Diff or hidden groups", async () => {
+it("closes only the current group from the tab actions menu, keeping Diff", async () => {
   const other = { ...FILE_SURFACE, id: "file:extra.ts", relativePath: "extra.ts" } as const;
   const onCloseSelectedSurfaces = vi.fn();
   await using screen = await render(
@@ -343,9 +364,11 @@ it("closes others or all in one click without dropping Diff or hidden groups", a
       onCloseSelectedSurfaces,
     }),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Close others", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Close others", exact: true }));
   expect(onCloseSelectedSurfaces).toHaveBeenLastCalledWith([other]);
-  await userEvent.click(screen.getByRole("button", { name: "Close all", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Tab actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Close all", exact: true }));
   expect(onCloseSelectedSurfaces).toHaveBeenLastCalledWith([FILE_SURFACE, other]);
 });
 

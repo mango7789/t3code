@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import { isHostPath } from "@t3tools/shared/path";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import { isElementOfAnyWindow } from "./lib/ownerWindow";
 import { contextMenuSourceOf } from "./contextMenuSource";
@@ -19,6 +19,7 @@ import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
+import { writeTextToClipboard } from "./hooks/useCopyToClipboard";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
@@ -218,7 +219,45 @@ export function useWorkspaceReveal() {
       : null;
 }
 
-export function useFilePreviewReveal(environmentId: EnvironmentId | null, path: string | null) {
+export function showPathMenu(
+  event: ReactMouseEvent<HTMLElement>,
+  target: string,
+  resolve: MessageResolver,
+  options?: {
+    root?: string | undefined;
+    revealLabel?: string | undefined;
+    reveal: () => Promise<void>;
+  },
+) {
+  const api = readLocalApi();
+  if (!api || event.defaultPrevented || !isHostPath(target)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const relative = workspaceRelativeFilePath(target, options?.root);
+  const items: ContextMenuItem<"absolute" | "relative" | "reveal">[] = [
+    { id: "absolute", label: resolve(msg("Copy absolute path")) },
+  ];
+  if (relative !== null) items.push({ id: "relative", label: resolve(msg("Copy relative path")) });
+  if (options?.revealLabel) items.push({ id: "reveal", label: options.revealLabel });
+  const position = { x: event.clientX, y: event.clientY };
+  const source = contextMenuSourceOf(event);
+  void settlePromise(async () => {
+    const action = await api.contextMenu.show(items, position, source);
+    if (action === "reveal") return options?.reveal();
+    const value = action === "absolute" ? target : action === "relative" ? relative : null;
+    if (value) {
+      await writeTextToClipboard(value).catch(() => {
+        toastManager.add({ type: "error", title: resolve(msg("Failed to copy path")) });
+      });
+    }
+  });
+}
+
+export function useFilePreviewReveal(
+  environmentId: EnvironmentId | null,
+  path: string | null,
+  root?: string,
+) {
   const { capabilities, activatePath } = useFileActions(environmentId);
   const resolve = useMessages();
   const label = path && isHostPath(path) ? capabilities.revealLabel : undefined;
@@ -238,57 +277,20 @@ export function useFilePreviewReveal(environmentId: EnvironmentId | null, path: 
       )
     )
       return;
+    const selection = event.currentTarget.ownerDocument.getSelection();
+    if (selection && !selection.isCollapsed) return;
     if (path) onPathContextMenu(event, path, false);
   };
   const onPathContextMenu = (
     event: ReactMouseEvent<HTMLElement>,
     target: string,
     directory: boolean,
-  ) => {
-    const label = capabilities.revealLabel;
-    if (!label || !window.desktopBridge || event.defaultPrevented || !isHostPath(target)) return;
-    const api = readLocalApi();
-    if (!api) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const selection = event.currentTarget.ownerDocument.getSelection();
-    const canCopy = selection !== null && !selection.isCollapsed;
-    const position = { x: event.clientX, y: event.clientY };
-    const source = contextMenuSourceOf(event);
-    void settlePromise(async () => {
-      const action = await api.contextMenu.show(
-        [
-          {
-            id: "cut",
-            editRole: "cut",
-            label: resolve(msg({ context: "Edit menu item" })`Cut`),
-            disabled: true,
-          },
-          {
-            id: "copy",
-            editRole: "copy",
-            label: resolve(msg({ context: "Edit menu item" })`Copy`),
-            disabled: !canCopy,
-          },
-          {
-            id: "paste",
-            editRole: "paste",
-            label: resolve(msg({ context: "Edit menu item" })`Paste`),
-            disabled: true,
-          },
-          {
-            id: "selectAll",
-            editRole: "selectAll",
-            label: resolve(msg({ context: "Edit menu item" })`Select All`),
-          },
-          { id: "reveal-in-folder", label },
-        ],
-        position,
-        source,
-      );
-      if (action === "reveal-in-folder") await activatePath(action, target, directory);
+  ) =>
+    showPathMenu(event, target, resolve, {
+      root,
+      revealLabel: capabilities.revealLabel,
+      reveal: () => activatePath("reveal-in-folder", target, directory),
     });
-  };
   return { label, reveal, onContextMenu, onPathContextMenu };
 }
 

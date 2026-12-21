@@ -43,8 +43,7 @@ import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
   CircleDotIcon,
-  CopyMinus,
-  ListX,
+  Ellipsis,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -76,7 +75,7 @@ import {
 
 import { dispatchCommandPalette, isCommandPaletteMounted } from "~/commandPaletteStore";
 import { isElectron } from "~/env";
-import type { DesktopPreviewOverlay } from "~/previewStateStore";
+import { isAgentBrowserTab, type DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import { isPreviewFileSurface, rightPanelGroup, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
@@ -94,9 +93,11 @@ import { Button } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import {
   Menu,
+  MenuGroup,
+  MenuGroupLabel,
   MenuItem,
   MenuPopup,
-  MenuShortcut,
+  MenuSeparator,
   MenuSub,
   MenuSubPopup,
   MenuSubTrigger,
@@ -354,7 +355,6 @@ function SurfaceMenuItem(props: {
       aria-keyshortcuts={props.shortcut}
     >
       {props.children}
-      <MenuShortcut>{props.shortcut}</MenuShortcut>
     </MenuItem>
   );
   if (props.available || !props.disabledReason) return item;
@@ -1035,6 +1035,7 @@ function RightPanelTab(
     selected: boolean;
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
+    agentBrowser: boolean;
     badge: ReturnType<typeof fileTabBadge>;
     title: string;
     audio: TabAudioState;
@@ -1172,6 +1173,9 @@ function RightPanelTab(
             >
               {title}
             </span>
+            {props.agentBrowser && (
+              <Bot aria-label={gt`Agent browser`} className="size-3.5 shrink-0 text-primary" />
+            )}
             {props.badge && (
               <span
                 data-file-status={props.badge.code}
@@ -1223,7 +1227,7 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 min-w-[min(4.5rem,100%)] max-w-[min(13rem,100%)] items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
+        "cursor-pointer group/tab relative isolate flex h-6 min-w-[min(4.5rem,100%)] max-w-52 items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
         props.active && "min-w-[min(6rem,100%)]",
         props.badge && "min-w-[min(7rem,100%)]",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
@@ -1269,6 +1273,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       surface.kind !== "diff" &&
       rightPanelGroup(surface.kind) === activeGroup,
   );
+  const agentTabs = props.surfaces.filter(
+    (surface) =>
+      surface.kind === "preview" &&
+      surface.resourceId &&
+      isAgentBrowserTab(
+        props.previewSessions[surface.resourceId],
+        props.desktopByTabId[surface.resourceId],
+      ),
+  );
   const cwd = props.workspaceRoot;
   const git = useEnvironmentQueryData(
     props.environmentId &&
@@ -1289,8 +1302,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       return;
     }
     const group = props.surfaces.filter((surface) => rightPanelGroup(surface.kind) === id);
+    const byId = new Map<string, RightPanelSurface>(group.map((tab) => [tab.id, tab] as const));
+    const lastId = props.groupHistory?.find((key) => byId.has(key));
     const previous =
-      group.find((surface) => props.groupHistory?.includes(surface.id)) ?? group.at(-1);
+      (lastId ? byId.get(lastId) : undefined) ??
+      group.findLast((surface) => !agentTabs.includes(surface)) ??
+      group.at(-1);
     if (previous) props.onActivate(previous);
     else if (id === "browser") props.onAddBrowser();
     else if (id === "files") props.onAddFiles();
@@ -1441,7 +1458,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
-  if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
+  const canShowMenu = canAddSurface || visibleTabs.length > 0 || agentTabs.length > 0;
+  if ((props.open === false || !canShowMenu) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
   // The panel is open whenever this button shows, so the label resolves the binding as open.
   const addSurfaceShortcutLabel = shortcutLabelForCommand(props.keybindings, "rightPanel.new", {
@@ -1535,6 +1553,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const closeAll = () => {
     if (visibleTabs.length === props.surfaces.length) props.onCloseAllSurfaces();
     else props.onCloseSelectedSurfaces(visibleTabs);
+  };
+  const closeToRight = (surface: RightPanelSurface) => {
+    if (visibleTabs.length === props.surfaces.length) props.onCloseSurfacesToRight(surface);
+    else props.onCloseSelectedSurfaces(visibleTabs.slice(visibleTabs.indexOf(surface) + 1));
   };
   const handleTabContextMenu = async (event: ReactMouseEvent, surface: RightPanelSurface) => {
     event.preventDefault();
@@ -1641,8 +1663,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         closeOthers(surface);
         break;
       case "close-to-right":
-        if (visibleTabs.length === props.surfaces.length) props.onCloseSurfacesToRight(surface);
-        else props.onCloseSelectedSurfaces(visibleTabs.slice(surfaceIndex + 1));
+        closeToRight(surface);
         break;
       case "close-all":
         closeAll();
@@ -1817,7 +1838,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                   />
                 }
               >
-                <Icon className="size-4" />
+                <span className="relative">
+                  <Icon className="size-4" />
+                  {id === "browser" && agentTabs.length > 0 && activeGroup !== "browser" && (
+                    <span
+                      aria-hidden
+                      className="absolute -right-1 -top-1 size-1.5 rounded-full bg-primary"
+                    />
+                  )}
+                </span>
               </SharedTooltipTrigger>
             ))}
             <span aria-hidden className="ml-1.5 h-4 w-px bg-border @max-sm/panel-tabs:hidden" />
@@ -1884,6 +1913,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                       selected={selectedIds.includes(surface.id)}
                       tabListRef={tabListRef}
                       pending={props.pendingSurfaceIds.has(surface.id)}
+                      agentBrowser={agentTabs.includes(surface)}
                       badge={
                         surface.kind === "file" && changes && cwd
                           ? fileTabBadge(surface.relativePath, cwd, changes)
@@ -1968,14 +1998,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             </div>
           ) : null}
         </div>
-        <div className="mr-auto flex shrink-0 [-webkit-app-region:no-drag]">
-          {props.open !== false && canAddSurface ? (
+        <div className="flex flex-1 items-center">
+          {props.open !== false && canShowMenu ? (
             <Menu open={addSurfaceMenuOpen} onOpenChange={setAddSurfaceMenuOpen}>
               {primaryAction ? (
                 <SharedTooltipTrigger
                   render={
                     <Button
                       aria-label={primaryAction.label}
+                      className="shrink-0 [-webkit-app-region:no-drag]"
                       size="icon-xs"
                       variant="ghost-muted"
                       onClick={primaryAction.onClick}
@@ -1987,14 +2018,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                   <Plus className="size-3.5" />
                 </SharedTooltipTrigger>
               ) : null}
+              {primaryAction && <div className="flex-1" />}
               <SharedTooltipTrigger
                 render={
                   <MenuTrigger
                     ref={addSurfaceTriggerRef}
                     render={
                       <Button
-                        aria-label={gt`Add panel surface`}
-                        className="shrink-0"
+                        aria-label={primaryAction ? gt`Tab actions` : gt`Add panel surface`}
+                        className="shrink-0 [-webkit-app-region:no-drag]"
                         size="icon-xs"
                         variant="ghost-muted"
                       />
@@ -2004,26 +2036,46 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                 label={
                   !primaryAction && addSurfaceShortcutLabel
                     ? gt`Add panel surface (${{ shortcut: addSurfaceShortcutLabel }})`
-                    : gt`Add panel surface`
+                    : primaryAction
+                      ? gt`Tab actions`
+                      : gt`Add panel surface`
                 }
                 side="bottom"
                 disabled={addSurfaceMenuOpen}
               >
-                {primaryAction ? <ChevronDown className="size-3" /> : <Plus className="size-3.5" />}
+                {primaryAction ? <Ellipsis className="size-4" /> : <Plus className="size-3.5" />}
               </SharedTooltipTrigger>
               <MenuPopup
-                align="start"
+                align={primaryAction ? "end" : "start"}
                 side="bottom"
                 sideOffset={6}
                 onKeyDownCapture={handleAddSurfaceMenuKeyDown}
               >
+                {agentTabs.length > 0 && (
+                  <MenuGroup>
+                    <MenuGroupLabel>{gt`Agent tabs`}</MenuGroupLabel>
+                    {agentTabs.map((tab) => (
+                      <MenuItem key={tab.id} onClick={() => props.onActivate(tab)}>
+                        <Bot />
+                        <span className="max-w-60 truncate">
+                          {surfaceTitle(
+                            tab,
+                            props.previewSessions,
+                            props.terminalLabelsById,
+                            messages,
+                          )}
+                        </span>
+                      </MenuItem>
+                    ))}
+                  </MenuGroup>
+                )}
+                {agentTabs.length > 0 && canAddSurface && <MenuSeparator />}
                 {addSurfaceActions.map((action) => {
                   const Icon = action.icon;
                   if (action.label === "Browser" && action.available) {
                     return (
                       <MenuSub key={action.label}>
                         <MenuSubTrigger
-                          className="[&>svg:last-child]:ms-0"
                           aria-keyshortcuts={action.shortcut}
                           onClick={(event) => {
                             const pointerType =
@@ -2038,7 +2090,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         >
                           <Icon />
                           {messages(action.label)}
-                          <MenuShortcut>{action.shortcut}</MenuShortcut>
                         </MenuSubTrigger>
                         <MenuSubPopup className="max-w-56">
                           {browserProfiles.map((profile) => (
@@ -2069,49 +2120,27 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     </SurfaceMenuItem>
                   );
                 })}
+                {visibleTabs.length > 0 && (
+                  <>
+                    <MenuSeparator />
+                    {focusedSurface &&
+                      visibleTabs.includes(focusedSurface) &&
+                      visibleTabs.length > 1 && (
+                        <>
+                          <MenuItem
+                            onClick={() => closeOthers(focusedSurface)}
+                          >{gt`Close others`}</MenuItem>
+                          <MenuItem
+                            disabled={visibleTabs.at(-1) === focusedSurface}
+                            onClick={() => closeToRight(focusedSurface)}
+                          >{gt`Close to the right`}</MenuItem>
+                        </>
+                      )}
+                    <MenuItem onClick={closeAll}>{gt`Close all`}</MenuItem>
+                  </>
+                )}
               </MenuPopup>
             </Menu>
-          ) : null}
-          {visibleTabs.length > 1 && focusedSurface ? (
-            <div
-              className={cn(
-                "ml-1 flex items-center border-l border-border pl-1 @max-md/panel-tabs:ml-0 @max-md/panel-tabs:pl-0",
-                groups.length > 2 || props.layoutControls
-                  ? "@max-[20rem]/panel-tabs:hidden"
-                  : "@max-[14rem]/panel-tabs:hidden",
-              )}
-            >
-              {visibleTabs.includes(focusedSurface) ? (
-                <SharedTooltipTrigger
-                  label={gt`Close others`}
-                  side="bottom"
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label={gt`Close others`}
-                      onClick={() => closeOthers(focusedSurface)}
-                    />
-                  }
-                >
-                  <CopyMinus className="size-3.5" />
-                </SharedTooltipTrigger>
-              ) : null}
-              <SharedTooltipTrigger
-                label={gt`Close all`}
-                side="bottom"
-                render={
-                  <Button
-                    size="icon-xs"
-                    variant="ghost-muted"
-                    aria-label={gt`Close all`}
-                    onClick={closeAll}
-                  />
-                }
-              >
-                <ListX className="size-3.5" />
-              </SharedTooltipTrigger>
-            </div>
           ) : null}
         </div>
         {props.layoutControls}

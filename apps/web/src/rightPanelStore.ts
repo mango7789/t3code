@@ -183,9 +183,15 @@ const isPullRequestsPanelKey = (threadKey: string) =>
   threadKey.endsWith(":issues-panel") ||
   threadKey.endsWith(":workflows-panel");
 
+interface CloseContext {
+  readonly filesAvailable?: boolean;
+  readonly browserOpener?: string | undefined;
+}
+
 export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
+  /** Previously active surfaces in recency order, shared by group switching and close. */
   groupHistory?: readonly string[];
   surfaces: RightPanelSurface[];
   maximized?: true;
@@ -287,7 +293,11 @@ interface RightPanelStoreState {
   /** Agent-driven activation. Not a user action, so it does not move keyboard focus. */
   revealSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurface: (ref: ScopedThreadRef, surfaceId: string) => void;
-  closeSurfaces: (ref: ScopedThreadRef, surfaceIds: readonly string[]) => void;
+  closeSurfaces: (
+    ref: ScopedThreadRef,
+    surfaceIds: readonly string[],
+    context?: CloseContext,
+  ) => void;
   closeOtherSurfaces: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeSurfacesToRight: (ref: ScopedThreadRef, surfaceId: string) => void;
   closeAllSurfaces: (ref: ScopedThreadRef) => void;
@@ -520,22 +530,20 @@ const updateThreadStateMap = (
   const current = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
   let next = updater(current);
   if (
-    current.activeSurfaceId !== next.activeSurfaceId &&
-    current.activeSurfaceId &&
-    next.activeSurfaceId
+    current.activeSurfaceId !== next.activeSurfaceId ||
+    (current.groupHistory?.length && current.surfaces !== next.surfaces)
   ) {
-    const previous = next.surfaces.find((surface) => surface.id === current.activeSurfaceId);
-    const active = next.surfaces.find((surface) => surface.id === next.activeSurfaceId);
-    if (previous && active && rightPanelGroup(previous.kind) !== rightPanelGroup(active.kind)) {
-      const groups = new Set([rightPanelGroup(previous.kind), rightPanelGroup(active.kind)]);
-      const history = [previous.id];
-      for (const id of current.groupHistory ?? []) {
-        const tab = next.surfaces.find((surface) => surface.id === id);
-        if (!tab || groups.has(rightPanelGroup(tab.kind))) continue;
-        groups.add(rightPanelGroup(tab.kind));
-        history.push(tab.id);
-      }
-      next = { ...next, groupHistory: history };
+    const remaining = new Set<string>(next.surfaces.map((tab) => tab.id));
+    remaining.delete(next.activeSurfaceId ?? "");
+    const history = (current.groupHistory ?? []).filter(
+      (id) => remaining.has(id) && id !== current.activeSurfaceId,
+    );
+    if (current.activeSurfaceId && remaining.has(current.activeSurfaceId))
+      history.unshift(current.activeSurfaceId);
+    if (history.length) next = { ...next, groupHistory: history };
+    else if (next.groupHistory) {
+      const { groupHistory: _empty, ...rest } = next;
+      next = rest;
     }
   }
   if (
@@ -624,9 +632,15 @@ const userActionOnThread = (
   };
 };
 
+function recentSibling(current: ThreadRightPanelState, siblings: readonly RightPanelSurface[]) {
+  const ids = new Set<string>(siblings.map((tab) => tab.id));
+  return current.groupHistory?.find((id) => ids.has(id));
+}
+
 const withoutSurfaces = (
   current: ThreadRightPanelState,
   closing: ReadonlySet<string>,
+  context?: CloseContext,
 ): ThreadRightPanelState => {
   const surfaces = current.surfaces.filter((surface) => !closing.has(surface.id));
   if (surfaces.length === current.surfaces.length) return current;
@@ -637,7 +651,21 @@ const withoutSurfaces = (
     // Older saved tabs can point at an opener in a different group.
     const group = active && rightPanelGroup(active.kind);
     const siblings = surfaces.filter((surface) => rightPanelGroup(surface.kind) === group);
-    const opener = active?.kind === "file" ? active.openedFrom : undefined;
+    const opener =
+      active?.kind === "file"
+        ? active.openedFrom
+        : active?.kind === "preview" && context?.browserOpener
+          ? `browser:${context.browserOpener}`
+          : undefined;
+    if (
+      active?.kind === "file" &&
+      context?.filesAvailable &&
+      !siblings.some((tab) => tab.kind === "file" || tab.id === opener)
+    ) {
+      if (!siblings.some((tab) => tab.kind === "files"))
+        surfaces.unshift(singletonSurface("files"));
+      return { ...current, surfaces, activeSurfaceId: "files" };
+    }
     const nextSibling = current.surfaces
       .slice(activeIndex + 1)
       .find(
@@ -648,6 +676,7 @@ const withoutSurfaces = (
       );
     activeSurfaceId =
       siblings.find((surface) => surface.id === opener)?.id ??
+      recentSibling(current, siblings) ??
       nextSibling?.id ??
       siblings.findLast((surface) => surface.kind !== "files")?.id ??
       siblings[0]?.id ??
@@ -1359,10 +1388,12 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           automaticUpdate(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
         ),
       closeSurface: (ref, surfaceId) => get().closeSurfaces(ref, [surfaceId]),
-      closeSurfaces: (ref, surfaceIds) => {
+      closeSurfaces: (ref, surfaceIds, context) => {
         const closing = new Set(surfaceIds);
         set((state) =>
-          closeAction(state, scopedThreadKey(ref), (current) => withoutSurfaces(current, closing)),
+          closeAction(state, scopedThreadKey(ref), (current) =>
+            withoutSurfaces(current, closing, context),
+          ),
         );
       },
       closeOtherSurfaces: (ref, surfaceId) =>
@@ -1467,10 +1498,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             closedActive?.kind === "preview" && closedActive.resourceId
               ? openerTabIds?.get(closedActive.resourceId)
               : undefined;
-          const fallbackBrowser =
-            surfaces.find(
-              (surface) => surface.kind === "preview" && surface.resourceId === openerTabId,
-            ) ?? surfaces.find((surface) => surface.kind === "preview");
+          const browsers = surfaces.filter((surface) => surface.kind === "preview");
+          const fallbackBrowserId =
+            browsers.find((surface) => surface.resourceId === openerTabId)?.id ??
+            recentSibling(current, browsers) ??
+            browsers[0]?.id;
           return {
             ...current,
             surfaces,
@@ -1478,7 +1510,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               ? current.activeSurfaceId
               : closedActive?.kind === "preview" ||
                   (!current.isOpen && current.surfaces.length === 0)
-                ? (fallbackBrowser?.id ?? null)
+                ? (fallbackBrowserId ?? null)
                 : null,
           };
         });

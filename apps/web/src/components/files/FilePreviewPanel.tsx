@@ -1611,7 +1611,7 @@ function FilePreviewPanelContent({
       : relativePath && attachment === undefined
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
-  const previewReveal = useFilePreviewReveal(environmentId, previewPath ? absolutePath : null);
+  const previewReveal = useFilePreviewReveal(environmentId, previewPath ? absolutePath : null, cwd);
   const downloadFile = useFileDownload(environmentId);
   // PDFs, large text, and binary or document files render their own Save button.
   const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
@@ -1734,7 +1734,6 @@ function FilePreviewPanelContent({
               <FileBreadcrumbs
                 cwd={cwd}
                 environmentId={environmentId}
-                onNavigateFolder={onNavigateFolder}
                 onOpenFile={onOpenFile}
                 projectName={projectName}
                 relativePath={breadcrumbPath}

@@ -184,11 +184,20 @@ describe("followPreviewSessions", () => {
       .byThreadKey[threadKey]?.surfaces.filter((surface) => surface.kind === "preview")
       .map((surface) => surface.id) ?? [];
 
-  it("adds visible sessions as tabs and drops tabs whose session ended", () => {
+  it("lists background tabs without stealing focus and drops ended sessions", () => {
     setup();
-    useRightPanelStore.getState().openBrowser(ref, "tab_gone");
-    followPreviewSessions(ref, previewState([snapshot("tab_a"), snapshot("tab_hidden", false)]));
-    expect(browserTabs()).toEqual(["browser:tab_a"]);
+    const store = useRightPanelStore.getState();
+    store.openBrowser(ref, "tab_gone");
+    store.openBrowser(ref, "tab_a");
+    followPreviewSessions(ref, {
+      ...previewState([snapshot("tab_a"), snapshot("tab_agent", false), snapshot("closing")]),
+      closingTabIds: new Set(["closing"]),
+    });
+    expect(browserTabs()).toEqual(["browser:tab_a", "browser:tab_agent"]);
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+      "browser:tab_a",
+    );
+    expect(miniPlayerSource()).toBeUndefined();
   });
 
   it("waits for the first server list before treating missing sessions as closed", () => {
@@ -235,7 +244,7 @@ describe("followPreviewSessions", () => {
     }
   });
 
-  it("opens the person's tab from the shortcut while an agent's hidden tab is active", () => {
+  it("opens the person's tab from the shortcut while an agent's background tab is active", () => {
     const tabs = [snapshot("tab_a"), snapshot("tab_b"), snapshot("tab_agent", false)];
     const pick = (
       activeTabId: string,
@@ -250,7 +259,8 @@ describe("followPreviewSessions", () => {
     expect(pick("tab_agent", "tab_a")).toBe("tab_a");
     expect(pick("tab_agent", null)).toBe("tab_b");
     expect(pick("tab_agent", null, tabs, ["tab_b"])).toBe("tab_a");
-    expect(pick("tab_agent", null, [snapshot("tab_agent", false)])).toBeNull();
+    expect(pick("tab_agent", null, [snapshot("tab_agent", false)])).toBe("tab_agent");
+    expect(pick("tab_agent", null, [snapshot("tab_agent", false)], ["tab_agent"])).toBeNull();
     expect(pick("tab_a", "tab_b")).toBe("tab_a");
   });
 });

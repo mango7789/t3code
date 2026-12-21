@@ -5905,10 +5905,7 @@
   "f3ccff9ed3620d1d": ["Could not open in ", ["editor"]],
   "2ecc2a03a970aa21": "Could not open file",
   "b493dfbf4be54572": "Unable to reveal file",
-  "6b66a40eb1b6de36": "Cut",
-  "f1c4123bdda8f587": "Copy",
-  "0b59c01867047580": "Paste",
-  "063d52948fe3de2b": "Select All",
+  "720fd10947f93d51": "Copy absolute path",
   "1526b2291263031f": "Unable to open link.",
   "0e9bcadb0926d4dd": "Unable to open System Settings.",
   "1fa5fc7da32a345d": "Open VSX returned malformed theme details.",
@@ -6406,19 +6403,8 @@
   "075797c48575b7e8": "Show markdown source",
   "20df453ecfaeffbd": "Show rendered markdown",
   "6175dd43131634a3": "Use template",
-  "9e144716c09c86f4": "Close browser while the agent is using it?",
-  "fe287dad64a03677": "The agent is actively controlling this browser. Closing it may interrupt the current browser action.",
-  "e6a04e5b5ea8e710": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Close ", ["count"], " browsers while the agent is using them?"],
-        "other": ["Close ", ["count"], " browsers while the agent is using them?"]
-      }
-    ]
-  ],
-  "84a51776fda6da9b": "The agent is actively controlling these browsers. Closing them may interrupt the current browser actions.",
+  "177c3c8fbd056baa": "Agent tabs",
+  "34c7f1fd659146a7": "Closing these tabs may interrupt the agent’s work.",
   "88d8ce135f11e28b": "Install Antigravity in provider settings before sending.",
   "53bacacd1fa6358a": "Sign in to Antigravity in provider settings before sending.",
   "47fd65cf7c3ce204": "Choose an Antigravity model before sending.",
@@ -7590,6 +7576,7 @@
   "6e4a986b9b073dd8": ["Unmute ", ["title"]],
   "95a2c55a4faf398d": ["Mute ", ["title"]],
   "7ce4f5a680529296": [["title"], ", ", ["state"]],
+  "3dc1e2f886d76aa4": "Agent browser",
   "21eea487049664c8": "Open in main view",
   "5ecf4ad2b003c0c6": "Keep open",
   "59ae8adc37d6edc8": "Duplicate",
@@ -7604,6 +7591,7 @@
   "eb2279b8e7b7659f": "Scroll panel tabs",
   "0a4d897ac2f3206b": "Scroll tabs left",
   "325de97987514769": "Scroll tabs right",
+  "3da0fb1ae5079bbb": "Tab actions",
   "f8eb9982a2ef2897": "Open a surface",
   "15c3625e1fb38d6f": "Scroll tabs left",
   "9d797b98df95cd23": "Scroll tabs right",
@@ -11856,6 +11844,8 @@
   "bd3814105d61faa7": "No entries from this folder are available in the partial workspace index.",
   "ba3207016a512c9f": "This folder is empty.",
   "05d9f72f0ecd2ea7": ["Browse ", ["folder"]],
+  "563b351c3bb037ee": "Loading folder…",
+  "9d6c1a9ab08746fd": "Retry loading folder",
   "19a5b23d64e76959": "File path",
   "f51ea2facbb51ec2": [
     "Back to ",

@@ -26,7 +26,9 @@ import {
   fileBreadcrumbParent,
   fileBreadcrumbs,
   isListableHostFolder,
+  joinHostPath,
 } from "./filePath";
+import { FILE_CRUMB_TRIGGER_CLASS } from "./fileSurfaceChrome";
 import { useProjectEntriesQuery } from "./projectFilesQueryState";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { TooltipPath } from "~/components/ui/tooltip";
@@ -34,9 +36,7 @@ import { TooltipPath } from "~/components/ui/tooltip";
 interface FileBreadcrumbsProps {
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
-  /** Navigates to a folder; an empty path is the workspace root. */
   readonly onPathContextMenu: (event: MouseEvent<HTMLElement>, crumb: FileBreadcrumb) => void;
-  readonly onNavigateFolder: (relativePath: string) => void;
   readonly onOpenFile: (relativePath: string) => void;
   readonly projectName: string;
   /** Current path; an empty path is the workspace root. */
@@ -73,6 +73,7 @@ function BreadcrumbLabel(props: {
 function BreadcrumbMenuContent(props: {
   readonly cwd: string;
   readonly currentFilePath: string;
+  readonly resolvePath: (path: string) => string;
   readonly directoryPath: string;
   readonly environmentId: EnvironmentId;
   readonly onDirectoryChange: (path: string) => void;
@@ -160,7 +161,8 @@ function BreadcrumbMenuContent(props: {
             }}
           >
             {children.map((entry) => {
-              const isCurrentFile = entry.kind === "file" && entry.path === props.currentFilePath;
+              const isCurrentFile =
+                entry.kind === "file" && props.resolvePath(entry.path) === props.currentFilePath;
               const row = (
                 <>
                   <MaterialEntryIcon
@@ -196,7 +198,7 @@ function BreadcrumbMenuContent(props: {
               ) : (
                 <MenuRadioItem
                   key={entry.path}
-                  value={entry.path}
+                  value={props.resolvePath(entry.path)}
                   closeOnClick
                   aria-current={isCurrentFile ? "page" : undefined}
                 >
@@ -231,46 +233,44 @@ function BreadcrumbMenuContent(props: {
 function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: FileBreadcrumb }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
-  const [directoryPath, setDirectoryPath] = useState(props.crumb.path);
-  const [shownFor, setShownFor] = useState({
-    crumbPath: props.crumb.path,
-    relativePath: props.relativePath,
-  });
-  if (shownFor.crumbPath !== props.crumb.path || shownFor.relativePath !== props.relativePath) {
-    setShownFor({ crumbPath: props.crumb.path, relativePath: props.relativePath });
-    setOpen(false);
-    setDirectoryPath(props.crumb.path);
-  }
+  const host = isHostPath(props.crumb.path);
+  const rootPath = host ? "" : props.crumb.path;
+  const [directoryPath, setDirectoryPath] = useState(rootPath);
+  const label = props.crumb.label;
+  const resolvePath = (path: string) => (host ? joinHostPath(props.crumb.path, path) : path);
 
   const handleOpenChange = (nextOpen: boolean) => {
     setOpen(nextOpen);
-    if (nextOpen) setDirectoryPath(props.crumb.path);
+    if (nextOpen) setDirectoryPath(rootPath);
   };
 
   return (
     <Menu open={open} onOpenChange={handleOpenChange}>
-      <MenuTrigger
+      <SharedTooltipTrigger
+        disabled={open}
+        label={<TooltipPath>{props.crumb.path || props.projectName}</TooltipPath>}
         render={
-          <button
-            type="button"
-            aria-label={gt`Browse ${{ folder: props.crumb.label }}`}
-            className="relative mx-0.5 flex h-5 w-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground/60 outline-none pointer-coarse:after:absolute pointer-coarse:after:-inset-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground"
+          <MenuTrigger
+            aria-label={gt`Browse ${{ folder: label }}`}
+            render={<button type="button" className={FILE_CRUMB_TRIGGER_CLASS} />}
           />
         }
       >
-        <ChevronRightIcon className="size-3.5" />
-      </MenuTrigger>
+        <span className="max-w-40 truncate">{label}</span>
+        <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
+      </SharedTooltipTrigger>
       {open ? (
         <BreadcrumbMenuContent
-          cwd={props.cwd}
+          cwd={host ? props.crumb.path : props.cwd}
           currentFilePath={props.relativePath}
+          resolvePath={resolvePath}
           directoryPath={directoryPath}
           environmentId={props.environmentId}
           onDirectoryChange={setDirectoryPath}
           onOpenChange={handleOpenChange}
           onOpenFile={props.onOpenFile}
-          projectName={props.projectName}
-          rootPath={props.crumb.path}
+          projectName={host ? label : props.projectName}
+          rootPath={rootPath}
           workspaceMutationId={props.workspaceMutationId}
         />
       ) : null}
@@ -278,28 +278,6 @@ function FolderContentsMenu(props: FileBreadcrumbsProps & { readonly crumb: File
   );
 }
 
-function FolderBreadcrumb(props: {
-  readonly crumb: FileBreadcrumb;
-  readonly onNavigate: (path: string) => void;
-  readonly projectName: string;
-}) {
-  return (
-    <SharedTooltipTrigger
-      render={
-        <button
-          type="button"
-          onClick={() => props.onNavigate(props.crumb.path)}
-          className="relative block max-w-40 cursor-pointer rounded-sm px-0.5 text-muted-foreground outline-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        />
-      }
-      label={props.crumb.path ? <TooltipPath>{props.crumb.path}</TooltipPath> : props.projectName}
-    >
-      <span className="block truncate">{props.crumb.label}</span>
-    </SharedTooltipTrigger>
-  );
-}
-
-/** Host paths outside the workspace omit contents menus; the browser already lists their destination. */
 export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
   const hostPath = isHostPath(props.relativePath);
   const breadcrumbs = fileBreadcrumbs(props.projectName, props.relativePath);
@@ -327,21 +305,15 @@ export function FileBreadcrumbs(props: FileBreadcrumbsProps) {
                   />
                 </span>
               ) : hostPath && !isListableHostFolder(crumb.path) ? (
-                <BreadcrumbLabel label={crumb.label} pathLabel={crumb.path} />
+                <>
+                  <BreadcrumbLabel label={crumb.label} pathLabel={crumb.path} />
+                  <ChevronRightIcon
+                    aria-hidden
+                    className="mx-1 size-3.5 shrink-0 text-muted-foreground/60"
+                  />
+                </>
               ) : (
-                <FolderBreadcrumb
-                  crumb={crumb}
-                  onNavigate={props.onNavigateFolder}
-                  projectName={props.projectName}
-                />
-              )}
-              {index === breadcrumbs.length - 1 ? null : hostPath ? (
-                <ChevronRightIcon
-                  aria-hidden
-                  className="mx-1 size-3.5 shrink-0 text-muted-foreground/60"
-                />
-              ) : (
-                <FolderContentsMenu {...props} crumb={crumb} />
+                <FolderContentsMenu key={props.relativePath} {...props} crumb={crumb} />
               )}
             </li>
           );

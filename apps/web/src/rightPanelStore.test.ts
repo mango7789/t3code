@@ -481,14 +481,23 @@ describe("rightPanelStore", () => {
     store.openFile(refA, "second.py");
     store.openBrowser(refA, "two");
     store.activateSurface(refA, "file:first.py");
-    expect(state().groupHistory).toEqual(["browser:two"]);
+    expect(state().groupHistory?.[0]).toBe("browser:two");
     store.open(refA, "subagents");
-    expect(state().groupHistory).toEqual(["file:first.py", "browser:two"]);
+    expect(state().groupHistory?.slice(0, 2)).toEqual(["file:first.py", "browser:two"]);
     store.closeSurface(refA, "subagents");
     expect(state().activeSurfaceId).toBeNull();
     store.activateSurface(refA, "file:first.py");
     store.closeSurface(refA, "file:first.py");
     expect(state().activeSurfaceId).toBe("file:second.py");
+    store.closeSurfaces(refA, ["file:second.py"], { filesAvailable: true });
+    expect(state().activeSurfaceId).toBe("files");
+    store.openBrowser(refA, "three");
+    store.activateSurface(refA, "browser:one");
+    store.closeSurface(refA, "browser:one");
+    expect(state().activeSurfaceId).toBe("browser:three");
+    store.openBrowser(refA, "popup");
+    store.closeSurfaces(refA, ["browser:popup"], { browserOpener: "two" });
+    expect(state().activeSurfaceId).toBe("browser:two");
   });
 
   it("never follows a file opener into another group or lets a browser refresh leave the launcher", async () => {
@@ -530,6 +539,7 @@ describe("rightPanelStore", () => {
     expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA)).toEqual({
       isOpen: true,
       activeSurfaceId: "file:README.md",
+      groupHistory: ["file:src/index.ts", "files"],
       surfaces: [
         { id: "files", kind: "files" },
         {

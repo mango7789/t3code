@@ -1,7 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { mSource, getMessages, msg, plural, part } from "gt-react";
+import { mSource, getMessages, msg, plural } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   findProviderHandoffAtRewindBoundary,
@@ -121,7 +121,7 @@ import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
 import { derivePhase, type TimelineEntry } from "../session-logic";
 import type { PreviewMiniPlayerSource } from "../previewMiniPlayerStore";
-import type { DesktopPreviewOverlay } from "../previewStateStore";
+import { isAgentBrowserTab, type ThreadPreviewState } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
@@ -139,42 +139,24 @@ export const ENVIRONMENT_RECONNECT_WARNING_GRACE_MS = 2_000;
 
 export function agentControlledBrowserCloseConfirmation(
   surfaces: readonly RightPanelSurface[],
-  desktopByTabId: Readonly<Record<string, Pick<DesktopPreviewOverlay, "controller"> | undefined>>,
+  preview: Pick<ThreadPreviewState, "sessions" | "desktopByTabId">,
   resolve: MessageResolver = mSource,
 ): string | null {
-  const activeBrowserCount = surfaces.filter(
+  const affected = surfaces.some(
     (surface) =>
       surface.kind === "preview" &&
       surface.resourceId !== null &&
-      desktopByTabId[surface.resourceId]?.controller === "agent",
-  ).length;
-  if (activeBrowserCount === 0) return null;
-  if (activeBrowserCount === 1) {
-    return [
-      resolve(msg("Close browser while the agent is using it?")),
-      resolve(
-        msg(
-          "The agent is actively controlling this browser. Closing it may interrupt the current browser action.",
-        ),
+      isAgentBrowserTab(
+        preview.sessions[surface.resourceId],
+        preview.desktopByTabId[surface.resourceId],
       ),
-    ].join("\n");
-  }
-  return [
-    resolve(
-      msg`${plural(
-        { count: activeBrowserCount },
-        {
-          one: part`Close ${{ count: activeBrowserCount }} browsers while the agent is using them?`,
-          other: part`Close ${{ count: activeBrowserCount }} browsers while the agent is using them?`,
-        },
-      )}`,
-    ),
-    resolve(
-      msg(
-        "The agent is actively controlling these browsers. Closing them may interrupt the current browser actions.",
-      ),
-    ),
-  ].join("\n");
+  );
+  return affected
+    ? [
+        resolve(msg("Agent tabs")),
+        resolve(msg("Closing these tabs may interrupt the agent’s work.")),
+      ].join("\n")
+    : null;
 }
 
 export function shouldRenderPreviewMiniPlayer(
