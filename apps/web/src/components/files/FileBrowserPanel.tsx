@@ -74,11 +74,22 @@ const FILE_BROWSER_CSS =
     width: 12px;
     transform: translateX(2px);
   }
-  [data-truncate-content="visible"] {
-    text-overflow: clip;
+  /* Keep Pierre's two label segments together. Only the outer row may clip the name. */
+  [data-item-section="content"] > [data-truncate-group-container="middle"] {
+    width: max-content;
   }
   [data-item-section="content"] {
     mask-image: linear-gradient(to right, black calc(100% - 10px), transparent);
+  }
+  /* The drag clone inherits the narrow column width inline and passes over editor text. */
+  [data-file-tree-drag-preview] {
+    width: max-content !important;
+    max-width: min(22rem, 80vw);
+    background-color: var(--popover);
+    color: var(--popover-foreground);
+  }
+  [data-file-tree-drag-preview] > [data-item-section="content"] {
+    mask-image: none;
   }
   [data-item-type="folder"] > [data-item-section="content"] {
     font-weight: 600;
@@ -681,7 +692,7 @@ export default function FileBrowserPanel({
 
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col bg-background"
+      className="flex min-h-0 min-w-0 flex-1 flex-col bg-background"
       ref={hostRef}
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}

@@ -61,7 +61,13 @@ export function pierreTreeStyle(colorScheme: "light" | "dark"): CSSProperties {
 
 // Clipped labels are unreadable and the tree cannot scroll sideways, so a clipped row gets its full name as a native tooltip.
 export function titleClippedPierreTreeRow(event: PointerEvent<HTMLElement>) {
-  const row = event.nativeEvent
+  // Moves between rows never cross the shadow boundary. Register once per tree on entry.
+  event.currentTarget.shadowRoot?.addEventListener("pointerover", updateTreeRowTitle);
+  updateTreeRowTitle(event.nativeEvent);
+}
+
+function updateTreeRowTitle(event: Event) {
+  const row = event
     .composedPath()
     .find(
       (node): node is HTMLElement =>
@@ -70,7 +76,9 @@ export function titleClippedPierreTreeRow(event: PointerEvent<HTMLElement>) {
   if (!row) return;
   const label = row.getAttribute("aria-label");
   const clipped = Array.from(
-    row.querySelectorAll<HTMLElement>("[data-truncate-content='visible']"),
+    row.querySelectorAll<HTMLElement>(
+      "[data-item-section='content'], [data-truncate-content='visible']",
+    ),
   ).some((element) => element.scrollWidth > element.clientWidth);
   if (label && clipped) row.title = label;
   else row.removeAttribute("title");
