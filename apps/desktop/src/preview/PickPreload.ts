@@ -261,6 +261,7 @@ function protectEditedPage(event: Event) {
   if (!event.isTrusted) return;
   window.removeEventListener("input", protectEditedPage, true);
   ipcRenderer.sendToHost("preview:edited");
+  ipcRenderer.send("preview:edited");
 }
 window.addEventListener("input", protectEditedPage, true);
 

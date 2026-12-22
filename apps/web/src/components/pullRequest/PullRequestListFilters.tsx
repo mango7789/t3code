@@ -663,7 +663,7 @@ export function PullRequestFiltersMenu({
           </span>
         ) : null}
       </MenuTrigger>
-      <MenuPopup align="end" side="bottom">
+      <MenuPopup native={false} align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
           label={gt({ context: "pull request filter" })`State`}
           value={state}

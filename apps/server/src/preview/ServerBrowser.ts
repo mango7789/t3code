@@ -61,6 +61,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import { constVoid } from "effect/Function";
@@ -536,6 +537,7 @@ interface ServerTab {
   readonly profileId: string | undefined;
   readonly openerTabId: string | undefined;
 
+  savingDownloads: number;
   readonly downloads: Array<ServerDownload>;
   fileChooser: {
     readonly id: string;
@@ -779,7 +781,8 @@ const make = Effect.gen(function* () {
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const previewBrowser = yield* PreviewBrowser.PreviewBrowser;
   const desktopChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
-  const agentTurns = yield* (yield* PreviewAgentActivity.PreviewAgentActivity).changes;
+  const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
+  const agentTurns = yield* activity.changes;
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const runSyncExit = Effect.runSyncExitWith(yield* Effect.context<never>());
@@ -795,7 +798,7 @@ const make = Effect.gen(function* () {
   const tabs = new Map<string, ServerTab>();
   const pendingTabs = new Map<
     string,
-    { readonly agentId: string | null; promise?: Promise<ServerTab> }
+    { readonly threadId: string; readonly agentId: string | null; promise?: Promise<ServerTab> }
   >();
 
   const closedPendingTabs = new Set<string>();
@@ -883,7 +886,11 @@ const make = Effect.gen(function* () {
       closedPendingTabs.delete(key);
     });
     // Reserved before the dead page leaves, so a lookup in between waits for its replacement.
-    pendingTabs.set(key, { agentId: tab.control.agentId, promise: reopening });
+    pendingTabs.set(key, {
+      threadId: tab.threadId,
+      agentId: tab.control.agentId,
+      promise: reopening,
+    });
     await reopening.catch(constVoid);
   };
 
@@ -1471,6 +1478,7 @@ const make = Effect.gen(function* () {
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
+      savingDownloads: 0,
       downloads: [],
       fileChooser: null,
       dialog: null,
@@ -1812,6 +1820,7 @@ const make = Effect.gen(function* () {
       download.url() === tab.abortedNavigation?.url ? tab.abortedNavigation.generation : null;
     if (navigation !== null) clearAbortedNavigation(tab);
     let offered: { readonly id: string; readonly fileName: string } | undefined;
+    tab.savingDownloads++;
     try {
       if (await download.failure()) return;
       await NodeFSP.mkdir(downloadDir(tab), { recursive: true, mode: 0o700 });
@@ -1852,6 +1861,7 @@ const make = Effect.gen(function* () {
       await NodeFSP.rm(path, { force: true }).catch(constVoid);
       runFork(Effect.logWarning("server preview download failed", { cause }));
     } finally {
+      tab.savingDownloads--;
       if (navigation !== null && !tab.closing) {
         settleAbortedNavigation(tab, navigation, download.url(), offered);
       }
@@ -2112,7 +2122,11 @@ const make = Effect.gen(function* () {
         pendingTabs.delete(key);
         closedPendingTabs.delete(key);
       });
-    pendingTabs.set(key, { agentId: snapshot.automationOwner ?? null, promise: opening });
+    pendingTabs.set(key, {
+      threadId: snapshot.threadId,
+      agentId: snapshot.automationOwner ?? null,
+      promise: opening,
+    });
     return opening;
   };
 
@@ -2133,17 +2147,31 @@ const make = Effect.gen(function* () {
   const openingReservations = () =>
     [...pendingTabs.entries()].filter(([key]) => !tabs.has(key)).map(([, pending]) => pending);
   const serverAtTabLimit = () => tabs.size + openingReservations().length >= SERVER_TAB_LIMIT;
-  const agentAtTabLimit = (agentSessionId: string) =>
-    [...tabs.values()].filter((tab) => tab.control.agentId === agentSessionId).length +
-      openingReservations().filter((pending) => pending.agentId === agentSessionId).length >=
-    AGENT_TAB_LIMIT;
-  const atTabLimit = (agentSessionId: string) =>
-    serverAtTabLimit() || agentAtTabLimit(agentSessionId);
+  const agentAtTabLimit = (agentSessionId: string, threadId: string) => {
+    const owners = [
+      ...[...tabs.values()].map((tab) => ({
+        threadId: tab.threadId,
+        agentId: tab.control.agentId,
+      })),
+      ...openingReservations(),
+    ];
+    return (
+      owners.filter((owner) => owner.agentId === agentSessionId).length >= AGENT_TAB_LIMIT ||
+      owners.filter((owner) => owner.threadId === threadId && owner.agentId !== null).length >=
+        AGENT_TAB_LIMIT
+    );
+  };
 
-  const assertTabCapacity = (agentSessionId: string) => {
-    if (atTabLimit(agentSessionId))
+  const assertTabCapacity = (agentSessionId: string, threadId: string) => {
+    if (desktopChannel.displayInactive) {
       throw new BrowserControlInterrupted({
-        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
+        message:
+          "The desktop display is inactive. Reuse an existing preview tab or wait for unlock.",
+      });
+    }
+    if (serverAtTabLimit() || agentAtTabLimit(agentSessionId, threadId))
+      throw new BrowserControlInterrupted({
+        message: `Too many server browser tabs are open (${AGENT_TAB_LIMIT} per thread or agent session, ${SERVER_TAB_LIMIT} per server). Close one with t3_preview_close or reuse one from preview_status tabs.`,
         reason: "tabLimit",
       });
   };
@@ -2153,22 +2181,31 @@ const make = Effect.gen(function* () {
     tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab));
 
   const reclaimingTabs = new Set<ServerTab>();
+  const canReclaim = (tab: ServerTab) =>
+    tab.control.agentId !== null &&
+    !tab.closing &&
+    !tab.agentOperating &&
+    !tab.loading &&
+    !tab.dialog &&
+    !tab.fileChooser &&
+    !tab.recording &&
+    !tab.recordingStart &&
+    !tab.capturing &&
+    !tab.savingDownloads &&
+    !tab.downloads.length &&
+    !desktopChannel.keepAlive(tab) &&
+    tab.control.controller === null &&
+    !reclaimingTabs.has(tab) &&
+    !isVisible(tab);
+
   const idleAgentTabs = () => {
     const cutoff = Date.now() - AGENT_TAB_IDLE_MS;
-    return [...tabs.values()].filter(
-      (tab) =>
-        tab.control.agentId !== null &&
-        !reclaimingTabs.has(tab) &&
-        !isVisible(tab) &&
-        tab.usedAt < cutoff,
-    );
+    return [...tabs.values()].filter((tab) => canReclaim(tab) && tab.usedAt < cutoff);
   };
 
-  // The desktop app renders every server tab, so idle desktop agent tabs would otherwise
-  // hold the server's budget forever. Hidden ones give up their slots, longest idle first,
-  // only when an agent needs one and has room for it.
-  const freeIdleAgentSlot = async (agentSessionId: string) => {
-    if (!serverAtTabLimit() || agentAtTabLimit(agentSessionId)) return;
+  // At capacity an open can reclaim a slot before the next scheduled sweep.
+  const freeIdleAgentSlot = async (agentSessionId: string, threadId: string) => {
+    if (!serverAtTabLimit() || agentAtTabLimit(agentSessionId, threadId)) return;
     const longestIdle = idleAgentTabs().sort((left, right) => left.usedAt - right.usedAt)[0];
     if (longestIdle) {
       reclaimingTabs.add(longestIdle);
@@ -2189,20 +2226,21 @@ const make = Effect.gen(function* () {
     options: { readonly reclaimIdleSlot?: boolean } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
-    const reservation = { agentId: input.automationOwner ?? null };
+    const reservation = { threadId: input.threadId, agentId: input.automationOwner ?? null };
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
         try: async () => {
           if (input.automationOwner !== undefined) {
             while (
               options.reclaimIdleSlot &&
+              !desktopChannel.displayInactive &&
               serverAtTabLimit() &&
-              !agentAtTabLimit(input.automationOwner) &&
+              !agentAtTabLimit(input.automationOwner, input.threadId) &&
               idleAgentTabs().length > 0
             ) {
-              await freeIdleAgentSlot(input.automationOwner);
+              await freeIdleAgentSlot(input.automationOwner, input.threadId);
             }
-            assertTabCapacity(input.automationOwner);
+            assertTabCapacity(input.automationOwner, input.threadId);
           }
           pendingTabs.set(key, reservation);
         },
@@ -2240,11 +2278,33 @@ const make = Effect.gen(function* () {
     );
   }, Effect.uninterruptible);
 
-  // Desktop browsing bypasses streamed viewers and server input tracking,
-  // so these idle signals only apply to headless tabs.
   const closeIdleAgentTabs = () => {
     for (const tab of idleAgentTabs()) if (tab.desktop === null) dropTab(tab, true);
   };
+
+  const sweepIdleTabs = Effect.gen(function* () {
+    closeIdleAgentTabs();
+    const now = yield* Clock.currentTimeMillis;
+    for (const tab of tabs.values()) {
+      if (!tab.desktop || tab.control.agentId === null) continue;
+      if (!canReclaim(tab) || (yield* activity.active(tab.threadId))) {
+        tab.usedAt = now;
+        continue;
+      }
+      const ttl = desktopChannel.displayInactive ? 2 * 60_000 : 10 * 60_000;
+      if (now - tab.usedAt < ttl || !canReclaim(tab)) continue;
+      reclaimingTabs.add(tab);
+      yield* manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(
+        Effect.tap(() => Effect.sync(() => dropTab(tab, false))),
+        Effect.ensuring(
+          Effect.sync(() => {
+            reclaimingTabs.delete(tab);
+          }),
+        ),
+        Effect.ignore({ log: true }),
+      );
+    }
+  });
 
   const latestThreadTab = (threadId: string, agentSessionId?: string) => {
     const threadTabs = [...tabs.values()].filter((tab) => tab.threadId === threadId);
@@ -2970,14 +3030,11 @@ const make = Effect.gen(function* () {
   };
 
   const markUsed = (request: PreviewAutomationRequest) => {
-    const now = Date.now();
-    for (const tab of tabs.values()) {
-      if (
-        tab.threadId === request.threadId &&
-        (tab.control.agentId === request.agentSessionId || tab.tabId === request.tabId)
-      )
-        tab.usedAt = now;
-    }
+    const tab =
+      request.tabId === undefined
+        ? latestThreadTab(request.threadId, request.agentSessionId)
+        : tabs.get(tabKey(request.threadId, request.tabId));
+    if (tab) tab.usedAt = Date.now();
   };
 
   const runOperation = async (
@@ -3102,7 +3159,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             let shown: Promise<void> | undefined;
-            if (reveal !== false) {
+            if (reveal !== false && !desktopChannel.displayInactive) {
               await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
@@ -4241,10 +4298,7 @@ const make = Effect.gen(function* () {
     ),
     Effect.forkScoped,
   );
-  yield* Effect.sync(closeIdleAgentTabs).pipe(
-    Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)),
-    Effect.forkScoped,
-  );
+  yield* sweepIdleTabs.pipe(Effect.repeat(Schedule.spaced(IDLE_SWEEP_INTERVAL)), Effect.forkScoped);
   const environmentId = yield* environment.getEnvironmentId;
   const hostSession = broker
     .connect(

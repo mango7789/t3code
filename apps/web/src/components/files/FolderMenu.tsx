@@ -42,7 +42,7 @@ export function FolderMenu(props: {
         <span className="max-w-40 truncate">{props.label}</span>
         <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
       </SharedTooltipTrigger>
-      <MenuPopup align="start" className={popupWidth}>
+      <MenuPopup native={false} align="start" className={popupWidth}>
         {props.children}
       </MenuPopup>
     </Menu>

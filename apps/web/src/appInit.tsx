@@ -17,6 +17,7 @@ import {
   applyAppearanceFontVariables,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "./appearanceFonts";
+import { setRenderClocksPaused } from "@t3tools/client-runtime/clock";
 import { startElectronBrowserHost } from "./browser/ElectronBrowserHost";
 import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 import { startPreviewTitleRecording } from "./browserHistoryStore";
@@ -323,7 +324,13 @@ export function startAppServices(): AppRouter {
   startModelPreferencesMigration();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
-  if (isElectron) startElectronBrowserHost();
+  if (isElectron) {
+    const syncDisplay = () =>
+      setRenderClocksPaused(document.documentElement.hasAttribute("data-display-inactive"));
+    window.addEventListener("t3-display-change", syncDisplay);
+    syncDisplay();
+    startElectronBrowserHost();
+  }
   startPreviewTitleRecording();
   startBrowserProfileReporting();
   registerOpenFavoriteEditorCommand();

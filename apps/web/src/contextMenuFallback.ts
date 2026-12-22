@@ -1,4 +1,5 @@
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { type M, mSource, msg } from "gt-react";
 
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
@@ -272,6 +273,18 @@ export function isContextMenuOpen(): boolean {
 export function dismissContextMenu(restoreFocus = true): void {
   activeContextMenuDismiss?.(restoreFocus);
   activeContextMenuDismiss = null;
+}
+
+export function showThreadContextMenu<T extends string>(
+  items: readonly ContextMenuItem<T>[],
+  position: { x: number; y: number },
+  source: ContextMenuSource | undefined,
+  m: M,
+): Promise<T | null> {
+  if (window.desktopBridge?.showContextMenu && isMacPlatform(navigator.platform)) {
+    return window.desktopBridge.showContextMenu(items, position, source);
+  }
+  return showContextMenuFallback(items, position, source, m);
 }
 
 export function showContextMenuFallback<T extends string>(

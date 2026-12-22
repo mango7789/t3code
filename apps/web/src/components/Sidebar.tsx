@@ -239,7 +239,7 @@ import {
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 import { createSidebarListMotion } from "./Sidebar.motion";
 import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
-import { showContextMenuFallback } from "../contextMenuFallback";
+import { showThreadContextMenu } from "../contextMenuFallback";
 import type { SnoozePreset } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
 import { useStableCallback } from "../hooks/useStableCallback";
@@ -3334,7 +3334,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
   };
 
-  // Electron's native menu can tint the trash icon, but not the Delete label.
   const handleMultiSelectContextMenu = useStableCallback(
     async (position: { x: number; y: number }, source: ContextMenuSource) => {
       const api = readLocalApi();
@@ -3380,7 +3379,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         readEnvironmentThreadGroupsEnabled(thread.environmentId),
       );
       const clicked = await settlePromise(() =>
-        showContextMenuFallback(
+        showThreadContextMenu(
           // Same groups as the single-thread menu: status, edit and organize, remove.
           joinMenuGroups([
             [
@@ -3563,7 +3562,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
         const reveal = workspaceReveal(session);
         const clicked = await settlePromise(() =>
-          showContextMenuFallback(
+          showThreadContextMenu(
             buildDraftActionMenuItems(
               {
                 canReveal: reveal !== null,
@@ -3633,7 +3632,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
-          showContextMenuFallback(
+          showThreadContextMenu(
             buildSidebarThreadMenuItems(
               {
                 canOperate: readEnvironmentScope(

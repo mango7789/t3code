@@ -265,10 +265,18 @@ describe("DesktopBrowserHost", () => {
   it.effect("announces tabs already attached to a backend that starts later", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
-      host.attach(key, makeDebuggee().tab);
+      const guest = makeDebuggee();
+      host.attach(key, guest.tab);
 
       expect(yield* takeEvents(host, 1)).toEqual([{ type: "attached", ...key }]);
-      expect(yield* takeEvents(host, 1)).toEqual([{ type: "attached", ...key }]);
+      host.setShown(key, false);
+      guest.tab.webContents.emit("ipc-message", {}, "preview:edited");
+      host.setDisplayInactive(true);
+      expect(yield* takeEvents(host, 3)).toEqual([
+        { type: "display", inactive: true },
+        { type: "attached", ...key },
+        { type: "shown", ...key, shown: false, keepAlive: true },
+      ]);
     }),
   );
 

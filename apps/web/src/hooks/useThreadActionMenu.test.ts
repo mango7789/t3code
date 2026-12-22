@@ -36,7 +36,7 @@ function recordEffect(action: string) {
 }
 
 vi.mock("../contextMenuFallback", () => ({
-  showContextMenuFallback: state.show,
+  showThreadContextMenu: state.show,
   dismissContextMenu: vi.fn(),
 }));
 vi.mock("../fileContextMenu", () => ({ useWorkspaceReveal: () => () => null }));

@@ -1,4 +1,4 @@
-import { dismissContextMenu, showContextMenuFallback } from "../contextMenuFallback";
+import { dismissContextMenu, showThreadContextMenu } from "../contextMenuFallback";
 import { useWorkspaceReveal } from "../fileContextMenu";
 import {
   joinableGroups,
@@ -475,7 +475,7 @@ export function useThreadActionMenu(input: {
         return;
       }
       const clicked = await settlePromise(() =>
-        showContextMenuFallback(menu.items, position, source, m),
+        showThreadContextMenu(menu.items, position, source, m),
       );
       if (clicked._tag === "Failure" || clicked.value === null) return;
       await menu.run(clicked.value);

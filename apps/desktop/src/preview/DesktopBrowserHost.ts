@@ -192,6 +192,11 @@ interface AttachedTab {
     params: unknown,
     sessionId: string,
   ) => void;
+  edited: boolean;
+  playing: boolean;
+  readonly onGuestMessage: (event: Electron.Event, channel: string) => void;
+  readonly onPlay: () => void;
+  readonly onPause: () => void;
   readonly onNewDocument: () => void;
   /**
    * The server's last command that leaves the page. Electron answers a page's unsaved-changes
@@ -219,6 +224,8 @@ export class DesktopBrowserHost extends Context.Service<
     readonly attach: (key: DesktopBrowserTabKey, debuggee: DesktopBrowserTabDebugger) => void;
     readonly detach: (key: DesktopBrowserTabKey) => void;
     readonly loadFailed: (key: DesktopBrowserTabKey, failure: PreviewAutomationLoadError) => void;
+    readonly displayInactive: boolean;
+    readonly setDisplayInactive: (inactive: boolean) => void;
     readonly isShown: (key: DesktopBrowserTabKey) => boolean;
     readonly setShown: (key: DesktopBrowserTabKey, shown: boolean | undefined) => void;
     /** Whether the client draws the guest at full detail while it is captured. */
@@ -269,6 +276,7 @@ export const make = Effect.gen(function* () {
   const tabs = new Map<string, AttachedTab>();
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
+  let displayInactive = false;
   // Kept apart from attachment: the renderer can show a webview before its debugger attaches,
   // and the server forgets `shown` on detach, for example while DevTools holds the debugger.
   const shownTabs = new Map<string, boolean>();
@@ -377,7 +385,7 @@ export const make = Effect.gen(function* () {
           return;
         }
         // The agent pauses to think between steps; its tab stays focused until the turn ends.
-        if (tab.agentUsed && agentTurns.has(tab.key.threadId)) return;
+        if (!displayInactive && tab.agentUsed && agentTurns.has(tab.key.threadId)) return;
         tab.agentUsed = false;
         if (tabs.get(keyOf(tab.key)) === tab) setFocusEmulation(tab, false);
       }),
@@ -821,6 +829,17 @@ export const make = Effect.gen(function* () {
     return true;
   };
 
+  const visibility = (tab: AttachedTab, shown: boolean) => ({
+    type: "shown" as const,
+    ...tab.key,
+    shown,
+    ...(tab.edited || tab.playing ? { keepAlive: true } : {}),
+  });
+  const reportVisibility = (tab: AttachedTab) => {
+    const shown = shownTabs.get(keyOf(tab.key));
+    if (shown !== undefined && tab.stopWaiting === null) emit(visibility(tab, shown));
+  };
+
   const detach = (key: DesktopBrowserTabKey) => {
     const id = keyOf(key);
     const tab = tabs.get(id);
@@ -831,6 +850,9 @@ export const make = Effect.gen(function* () {
     tab.relay = null;
     tab.downloadCompletions.clear();
     tab.debuggee.debugger.off("message", tab.onMessage);
+    tab.debuggee.webContents.off("ipc-message", tab.onGuestMessage);
+    tab.debuggee.webContents.off("media-started-playing", tab.onPlay);
+    tab.debuggee.webContents.off("media-paused", tab.onPause);
     tab.debuggee.webContents.off("did-navigate", tab.onNewDocument);
     tab.debuggee.webContents.off("will-prevent-unload", tab.onPreventUnload);
     tab.debuggee.webContents.off("did-start-navigation", tab.onNavigationStarted);
@@ -925,7 +947,27 @@ export const make = Effect.gen(function* () {
       },
       // A screenshot pending when the page loads a new document, a reload included, can
       // stay unanswered. A crashed page lands here once it reloads, well after its renderer died.
+      edited: false,
+      playing: false,
+      onGuestMessage: (_event, channel) => {
+        if (channel !== "preview:edited" || tab.edited) return;
+        tab.edited = true;
+        reportVisibility(tab);
+      },
+      onPlay: () => {
+        tab.playing = true;
+        reportVisibility(tab);
+      },
+      onPause: () => {
+        tab.playing = false;
+        reportVisibility(tab);
+      },
       onNewDocument: () => {
+        if (tab.edited || tab.playing) {
+          tab.edited = false;
+          tab.playing = false;
+          reportVisibility(tab);
+        }
         // Before the next screenshot starts, so its own holds survive.
         tab.capturing.clear();
         dropFocusHolds(tab);
@@ -935,13 +977,15 @@ export const make = Effect.gen(function* () {
     };
     tabs.set(id, tab);
     debuggee.debugger.on("message", tab.onMessage);
+    debuggee.webContents.on("ipc-message", tab.onGuestMessage);
+    debuggee.webContents.on("media-started-playing", tab.onPlay);
+    debuggee.webContents.on("media-paused", tab.onPause);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
     const announce = () => {
       emit({ type: "attached", ...key });
-      const shown = shownTabs.get(id);
-      if (shown !== undefined) emit({ type: "shown", ...key, shown });
+      reportVisibility(tab);
     };
     if (!debuggee.webContents.isLoadingMainFrame()) {
       announce();
@@ -990,7 +1034,8 @@ export const make = Effect.gen(function* () {
     }
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
-    if (tabs.get(id)?.stopWaiting === null) emit({ type: "shown", ...key, shown });
+    const tab = tabs.get(id);
+    if (tab) reportVisibility(tab);
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
@@ -1049,6 +1094,7 @@ export const make = Effect.gen(function* () {
   const announceAll = Effect.suspend(() => {
     // A new backend: the old one's turns ended without telling us.
     agentTurns.clear();
+    if (displayInactive) emit({ type: "display", inactive: true });
     return Effect.forEach(
       [...tabs.values()],
       (tab) => {
@@ -1058,9 +1104,7 @@ export const make = Effect.gen(function* () {
         const shown = shownTabs.get(keyOf(tab.key));
         return PubSub.publish(outbox, { type: "attached", ...tab.key }).pipe(
           Effect.andThen(
-            shown !== undefined
-              ? PubSub.publish(outbox, { type: "shown", ...tab.key, shown })
-              : Effect.void,
+            shown !== undefined ? PubSub.publish(outbox, visibility(tab, shown)) : Effect.void,
           ),
         );
       },
@@ -1092,6 +1136,19 @@ export const make = Effect.gen(function* () {
     attach,
     detach,
     loadFailed,
+    get displayInactive() {
+      return displayInactive;
+    },
+    setDisplayInactive(inactive) {
+      if (displayInactive === inactive) return;
+      displayInactive = inactive;
+      emit({ type: "display", inactive });
+      if (inactive) {
+        for (const tab of tabs.values()) {
+          if (tab.focusEmulated) releaseFocusWhenIdle(tab);
+        }
+      }
+    },
     isShown,
     setShown,
     setCaptureDrawn,

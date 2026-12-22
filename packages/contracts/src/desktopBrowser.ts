@@ -8,6 +8,7 @@ const TabKey = {
 };
 
 export const DesktopBrowserEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("display"), inactive: Schema.Boolean }),
   Schema.Struct({ type: Schema.Literal("attached"), ...TabKey }),
   /** Its `<webview>` went away: closed, crashed, swapped, or devtools took the debugger. */
   Schema.Struct({ type: Schema.Literal("detached"), ...TabKey }),
@@ -24,7 +25,12 @@ export const DesktopBrowserEvent = Schema.Union([
     description: Schema.String,
   }),
   /** Its `<webview>` started or stopped being on screen in a desktop window. */
-  Schema.Struct({ type: Schema.Literal("shown"), ...TabKey, shown: Schema.Boolean }),
+  Schema.Struct({
+    type: Schema.Literal("shown"),
+    ...TabKey,
+    shown: Schema.Boolean,
+    keepAlive: Schema.optional(Schema.Boolean),
+  }),
 ]);
 export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 

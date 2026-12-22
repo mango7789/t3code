@@ -76,7 +76,9 @@ export function useLiveRefresh(
   useEffect(() => {
     if (!enabled) return;
     const clock = clockFor(viewId);
-    const visible = () => document.visibilityState === "visible";
+    const visible = () =>
+      document.visibilityState === "visible" &&
+      !document.documentElement.hasAttribute("data-display-inactive");
     const idle = (now: number) => now - lastInteractedAt >= LIVE_REFRESH_IDLE_AFTER_MS;
     const readIfDue = (now: number) => {
       if (clock.lastRead !== null && now - clock.lastRead < LIVE_REFRESH_MIN_INTERVAL_MS) return;
@@ -111,14 +113,16 @@ export function useLiveRefresh(
     };
 
     const stopWatchingInteraction = watchInteraction(resume);
-    if (refreshOnShow) readIfDue(Date.now());
+    if (refreshOnShow && visible()) readIfDue(Date.now());
     else onArrival();
     syncTimer();
     window.addEventListener("focus", onArrival);
+    window.addEventListener("t3-display-change", resume);
     document.addEventListener("visibilitychange", resume);
     return () => {
       clearInterval(timer);
       window.removeEventListener("focus", onArrival);
+      window.removeEventListener("t3-display-change", resume);
       document.removeEventListener("visibilitychange", resume);
       stopWatchingInteraction();
     };

@@ -1,6 +1,12 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { deadlineStore, recordServerClock, secondTick, toServerClock } from "./clock.ts";
+import {
+  setRenderClocksPaused,
+  deadlineStore,
+  recordServerClock,
+  secondTick,
+  toServerClock,
+} from "./clock.ts";
 
 describe("deadlineStore", () => {
   afterEach(() => {
@@ -44,6 +50,17 @@ describe("secondTick", () => {
     vi.advanceTimersByTime(1);
     expect(secondTick.getSnapshot()).toBe(6_000);
     expect(listener).toHaveBeenCalledTimes(1);
+    setRenderClocksPaused(true);
+    try {
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(60_000);
+      expect(secondTick.getSnapshot()).toBe(6_000);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      setRenderClocksPaused(false);
+    }
+    expect(secondTick.getSnapshot()).toBe(66_000);
+    expect(listener).toHaveBeenCalledTimes(2);
     unsubscribe();
     expect(vi.getTimerCount()).toBe(0);
   });

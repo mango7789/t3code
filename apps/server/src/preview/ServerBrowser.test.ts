@@ -367,6 +367,7 @@ let keyCopy = "";
 let contextFailure: Error | null = null;
 let pageSetupFailure: Error | null = null;
 let initialNavigation: (() => Promise<void>) | null = null;
+let displayInactive = false;
 let desktopRendersNext = false;
 let desktopPageUrl = "about:blank";
 /** Replaces the answer to the desktop page's size reads. */
@@ -425,6 +426,10 @@ const dependencies = Layer.mergeAll(
   }),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
+    keepAlive: () => false,
+    get displayInactive() {
+      return displayInactive;
+    },
     awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     detached: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
       Effect.acquireRelease(
@@ -540,6 +545,7 @@ beforeEach(() => {
   initialNavigation = null;
   pageCopy = "";
   keyCopy = "";
+  displayInactive = false;
   desktopTabs.clear();
   shownDesktopTabs.clear();
   desktopRendersNext = false;
@@ -3782,6 +3788,53 @@ it.effect("failed session and browser launches release capacity, as does closing
         input: {},
       });
       expect(status.tabs).toHaveLength(8);
+      expect(
+        yield* broker
+          .invoke<PreviewAutomationStatus>({
+            scope: asSession("other-agent"),
+            operation: "open",
+            input: { reuseExistingTab: false, open: false },
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "tabLimit" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a sleeping desktop blocks new agent tabs and reclaims only idle hidden ones", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const broker = yield* Broker.PreviewAutomationBroker;
+      const manager = yield* Manager.PreviewManager;
+      const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
+      yield* ServerBrowser.ServerBrowser;
+      yield* Effect.yieldNow;
+      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      const open = () => {
+        desktopRendersNext = true;
+        return broker.invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, open: false },
+        });
+      };
+      const hidden = (yield* open()).tabId!;
+      const shown = (yield* open()).tabId!;
+      shownDesktopTabs.add(shown);
+      const finish = yield* activity.begin(testThread.threadId);
+      displayInactive = true;
+      expect(yield* open().pipe(Effect.flip)).toMatchObject({ reason: "interrupted" });
+      yield* TestClock.adjust("3 minutes");
+      expect(releasedDesktopTabs).toEqual([]);
+      yield* finish;
+      yield* TestClock.adjust("2 minutes");
+      expect(
+        (yield* manager.list({ threadId: testThread.threadId })).sessions.map((s) => s.tabId),
+      ).toEqual([shown]);
+      expect(releasedDesktopTabs).toEqual([hidden]);
+      displayInactive = false;
+      expect((yield* open()).available).toBe(true);
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3795,10 +3848,17 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       yield* Effect.yieldNow;
       const now = vi.spyOn(Date, "now").mockReturnValue(0);
       yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
-      const open = (providerSessionId: string) => {
+      const threads = [
+        testThread.threadId,
+        ...[1, 2, 3, 4].map((i) => ThreadId.make("other-" + i)),
+      ];
+      const allSessions = Effect.forEach(threads, (threadId) => manager.list({ threadId })).pipe(
+        Effect.map((lists) => lists.flatMap((list) => list.sessions)),
+      );
+      const open = (providerSessionId: string, threadId = threads[4]!) => {
         desktopRendersNext = true;
         return broker.invoke<PreviewAutomationStatus>({
-          scope: asSession(providerSessionId),
+          scope: { ...scope, thread: { ...testThread, providerSessionId, threadId } },
           operation: "open",
           input: { reuseExistingTab: false, open: false },
         });
@@ -3806,7 +3866,9 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       const opened: Array<string> = [];
       for (let index = 0; index < 32; index++) {
         now.mockReturnValue(index);
-        opened.push((yield* open(`agent-${Math.floor(index / 8)}`)).tabId!);
+        opened.push(
+          (yield* open(`agent-${Math.floor(index / 8)}`, threads[Math.floor(index / 8)]!)).tabId!,
+        );
       }
 
       now.mockReturnValue(100);
@@ -3824,7 +3886,9 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
 
       now.mockReturnValue(31 * 60 * 1000);
       // A session at its own limit couldn't use a freed slot, so nothing closes for it.
-      expect(yield* open("agent-3").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+      expect(yield* open("agent-3", threads[3]!).pipe(Effect.flip)).toMatchObject({
+        reason: "tabLimit",
+      });
       expect(releasedDesktopTabs).toEqual([]);
       // Tabs a desktop window shows keep their slots however long they sit idle.
       for (const tabId of opened) shownDesktopTabs.add(tabId);
@@ -3853,7 +3917,7 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
         Stream.runHead,
       );
       expect(releasedDesktopTabs).toEqual([opened[2]]);
-      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      const sessions = yield* allSessions;
       expect(sessions.map((session) => session.tabId).toSorted()).toEqual(
         [...opened.filter((tabId) => tabId !== opened[2]), fresh.tabId!].toSorted(),
       );
@@ -3878,7 +3942,7 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       closingPage.unloadGate.resolve();
       const concurrent = yield* Effect.all([Fiber.join(firstOpen), Fiber.join(secondOpen)]);
       expect(concurrent.every((status) => status.available)).toBe(true);
-      const remaining = (yield* manager.list({ threadId: scope.thread.threadId })).sessions;
+      const remaining = yield* allSessions;
       expect(remaining).toHaveLength(32);
       const closedBeforeReturn = yield* Deferred.make<void>();
       const finishClose = yield* Deferred.make<void>();
@@ -3902,7 +3966,7 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       expect(takingFreedSlot.available).toBe(true);
       yield* Deferred.succeed(finishClose, undefined);
       expect((yield* Fiber.join(reclaimingOpen)).available).toBe(true);
-      expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toHaveLength(32);
+      expect(yield* allSessions).toHaveLength(32);
       expect(remaining.some((session) => session.tabId === opened[3])).toBe(false);
       expect(remaining.some((session) => session.tabId === opened[4])).toBe(false);
     }),

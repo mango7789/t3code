@@ -280,6 +280,27 @@ describe("GhosttyTerminalSurface visibility", () => {
     vi.restoreAllMocks();
   });
 
+  it("buffers terminal output without painting until the display wakes", async () => {
+    const harness = createHarness();
+    const surface = await harness.create();
+    harness.flushFrame();
+    const root = new Set<string>(["data-display-inactive"]);
+    Object.assign(document, {
+      documentElement: { hasAttribute: (name: string) => root.has(name) },
+    });
+    window.dispatchEvent(new Event("t3-display-change"));
+    harness.snapshot.mockClear();
+    surface.write("during sleep");
+    harness.flushFrame();
+    expect(harness.snapshot).not.toHaveBeenCalled();
+    root.clear();
+    window.dispatchEvent(new Event("t3-display-change"));
+    harness.flushFrame();
+    expect(harness.snapshot).toHaveBeenCalledTimes(1);
+    surface.selectAll();
+    expect(surface.getSelection()).toBe("during sleep");
+  });
+
   it("preserves shell Ctrl+A and ordinary application navigation", async () => {
     vi.stubGlobal("navigator", { platform: "Linux x86_64" });
     const harness = createHarness();

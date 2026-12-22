@@ -14,35 +14,42 @@ export interface ClockStore<A> {
 // setTimeout fires immediately for delays beyond a signed 32-bit int.
 const MAX_TIMEOUT_MS = 2_147_483_647;
 
+let renderClocksPaused = false;
+const syncClocks = new Set<() => void>();
+
+export function setRenderClocksPaused(paused: boolean) {
+  if (renderClocksPaused === paused) return;
+  renderClocksPaused = paused;
+  for (const sync of syncClocks) sync();
+}
+
 function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
   let value = read();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
 
-  // Each tick lands on a wall-clock boundary so every subscriber updates in
-  // the same frame instead of each drifting on its own phase.
-  const schedule = () => {
-    timer = setTimeout(
-      () => {
-        timer = undefined;
-        const next = read();
-        if (next !== value) {
-          value = next;
-          for (const listener of listeners) listener();
-        }
-        // Listeners may unsubscribe (stopping the clock) or resubscribe (arming
-        // a fresh timer) while notified; only continue a clock nobody re-armed.
-        if (listeners.size > 0 && timer === undefined) schedule();
-      },
-      periodMs - (Date.now() % periodMs),
-    );
+  const tick = () => {
+    timer = undefined;
+    if (renderClocksPaused || listeners.size === 0) return;
+    const next = read();
+    if (next !== value) {
+      value = next;
+      for (const listener of listeners) listener();
+    }
+    if (listeners.size > 0 && timer === undefined && !renderClocksPaused) {
+      timer = setTimeout(tick, periodMs - (Date.now() % periodMs));
+    }
   };
+  syncClocks.add(() => {
+    clearTimeout(timer);
+    tick();
+  });
 
   return {
     subscribe: (listener) => {
       if (listeners.size === 0) {
         value = read();
-        schedule();
+        if (!renderClocksPaused) timer = setTimeout(tick, periodMs - (Date.now() % periodMs));
       }
       listeners.add(listener);
       return () => {
@@ -54,7 +61,7 @@ function makeTickStore<A>(read: () => A, periodMs: number): ClockStore<A> {
       };
     },
     getSnapshot: () => {
-      if (timer === undefined) value = read();
+      if (listeners.size === 0) value = read();
       return value;
     },
   };

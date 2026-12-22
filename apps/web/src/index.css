@@ -667,19 +667,18 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-/* Leave finite exit animations alone so hidden dialogs can finish unmounting. */
-:root[data-display-inactive]
-  :is(
-    .sidebar-activity-beam,
-    .live-activity-focus,
-    .live-activity-focus-counter,
-    .live-activity-dots,
-    [class*="animate-spin"],
-    [class*="animate-pulse"],
-    [class*="animate-status-"],
-    .animate-skeleton
-  ) {
-  animation-play-state: paused !important;
+/* Let exit animations finish so hidden dialogs release their focus traps. */
+:root[data-display-inactive],
+:root[data-display-inactive] *,
+:root[data-display-inactive] *::before,
+:root[data-display-inactive] *::after {
+  animation-duration: 0.001ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+  caret-color: transparent !important;
   will-change: auto !important;
 }
 

@@ -2056,7 +2056,17 @@ export class GhosttyTerminalSurface {
     this.scrollViewport(delta);
   };
 
+  private readonly onDisplayChange = () => {
+    if (this.mount.ownerDocument.documentElement?.hasAttribute("data-display-inactive")) {
+      this.cancelRender();
+    } else {
+      this.forceFullRender = true;
+      this.requestRender();
+    }
+  };
+
   private installEvents(): void {
+    this.view.addEventListener("t3-display-change", this.onDisplayChange);
     this.input.addEventListener("keydown", this.onKeyDown);
     this.input.addEventListener("keyup", this.onKeyUp);
     // App shortcuts stop propagation at window, so observe the same capture target.
@@ -2093,6 +2103,7 @@ export class GhosttyTerminalSurface {
     this.input.removeEventListener("keyup", this.onKeyUp);
     this.view.removeEventListener("keyup", this.onWindowKeyUp, { capture: true });
     this.view.removeEventListener("keydown", this.onWindowKeyDown, { capture: true });
+    this.view.removeEventListener("t3-display-change", this.onDisplayChange);
     this.input.removeEventListener("focus", this.onFocus);
     this.input.removeEventListener("blur", this.onBlur);
     this.input.removeEventListener("input", this.onInput);
@@ -2175,6 +2186,7 @@ export class GhosttyTerminalSurface {
   }
 
   private requestRender(): void {
+    if (this.mount.ownerDocument.documentElement?.hasAttribute("data-display-inactive")) return;
     if (this.disposed || !this.visible || !this.hasSize) return;
     if (this.deferSynchronizedRender() || this.frame !== 0) return;
     this.frame = window.requestAnimationFrame(() => {
@@ -2226,6 +2238,7 @@ export class GhosttyTerminalSurface {
   }
 
   private renderFrame(): void {
+    if (this.mount.ownerDocument.documentElement?.hasAttribute("data-display-inactive")) return;
     if (this.disposed || !this.visible) return;
     if (this.frame !== 0) {
       window.cancelAnimationFrame(this.frame);

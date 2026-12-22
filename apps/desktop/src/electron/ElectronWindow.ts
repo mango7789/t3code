@@ -25,7 +25,7 @@ import { startWindowsForegroundFocusThread } from "./WindowsForegroundFocusThrea
 
 // A display can sleep while Chromium still considers the document visible.
 // Waking the display does not imply that the user has unlocked the session.
-function observeMacDisplay(window: Electron.BrowserWindow) {
+function observeMacDisplay(window: Electron.BrowserWindow, onChange?: (inactive: boolean) => void) {
   const { powerMonitor, systemPreferences } = Electron;
   const contents = window.webContents;
   let locked = powerMonitor.getSystemIdleState(1) === "locked";
@@ -33,7 +33,9 @@ function observeMacDisplay(window: Electron.BrowserWindow) {
   let suspended = false;
   const sync = () => {
     if (!contents.isDestroyed()) {
-      contents.send(DISPLAY_INACTIVE_CHANNEL, locked || asleep || suspended);
+      const inactive = locked || asleep || suspended;
+      onChange?.(inactive);
+      contents.send(DISPLAY_INACTIVE_CHANNEL, inactive);
     }
   };
   const lock = () => {
@@ -70,6 +72,7 @@ function observeMacDisplay(window: Electron.BrowserWindow) {
   powerMonitor.on("unlock-screen", unlock);
   powerMonitor.on("suspend", suspend);
   powerMonitor.on("resume", resume);
+  onChange?.(locked);
   contents.on("dom-ready", sync);
   contents.once("destroyed", () => {
     powerMonitor.off("lock-screen", lock);
@@ -173,7 +176,10 @@ export class ElectronWindow extends Context.Service<
     /** Auxiliary windows are never returned as the main-or-first fallback. */
     readonly create: (
       options: Electron.BrowserWindowConstructorOptions,
-      behavior?: { readonly auxiliary?: boolean },
+      behavior?: {
+        readonly auxiliary?: boolean;
+        readonly onDisplayChange?: (inactive: boolean) => void;
+      },
     ) => Effect.Effect<Electron.BrowserWindow, ElectronWindowCreateError>;
     readonly main: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
     readonly currentMainOrFirst: Effect.Effect<Option.Option<Electron.BrowserWindow>>;
@@ -305,7 +311,7 @@ export const make = Effect.gen(function* () {
         try: () => {
           const window = new Electron.BrowserWindow(options);
           if (platform === "darwin" && webPreferences?.preload && !behavior?.auxiliary) {
-            observeMacDisplay(window);
+            observeMacDisplay(window, behavior?.onDisplayChange);
           }
           if (behavior?.auxiliary === true) auxiliaryWindows.add(window);
           if (options.titleBarOverlay !== undefined && options.titleBarOverlay !== false) {
