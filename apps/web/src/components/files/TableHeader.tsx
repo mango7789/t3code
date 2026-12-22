@@ -1,19 +1,13 @@
 import { useGT } from "gt-react";
-import {
-  ArrowDownIcon,
-  ArrowUpDownIcon,
-  ArrowUpIcon,
-  CheckIcon,
-  FunnelIcon,
-  Table2Icon,
-  XIcon,
-} from "lucide-react";
-import { useState } from "react";
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, FunnelIcon, Table2Icon } from "lucide-react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { Checkbox } from "~/components/ui/checkbox";
+import { Spinner } from "~/components/ui/spinner";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
-import type { TableQuery } from "./largeTextProtocol";
+import type { ColumnValues, TableQuery } from "./largeTextProtocol";
 
 export function TableToggle({
   active,
@@ -36,20 +30,148 @@ export function TableToggle({
   );
 }
 
+type TableLayout = {
+  widths: Record<number, number>;
+  heights: Record<number, number>;
+  order?: number[];
+};
+
+export const emptyTableLayout: TableLayout = { widths: {}, heights: {} };
+
 export type TableControls = {
   query: TableQuery;
   onQuery: (query: TableQuery) => void;
   pinned: boolean;
+  loadValues: (
+    column: number,
+    search: string,
+    receive: (result: ColumnValues | null) => void,
+  ) => (() => void) | undefined;
+  layout: TableLayout;
+  setLayout: Dispatch<SetStateAction<TableLayout>>;
 };
 
+type HeaderProps = {
+  column: number;
+  label: string;
+  controls: TableControls;
+};
+
+function FilterForm({ column, label, controls, close }: HeaderProps & { close: () => void }) {
+  const gt = useGT();
+  const { query, onQuery, loadValues } = controls;
+  const filter = query.filters[column];
+  const [text, setText] = useState(typeof filter === "string" ? filter : "");
+  const [selected, setSelected] = useState(() => new Set(typeof filter === "string" ? [] : filter));
+  const [reply, setReply] = useState<{ search: string; result: ColumnValues | null }>();
+  const search = text.trim();
+  const result = reply?.search === search ? reply.result : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to column values only while this filter is open.
+  useEffect(() => {
+    let cancel: (() => void) | undefined;
+    const start = () => {
+      cancel = loadValues(column, search, (result) => setReply({ search, result }));
+    };
+    if (!search) {
+      start();
+      return cancel;
+    }
+    const timer = setTimeout(start, 150);
+    return () => {
+      clearTimeout(timer);
+      cancel?.();
+    };
+  }, [column, search, loadValues]);
+  const apply = (value: string | string[]) => {
+    const filters = { ...query.filters };
+    if (value.length) filters[column] = value;
+    else delete filters[column];
+    if (value !== (filter ?? "")) onQuery({ ...query, filters });
+    close();
+  };
+  const options = search ? result?.values : [...new Set([...(result?.values ?? []), ...selected])];
+  return (
+    <form
+      className="flex min-w-0 flex-col gap-2 text-xs"
+      style={{ maxHeight: "calc(var(--available-height) - 1rem)" }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        apply(selected.size ? [...selected] : search);
+      }}
+    >
+      <Input
+        size="compact"
+        aria-label={label}
+        value={text}
+        onChange={(event) => setText(event.currentTarget.value)}
+        placeholder={gt`Filter` + " · " + label}
+      />
+      <div className="min-h-0 max-h-52 overflow-y-auto overscroll-contain">
+        {result === undefined ? (
+          <div className="flex justify-center py-3">
+            <Spinner size="sm" />
+          </div>
+        ) : !result ? (
+          <p className="py-2 text-muted-foreground">{gt`Could not load values`}</p>
+        ) : !options?.length ? (
+          <p className="py-2 text-muted-foreground">{gt`No matches found.`}</p>
+        ) : (
+          options.map((value) => (
+            <label
+              key={value}
+              className="flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded px-1 hover:bg-accent"
+            >
+              <Checkbox
+                checked={selected.has(value)}
+                onCheckedChange={(checked) =>
+                  setSelected((previous) => {
+                    const next = new Set(previous);
+                    if (checked) next.add(value);
+                    else next.delete(value);
+                    return next;
+                  })
+                }
+              />
+              <SharedTooltipTrigger
+                label={value}
+                disabled={!value}
+                render={<span className="truncate whitespace-pre" />}
+              >
+                {value || gt`(Blanks)`}
+              </SharedTooltipTrigger>
+            </label>
+          ))
+        )}
+        {result?.truncated && (
+          <p className="px-1 py-1 text-muted-foreground">{gt`Search for more values`}</p>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center justify-between gap-2 border-t pt-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="compact"
+          onClick={() => apply("")}
+        >{gt`Clear`}</Button>
+        <Button type="submit" size="compact">
+          {gt`Apply`}
+          {selected.size ? " · " + selected.size : ""}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export const COLUMN_DRAG_TYPE = "application/x-t3-table-column";
 export function TableHeader({
   column,
   label,
   controls,
-}: {
-  column: number;
-  label: string;
-  controls: TableControls;
+  position,
+  move,
+}: HeaderProps & {
+  position: number;
+  move: (from: number, to: number) => void;
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -58,13 +180,6 @@ export function TableHeader({
   const filter = query.filters[column];
   const Icon =
     direction === "ascending" ? ArrowUpIcon : direction ? ArrowDownIcon : ArrowUpDownIcon;
-  const apply = (value: string) => {
-    const filters = { ...query.filters };
-    if (value) filters[column] = value;
-    else delete filters[column];
-    if (value !== (filter ?? "")) onQuery({ ...query, filters });
-    setOpen(false);
-  };
   return (
     <>
       <SharedTooltipTrigger
@@ -72,7 +187,19 @@ export function TableHeader({
         render={
           <button
             type="button"
-            className="group flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 pl-3 hover:bg-primary/10 focus-visible:-outline-offset-2"
+            draggable
+            aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+            onDragStart={(event) => {
+              event.dataTransfer.effectAllowed = "move";
+              event.dataTransfer.setData(COLUMN_DRAG_TYPE, String(position));
+            }}
+            onKeyDown={(event) => {
+              if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight"))
+                return;
+              event.preventDefault();
+              move(position, position + (event.key === "ArrowLeft" ? -1 : 1));
+            }}
+            className="group flex h-full min-w-0 flex-1 cursor-grab items-center gap-1 pl-3 select-none hover:bg-primary/10 focus-visible:-outline-offset-2 active:cursor-grabbing"
             onClick={() => {
               const sort =
                 direction === "descending"
@@ -107,35 +234,14 @@ export function TableHeader({
           />
         </PopoverTrigger>
         <PopoverPopup padding="compact" width="sm" align="end">
-          <form
-            className="flex items-center gap-1"
-            onSubmit={(event) => {
-              event.preventDefault();
-              apply(String(new FormData(event.currentTarget).get("filter") ?? "").trim());
-            }}
-          >
-            <Input
-              name="filter"
-              size="compact"
-              aria-label={label}
-              defaultValue={filter}
-              placeholder={gt`Filter` + " · " + label}
+          {open && (
+            <FilterForm
+              column={column}
+              label={label}
+              controls={controls}
+              close={() => setOpen(false)}
             />
-            {filter && (
-              <Button
-                type="button"
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Clear`}
-                onClick={() => apply("")}
-              >
-                <XIcon />
-              </Button>
-            )}
-            <Button type="submit" size="icon-xs" aria-label={gt`Filter`}>
-              <CheckIcon />
-            </Button>
-          </form>
+          )}
         </PopoverPopup>
       </Popover>
     </>

@@ -13,7 +13,16 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
-import { Undo2 } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  ListCollapse,
+  LocateFixed,
+  RefreshCw,
+  Search,
+  Undo2,
+  X,
+} from "lucide-react";
 import { type Ref, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -33,7 +42,11 @@ import {
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
 
-import { FilePanelLayoutContext, PANEL_TAB_ROW_CLASS } from "./filePanelLayout";
+import {
+  FILE_EXPLORER_ROW_CLASS,
+  FilePanelLayoutContext,
+  PANEL_TAB_ROW_CLASS,
+} from "./filePanelLayout";
 import { useAtomValue } from "@effect/atom-react";
 import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
@@ -145,6 +158,35 @@ function clearTreeSelection(model: FileTreeModel) {
 
 function treePath(entry: ProjectEntry): string {
   return entry.kind === "directory" ? `${entry.path}/` : entry.path;
+}
+
+function ExplorerAction({
+  label,
+  icon: Icon,
+  onClick,
+  disabled,
+}: {
+  label: string;
+  icon: typeof Search;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <SharedTooltipTrigger
+      label={label}
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost"
+          aria-label={label}
+          onClick={onClick}
+          disabled={disabled}
+        />
+      }
+    >
+      <Icon className="size-3.5" />
+    </SharedTooltipTrigger>
+  );
 }
 
 function FileSearchField({
@@ -315,8 +357,22 @@ export default function FileBrowserPanel({
   );
   const entriesRef = useRef(byPath);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
-  const handledDirectory = useRef<typeof directoryRequest>(undefined);
-  const folderPath = directoryRequest?.folderPath;
+  const [rootCollapsed, setRootCollapsed] = useState(false);
+  const [navigation, setNavigation] = useState<{
+    directory: typeof directoryRequest;
+    file?: string;
+  }>({ directory: directoryRequest });
+  if (navigation.directory !== directoryRequest) {
+    setNavigation({ directory: directoryRequest });
+    setRootCollapsed(false);
+  }
+  const handledNavigation = useRef<typeof navigation | null>(null);
+  const navigationPath =
+    navigation.file === undefined
+      ? navigation.directory?.folderPath
+      : navigation.file === selectedPath
+        ? navigation.file
+        : null;
 
   // Shadow-DOM row rects are unreliable; capture the composed contextmenu event's viewport position.
   const contextMenuPointerRef = useRef<{
@@ -531,6 +587,7 @@ export default function FileBrowserPanel({
     node?.focus();
   });
   const focusSearch = () => {
+    setRootCollapsed(false);
     setSearchOpen(true);
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
@@ -591,11 +648,11 @@ export default function FileBrowserPanel({
   }, [entries, changes, model]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load ancestors only for explicit folder navigation
   useEffect(() => {
-    if (!folderPath) return;
+    if (!navigationPath) return;
     const controller = new AbortController();
-    void loadFileAncestors(folderPath, load, { signal: controller.signal });
+    void loadFileAncestors(navigationPath, load, { signal: controller.signal });
     return () => controller.abort();
-  }, [folderPath, load]);
+  }, [navigationPath, load]);
   const handleSearchValueChange = (value: string) => {
     if (value.trim().length === 0) search.close();
     else search.setValue(value);
@@ -666,24 +723,28 @@ export default function FileBrowserPanel({
       setAllDirectoriesExpanded(model, expandableDirectoryPaths, true);
   }, [expandableDirectoryPaths, expandAll, model, query]);
 
-  const listedFolder =
-    folderPath && byPath.get(folderPath)?.kind === "directory" ? folderPath : null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only folder navigation may expand or scroll the imperative tree
+  const destination = navigationPath && byPath.get(navigationPath);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expand and scroll Pierre only for explicit folder navigation or a reveal request
   useEffect(() => {
-    if (!directoryRequest || handledDirectory.current === directoryRequest || !listedFolder) return;
-    const target = model.getItem(listedFolder + "/");
-    if (!target || !("expand" in target)) return;
-    handledDirectory.current = directoryRequest;
+    if (!destination || handledNavigation.current === navigation) return;
+    if (!navigation.file && destination.kind !== "directory") return;
+    const path = treePath(destination);
+    const target = model.getItem(path);
+    if (!target) return;
+    handledNavigation.current = navigation;
     model.closeSearch();
-    const segments = listedFolder.split("/");
-    let ancestor = "";
-    for (const segment of segments) {
-      ancestor += segment + "/";
-      const item = model.getItem(ancestor);
+    let slash = path.indexOf("/");
+    while (slash !== -1) {
+      const item = model.getItem(path.slice(0, slash + 1));
       if (item && "expand" in item) item.expand();
+      slash = path.indexOf("/", slash + 1);
     }
-    model.scrollToPath(listedFolder + "/", { focus: false, offset: "nearest" });
-  }, [directoryRequest, listedFolder, model]);
+    if (navigation.file) {
+      clearTreeSelection(model);
+      target.select();
+    }
+    model.scrollToPath(path, { focus: false, offset: "nearest" });
+  }, [navigation, destination, model]);
 
   const listedSelection = selectedPath && byPath.has(selectedPath) ? selectedPath : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reflect tab changes without moving the tree's focus, scroll position or expansion
@@ -694,6 +755,20 @@ export default function FileBrowserPanel({
     clearTreeSelection(model);
     if (listedSelection) model.getItem(listedSelection)?.select();
   }, [model, listedSelection]);
+
+  const searchField = searchOpen && (
+    <FileSearchField
+      ref={attachSearch}
+      name="project-files-search"
+      ariaLabel={gt`Search ${{ projectName }} files`}
+      value={query}
+      onValueChange={handleSearchValueChange}
+      onClose={closeSearch}
+    />
+  );
+  const rootName = fileDisplayName(cwd) || projectName;
+  const collapsed = showTreeHeader && rootCollapsed;
+  const Chevron = collapsed ? ChevronRight : ChevronDown;
 
   return (
     <div
@@ -742,125 +817,173 @@ export default function FileBrowserPanel({
         focusSearch();
       }}
     >
+      {showTreeHeader && (
+        <div className={cn(PANEL_TAB_ROW_CLASS, "gap-0.5 px-1 text-xs text-muted-foreground")}>
+          {searchOpen ? (
+            <>
+              {searchField}
+              <ExplorerAction label={gt`Close search`} icon={X} onClick={closeSearch} />
+            </>
+          ) : (
+            <>
+              <span className="min-w-0 flex-1 truncate px-1 font-medium">
+                <T>Explorer</T>
+              </span>
+              <ExplorerAction label={gt`Search files`} icon={Search} onClick={focusSearch} />
+              <ExplorerAction
+                label={gt`Reveal current file`}
+                icon={LocateFixed}
+                disabled={!selectedPath}
+                onClick={() => {
+                  setRootCollapsed(false);
+                  if (selectedPath)
+                    setNavigation({ directory: directoryRequest, file: selectedPath });
+                }}
+              />
+            </>
+          )}
+        </div>
+      )}
       {showTreeHeader || externalFolder ? (
-        <div className={cn(PANEL_TAB_ROW_CLASS, "gap-1 px-2 text-xs")}>
-          <SharedTooltipTrigger
-            label={cwd}
-            render={<span className="min-w-0 flex-1 truncate font-semibold" />}
-          >
-            {fileDisplayName(cwd) || projectName}
-          </SharedTooltipTrigger>
-          {externalFolder && (
+        <div
+          className={cn(
+            showTreeHeader ? FILE_EXPLORER_ROW_CLASS : PANEL_TAB_ROW_CLASS,
+            "gap-0.5 px-1 text-xs text-muted-foreground",
+            showTreeHeader && "mb-1.5",
+          )}
+        >
+          {showTreeHeader ? (
+            <button
+              type="button"
+              aria-expanded={!collapsed}
+              className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm text-foreground hover:bg-accent focus-visible:ring-inset focus-visible:ring-1 focus-visible:ring-ring"
+              onClick={() => setRootCollapsed(!collapsed)}
+            >
+              <Chevron className="size-3.5 shrink-0" />
+              <SharedTooltipTrigger
+                label={cwd}
+                render={<span className="truncate font-semibold" />}
+              >
+                {rootName}
+              </SharedTooltipTrigger>
+            </button>
+          ) : (
             <SharedTooltipTrigger
-              label={gt`Back to project`}
+              label={cwd}
               render={
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={gt`Back to project`}
-                  onClick={returnToProject}
-                />
+                <span className="min-w-0 flex-1 truncate px-1 font-semibold text-foreground" />
               }
             >
-              <Undo2 className="size-3.5" />
+              {rootName}
             </SharedTooltipTrigger>
+          )}
+          {showTreeHeader && (
+            <>
+              <ExplorerAction label={gt`Refresh files`} icon={RefreshCw} onClick={handleRefresh} />
+              <ExplorerAction
+                label={gt`Collapse all folders`}
+                icon={ListCollapse}
+                disabled={collapsed || !!query.trim() || !directoryPaths.length}
+                onClick={() => {
+                  setExpandAll(false);
+                  pendingExpandedPaths.clear();
+                  setAllDirectoriesExpanded(model, directoryPaths, false);
+                }}
+              />
+            </>
+          )}
+          {externalFolder && (
+            <ExplorerAction label={gt`Back to project`} icon={Undo2} onClick={returnToProject} />
           )}
         </div>
       ) : null}
-      {searchOpen && (
-        <div className="flex shrink-0 items-center border-b px-2 py-1">
-          <FileSearchField
-            ref={attachSearch}
-            name="project-files-search"
-            ariaLabel={gt`Search ${{ projectName }} files`}
-            value={query}
-            onValueChange={handleSearchValueChange}
-            onClose={closeSearch}
-          />
-        </div>
+      {!showTreeHeader && searchOpen && (
+        <div className="flex shrink-0 items-center border-b px-2 py-1">{searchField}</div>
       )}
-      {error || pathSearch.error ? (
-        <button
-          type="button"
-          onClick={handleRefresh}
-          className="p-4 text-left text-xs leading-relaxed text-destructive"
-        >
-          {gt`${{ error: error ?? pathSearch.error }} Click to retry.`}
-        </button>
-      ) : null}
-      {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
-        <div className="px-3 py-1 text-xs text-muted-foreground">
-          <T>More matches available. Refine your search.</T>
-        </div>
-      ) : null}
-      {(!ready || pathSearch.isPending) && (
-        <div
-          role="status"
-          className={
-            entries.length > 0 && !hasNoSearchMatches
-              ? "sr-only"
-              : "px-3 py-1 text-xs text-muted-foreground"
-          }
-        >
-          <T>Loading files…</T>
-        </div>
-      )}
-      {hasNoSearchMatches ? (
-        ready && !isPending && !pathSearch.isPending && !error && !pathSearch.error ? (
-          <div role="status" className="px-3 py-4 text-xs text-muted-foreground">
-            <T>No matching files.</T>
+      <div className={collapsed ? "hidden" : "contents"}>
+        {error || pathSearch.error ? (
+          <button
+            type="button"
+            onClick={handleRefresh}
+            className="p-4 text-left text-xs leading-relaxed text-destructive"
+          >
+            {gt`${{ error: error ?? pathSearch.error }} Click to retry.`}
+          </button>
+        ) : null}
+        {query.trim() && pathSearch.truncated && !pathSearch.isPending ? (
+          <div className="px-3 py-1 text-xs text-muted-foreground">
+            <T>More matches available. Refine your search.</T>
           </div>
-        ) : null
-      ) : (
-        <FileTree
-          model={model}
-          aria-label={gt`${{ projectName }} files`}
-          className="min-h-0 flex-1 overflow-hidden"
-          onKeyDownCapture={(event) => {
-            if (
-              event.defaultPrevented ||
-              event.nativeEvent.isComposing ||
-              event.altKey ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.shiftKey ||
-              (event.key !== "Enter" && event.key !== " ")
-            )
-              return;
-            const path = model.getFocusedPath();
-            if (!path || entriesRef.current.get(path)?.kind !== "file") return;
-            event.preventDefault();
-            if (event.repeat) return;
-            clearTreeSelection(model);
-            model.getItem(path)?.select();
-            onOpenFile(panelPath(path), event.key === "Enter" ? "kept" : "preview");
-          }}
-          onClickCapture={(event) => {
-            if (
-              event.defaultPrevented ||
-              event.button !== 0 ||
-              event.ctrlKey ||
-              event.metaKey ||
-              event.shiftKey ||
-              event.altKey ||
-              dragMention.isDragInProgress()
-            ) {
-              return;
+        ) : null}
+        {(!ready || pathSearch.isPending) && (
+          <div
+            role="status"
+            className={
+              entries.length > 0 && !hasNoSearchMatches
+                ? "sr-only"
+                : "px-3 py-1 text-xs text-muted-foreground"
             }
-            const row = event.nativeEvent
-              .composedPath()
-              .find(
-                (node): node is Element =>
-                  node instanceof Element && node.hasAttribute("data-item-path"),
-              );
-            const path = row?.getAttribute("data-item-path");
-            if (!path || entriesRef.current.get(path)?.kind !== "file") return;
-            onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
-          }}
-          style={pierreTreeStyle(resolvedTheme)}
-          onPointerOver={titleClippedPierreTreeRow}
-        />
-      )}
+          >
+            <T>Loading files…</T>
+          </div>
+        )}
+        {hasNoSearchMatches ? (
+          ready && !isPending && !pathSearch.isPending && !error && !pathSearch.error ? (
+            <div role="status" className="px-3 py-4 text-xs text-muted-foreground">
+              <T>No matching files.</T>
+            </div>
+          ) : null
+        ) : (
+          <FileTree
+            model={model}
+            aria-label={gt`${{ projectName }} files`}
+            className="min-h-0 flex-1 overflow-hidden"
+            onKeyDownCapture={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.nativeEvent.isComposing ||
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                (event.key !== "Enter" && event.key !== " ")
+              )
+                return;
+              const path = model.getFocusedPath();
+              if (!path || entriesRef.current.get(path)?.kind !== "file") return;
+              event.preventDefault();
+              if (event.repeat) return;
+              clearTreeSelection(model);
+              model.getItem(path)?.select();
+              onOpenFile(panelPath(path), event.key === "Enter" ? "kept" : "preview");
+            }}
+            onClickCapture={(event) => {
+              if (
+                event.defaultPrevented ||
+                event.button !== 0 ||
+                event.ctrlKey ||
+                event.metaKey ||
+                event.shiftKey ||
+                event.altKey ||
+                dragMention.isDragInProgress()
+              ) {
+                return;
+              }
+              const row = event.nativeEvent
+                .composedPath()
+                .find(
+                  (node): node is Element =>
+                    node instanceof Element && node.hasAttribute("data-item-path"),
+                );
+              const path = row?.getAttribute("data-item-path");
+              if (!path || entriesRef.current.get(path)?.kind !== "file") return;
+              onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
+            }}
+            style={pierreTreeStyle(resolvedTheme)}
+            onPointerOver={titleClippedPierreTreeRow}
+          />
+        )}
+      </div>
     </div>
   );
 }

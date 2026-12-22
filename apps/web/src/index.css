@@ -2715,7 +2715,6 @@ code {
 @utility sidebar-title {
   font-size: var(--sidebar-title-size, 13px);
 
-  [data-sidebar-folder] &,
   [data-project-thread] & {
     font-size: calc(var(--sidebar-title-size, 13px) - 1px);
   }
@@ -3150,12 +3149,5 @@ address {
   }
   [data-right-panel-tabbar] button:not([data-right-panel-tab-list] button, [data-active-tab]) {
     max-width: 22px;
-  }
-}
-
-@container panel-tabs (width < 23rem) {
-  [data-right-panel-tab-list] [data-active-tab] {
-    gap: 0;
-    padding-inline: 2px;
   }
 }

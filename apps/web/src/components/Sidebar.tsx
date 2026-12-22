@@ -286,7 +286,7 @@ import {
   useDraftTerminalLabels,
   useSidebarDrafts,
 } from "./sidebar/SidebarDraftBlock";
-import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { SidebarTreeHeader } from "./sidebar/SidebarTreeHeader";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import {
   SidebarProjectFolderHeader,
@@ -613,7 +613,7 @@ function sidebarFamilies(threads: readonly EnvironmentThreadShell[]) {
     }
     roots.set(key, byKey.get(current)!);
   }
-  return { parents, roots };
+  return { parents, roots, byKey };
 }
 
 function projectThreadTree(
@@ -717,7 +717,7 @@ function groupByEnvironment<T, K extends "project" | "working">(
         ids,
         expanded,
         count: rows.length,
-        containsCurrent: !expanded && rows.some(isCurrent),
+        containsCurrent: rows.some(isCurrent),
         rows: expanded ? rows : [],
       };
     });
@@ -726,6 +726,7 @@ function groupByEnvironment<T, K extends "project" | "working">(
 function useSidebarThreads(input: {
   readonly projectEnvironmentOrder: ReadonlyMap<EnvironmentId, number>;
   readonly families: ReturnType<typeof sidebarFamilies> | null;
+  readonly draftProject: ScopedProjectRef | null;
   readonly projectScopeKey: string | null;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, EnvironmentServerConfig>;
@@ -957,8 +958,15 @@ function useSidebarThreads(input: {
           );
   const isCurrent = (thread: EnvironmentThreadShell) =>
     thread.id === folderRoute?.threadId && thread.environmentId === folderRoute.environmentId;
-  const containsCurrent = (folder: { threads: readonly EnvironmentThreadShell[] }) =>
-    folderRoute !== null && folder.threads.some(isCurrent);
+  const currentProject =
+    root || (routeRowThreadKey ? families?.byKey.get(routeRowThreadKey) : input.draftProject);
+  const containsCurrent = (folder: { group: SidebarProjectSnapshot }) =>
+    !!currentProject &&
+    folder.group.memberProjectRefs.some(
+      (ref) =>
+        ref.environmentId === currentProject.environmentId &&
+        ref.projectId === currentProject.projectId,
+    );
   const projectSections =
     allFolders &&
     groupByEnvironment(
@@ -996,7 +1004,7 @@ function useSidebarThreads(input: {
         return {
           group: folder.group,
           collapsed,
-          containsCurrent: false,
+          containsCurrent: containsCurrent(folder),
           ...tree.expand(visible, expandedFamilies, threadLimit, activeBranch),
           hiddenThreads: hidden,
           canShowLess: showAll && hasMore,
@@ -1848,6 +1856,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     pinnedKeys,
     activeKeys,
   } = useSidebarThreads({
+    draftProject: routeDraftThread,
     projectEnvironmentOrder,
     families,
     projectScopeKey,
@@ -4345,6 +4354,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         </button>
                       </li>
                     );
+                    const environmentColor = (id: EnvironmentId | undefined) =>
+                      id === localEnvironmentId ? "text-sidebar-local" : "text-sidebar-remote";
                     const environmentHeader = (
                       section: {
                         rowId: string;
@@ -4356,37 +4367,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       parent: string | undefined,
                     ) => {
                       const ids = section.ids;
+                      const color = environmentColor(ids[0]);
                       const label = ids.map((id) => environmentLabelById.get(id) ?? id).join(" · ");
                       return (
-                        <CollapsibleSectionHeader
-                          variant="environment"
+                        <SidebarTreeHeader
                           data-sidebar-row={section.rowId}
                           data-sidebar-parent={parent}
-                          aria-current={section.containsCurrent ? "location" : undefined}
                           expanded={section.expanded}
                           onClick={() => toggleEnvironment(section.rowId)}
-                          accessory={section.count}
-                        >
-                          <span
-                            className={cn(
-                              "flex items-center gap-2",
-                              ids[0] === localEnvironmentId
-                                ? "text-sidebar-local"
-                                : "text-sidebar-remote",
-                            )}
-                          >
+                          currentColor={section.containsCurrent ? color : null}
+                          label={label}
+                          count={section.count}
+                          icon={
                             <EnvironmentMachineIcon
                               kind={environmentMachineById.get(ids[0]!) ?? "server"}
-                              className="size-4 shrink-0"
+                              className={cn("size-4 shrink-0", color)}
                             />
-                            <SharedTooltipTrigger
-                              render={<span className="truncate" />}
-                              label={label}
-                            >
-                              {label}
-                            </SharedTooltipTrigger>
-                          </span>
-                        </CollapsibleSectionHeader>
+                          }
+                        />
                       );
                     };
                     const items: ReactNode[] = [
@@ -4607,7 +4605,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 key={`project-folder:${folder.group.projectKey}`}
                                 group={folder.group}
                                 collapsed={folder.collapsed}
-                                containsCurrent={folder.collapsed && folder.containsCurrent}
+                                currentColor={
+                                  folder.containsCurrent ? environmentColor(section.ids[0]) : null
+                                }
                                 parentRow={section.rowId}
                                 hiddenThreads={folder.hiddenThreads}
                                 onDragProject={

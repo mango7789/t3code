@@ -90,32 +90,87 @@ function sortKey(value: string): string | number {
   return text.endsWith("%") ? number / 100 : number;
 }
 
+function filterValue(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  return trimmed.toLowerCase() === "null" ? "NULL" : value;
+}
+
+function tableTests(filters: TableQuery["filters"], except?: number) {
+  return Object.entries(filters)
+    .filter(([key]) => Number(key) !== except)
+    .map(([key, filter]) => {
+      const column = Number(key);
+      if (typeof filter === "string") {
+        const text = filter.toLowerCase();
+        return (row: string[]) => (row[column] ?? "").toLowerCase().includes(text);
+      }
+      const selected = new Set(filter);
+      return (row: string[]) => selected.has(filterValue(row[column] ?? ""));
+    });
+}
+
+async function* tableBatches() {
+  for (let start = 1; start < entries - 1;) {
+    let end = start + 1;
+    while (end < entries - 1 && end - start < 1024 && at(end + 1) - at(start) <= MAX_RECORD_BYTES)
+      end++;
+    const text = await read(at(start), at(end));
+    yield { start, rows: records(text, end - start) };
+    start = end;
+  }
+}
+
+let valuesRequest: number | undefined;
+async function columnValues({
+  id,
+  column,
+  search,
+  filters,
+}: Extract<TextPreviewRequest, { type: "values" }>) {
+  valuesRequest = id;
+  const tests = tableTests(filters, column);
+  const term = search.toLowerCase();
+  const values = new Set<string>();
+  let truncated = false;
+  let chars = 0;
+  for await (const { rows } of tableBatches()) {
+    if (valuesRequest !== id) return;
+    for (const row of rows) {
+      if (!tests.every((test) => test(row))) continue;
+      const value = filterValue(row[column] ?? "");
+      if (values.has(value) || (term && !value.toLowerCase().includes(term))) continue;
+      // Keep scanning for blanks and NULL even when the regular value list is full.
+      if (value && value !== "NULL" && (values.size >= 200 || chars >= 256_000)) {
+        truncated = true;
+        continue;
+      }
+      values.add(value);
+      chars += value.length;
+    }
+  }
+  const collator = new Intl.Collator(undefined, { numeric: true });
+  const rank = (value: string) => (value === "" ? 0 : value === "NULL" ? 1 : 2);
+  const sorted = [...values].sort((a, b) => rank(a) - rank(b) || collator.compare(a, b));
+  reply({ type: "values", id, result: { values: sorted, truncated } });
+}
+
 async function queryTable(id: number, { sort, filters }: TableQuery) {
   if (!complete || !delimiter) return;
   requested = id;
-  const tests = Object.entries(filters).map(([col, text]) => ({
-    column: Number(col),
-    text: text.toLowerCase(),
-  }));
+  const tests = tableTests(filters);
   let result: Uint32Array | undefined;
   if (sort || tests.length) {
     const matches = new Uint32Array(entries - 1);
     const keys: (string | number)[] = [];
     let count = 1;
-    for (let start = 1; start < entries - 1;) {
-      let end = start + 1;
-      while (end < entries - 1 && end - start < 1024 && at(end + 1) - at(start) <= MAX_RECORD_BYTES)
-        end++;
-      const text = await read(at(start), at(end));
+    for await (const { start, rows } of tableBatches()) {
       if (id !== requested) return;
-      const rows = records(text, end - start);
       for (const [offset, row] of rows.entries()) {
-        if (!tests.every(({ column, text }) => (row[column] ?? "").toLowerCase().includes(text)))
-          continue;
+        if (!tests.every((test) => test(row))) continue;
         matches[count++] = start + offset;
         if (sort) keys[start + offset] = sortKey(row[sort.column] ?? "");
       }
-      start = end;
     }
     result = matches.subarray(0, count);
     if (sort) {
@@ -144,12 +199,10 @@ async function page(index: number, changed = false) {
   if (!complete) wantedPages.add(index);
   const as = encoding;
   let rows: string[][];
-  if (order) {
+  const rowIds = order ? Array.from(order.subarray(start, end)) : undefined;
+  if (rowIds) {
     rows = await Promise.all(
-      Array.from(
-        order.subarray(start, end),
-        async (row) => records(await read(at(row), at(row + 1)), 1)[0] ?? [""],
-      ),
+      Array.from(rowIds, async (row) => records(await read(at(row), at(row + 1)), 1)[0] ?? [""]),
     );
   } else {
     const text = await read(at(start), at(end), as);
@@ -161,7 +214,14 @@ async function page(index: number, changed = false) {
           .split(/\r\n|\n|\r/)
           .map((line) => [line]);
   }
-  reply({ type: "page", index, rows, revision: id, ...(changed ? { viewCount: count } : {}) });
+  reply({
+    type: "page",
+    index,
+    rows,
+    ...(rowIds ? { rowIds } : {}),
+    revision: id,
+    ...(changed ? { viewCount: count } : {}),
+  });
 }
 
 async function copyView(rows: Uint32Array) {
@@ -358,6 +418,14 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
 }
 self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
   const input = event.data;
+  if (input.type === "cancelValues") {
+    if (valuesRequest === input.id) valuesRequest = undefined;
+    return;
+  }
+  if (input.type === "values") {
+    void columnValues(input).catch(() => reply({ type: "values", id: input.id, result: null }));
+    return;
+  }
   void (
     input.type === "open"
       ? open(input)

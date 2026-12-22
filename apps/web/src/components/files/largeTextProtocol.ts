@@ -11,9 +11,13 @@ export const RENDERED_MAX_LINES = 1_200_000;
 export const FULL_TEXT_MAX_BYTES = 64 * 1024 * 1024;
 export type TableQuery = {
   sort: { column: number; direction: "ascending" | "descending" } | null;
-  filters: Record<number, string>;
+  filters: Record<number, string | readonly string[]>;
 };
 export const emptyTableQuery: TableQuery = { sort: null, filters: {} };
+export type ColumnValues = {
+  values: string[];
+  truncated: boolean;
+};
 export type TextPreviewRequest =
   | {
       type: "open";
@@ -26,6 +30,8 @@ export type TextPreviewRequest =
     }
   | { type: "page"; index: number }
   | { type: "query"; revision: number; query: TableQuery }
+  | { type: "values"; id: number; column: number; search: string; filters: TableQuery["filters"] }
+  | { type: "cancelValues"; id: number }
   | { type: "copy"; view?: boolean };
 export type TextPreviewResult =
   | {
@@ -36,6 +42,14 @@ export type TextPreviewResult =
       complete: boolean;
       sizeBytes?: number;
     }
-  | { type: "page"; index: number; rows: string[][]; revision: number; viewCount?: number }
+  | {
+      type: "page";
+      index: number;
+      rows: string[][];
+      rowIds?: number[];
+      revision: number;
+      viewCount?: number;
+    }
+  | { type: "values"; id: number; result: ColumnValues | null }
   | { type: "copy"; text: string }
   | ({ type: "error"; operation: TextPreviewRequest["type"] } & PreviewFailure);

@@ -755,7 +755,7 @@ function SurfaceIcon({
           pathValue={surface.relativePath}
           kind={surface.sshDirectory ? "directory" : "file"}
           theme={theme}
-          className="size-3"
+          className="size-3.5"
         />
       );
     case "terminal":
@@ -1006,7 +1006,8 @@ function SortableTabList(props: {
   );
 }
 
-const INACTIVE_TAB_CLASS = "text-muted-foreground hover:bg-accent/60 hover:text-foreground";
+const INACTIVE_TAB_CLASS =
+  "text-foreground/70 hover:bg-foreground/5 hover:text-foreground before:pointer-events-none before:absolute before:inset-y-1/4 before:right-0 before:w-px before:bg-border/80 last:before:hidden has-[+[data-active-tab=true]]:before:hidden";
 
 interface RightPanelTabHandlers {
   onKeepFile: (relativePath: string) => void;
@@ -1143,7 +1144,7 @@ function RightPanelTab(
                 onKeepFile(surface.relativePath);
               }
             }}
-            className="cursor-pointer flex min-w-0 items-center gap-1 before:absolute before:inset-0 before:-z-10 before:rounded-md"
+            className="flex h-full min-w-0 flex-1 cursor-pointer items-center gap-1.5 before:absolute before:inset-0 before:-z-10"
             aria-pressed={props.active || props.selected}
             aria-label={
               tabActivityState === null
@@ -1173,9 +1174,8 @@ function RightPanelTab(
             </span>
             <span
               className={cn(
-                "min-w-0 overflow-hidden whitespace-nowrap mask-r-from-90% pr-2 -mr-2",
-                isPreviewFileSurface(surface) &&
-                  "underline decoration-muted-foreground/60 decoration-dotted underline-offset-2",
+                "min-w-0 overflow-hidden whitespace-nowrap mask-r-from-90% pr-2 -mr-1",
+                isPreviewFileSurface(surface) && "opacity-75",
               )}
               style={props.badge ? { color: props.badge.color } : undefined}
               dir={sideChatShell === null ? undefined : textDirection(title)}
@@ -1208,13 +1208,12 @@ function RightPanelTab(
       <span
         className={cn(
           "flex shrink-0",
-          !props.badge && "ml-0.5",
           !props.active &&
             "pointer-events-none opacity-0 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100",
         )}
       >
         <Button
-          size="icon-tiny"
+          size="icon-micro"
           variant="ghost-muted"
           aria-label={gt`Close ${{ title }}`}
           onPointerDown={(event) => event.stopPropagation()}
@@ -1223,7 +1222,7 @@ function RightPanelTab(
             onClose(surface);
           }}
         >
-          <X className="size-3" />
+          <X className="size-3.5" />
         </Button>
       </span>
     </>
@@ -1243,14 +1242,11 @@ function RightPanelTab(
       ref={setNodeRef}
       style={{ transform: translation, transition }}
       className={cn(
-        "cursor-pointer group/tab relative isolate flex h-6 min-w-[min(4.5rem,100%)] max-w-52 items-center gap-0.5 rounded-md pr-1 pl-1.5 text-xs",
-
-        props.active && "min-w-[min(6rem,100%)]",
-        props.badge && "min-w-[min(7rem,100%)] gap-0",
+        "group/tab relative isolate flex h-full w-max max-w-56 cursor-pointer items-center gap-1 pr-1.5 pl-2.5 text-xs",
+        surface.kind === "file" ? "max-w-52 shrink-0" : "min-w-[min(6rem,100%)]",
         props.ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
-        "h-full w-max rounded-none border-r border-border/60 px-2.5",
         props.active
-          ? "bg-background text-foreground after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:bg-primary"
+          ? "bg-primary/[0.065] font-medium text-foreground after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:z-1 after:h-0.5 after:rounded-full after:bg-primary"
           : INACTIVE_TAB_CLASS,
         props.selected &&
           "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",

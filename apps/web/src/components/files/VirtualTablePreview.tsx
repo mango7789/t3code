@@ -1,5 +1,6 @@
 /* oxlint-disable react/no-array-index-key -- Positions identify source rows and columns. */
-import { TableHeader, type TableControls } from "./TableHeader";
+import { TableResizeHandle } from "./TableResizeHandle";
+import { COLUMN_DRAG_TYPE, TableHeader, type TableControls } from "./TableHeader";
 import { ReadingCaret } from "./ReadingCaret";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -26,6 +27,7 @@ export default function VirtualTablePreview(props: {
   readonly onCopyAll?: (clipboard: DataTransfer) => void;
   readonly header?: readonly string[] | undefined;
   readonly rowIndexes?: readonly number[] | undefined;
+  readonly getRowId?: (index: number) => number;
   readonly columnIndexes?: readonly number[] | undefined;
   readonly source?: boolean;
   readonly wrap?: boolean;
@@ -69,12 +71,35 @@ export default function VirtualTablePreview(props: {
   const columnWidth = props.source
     ? 0
     : Math.max(128, Math.min(320, available / Math.min(props.columns, 6)));
-  const sizes = Array.from(
+  const { controls } = props;
+  const order = controls?.layout.order;
+  const sourceColumn = (position: number) => order?.[position] ?? position;
+  const moveColumn = (from: number, to: number) => {
+    if (
+      !controls ||
+      from === to ||
+      !Number.isInteger(from) ||
+      from < 0 ||
+      from >= props.columns ||
+      to < 0 ||
+      to >= props.columns
+    )
+      return;
+    const next = Array.from({ length: props.columns }, (_, i) => sourceColumn(i));
+    const moved = next.splice(from, 1)[0]!;
+    next.splice(to, 0, moved);
+    controls.setLayout((current) => ({ ...current, order: next }));
+  };
+  const sourceWidths = Array.from(
     { length: props.columns },
-    (_, column) => measured?.[column] ?? columnWidth,
+    (_, column) => controls?.layout.widths[column] ?? measured?.[column] ?? columnWidth,
   );
-  const pinned = props.controls?.pinned && available >= 180;
-  if (pinned) sizes[0] = Math.min(sizes[0]!, Math.floor(available * 0.55));
+  const pinned = controls?.pinned && available >= 180;
+  if (pinned) {
+    const first = sourceColumn(0);
+    sourceWidths[first] = Math.min(sourceWidths[first]!, Math.floor(available * 0.55));
+  }
+  const sizes = order ? order.map((column) => sourceWidths[column]!) : sourceWidths;
   const offsets = [0];
   for (const size of sizes) offsets.push(offsets[offsets.length - 1]! + size);
   const firstColumn = props.source
@@ -185,8 +210,9 @@ export default function VirtualTablePreview(props: {
               />
               <div style={{ width: pinned ? 0 : offset(firstColumn), flexShrink: 0 }} />
               {columns.map((column) => {
+                const source = sourceColumn(column);
                 const label =
-                  props.header?.[column] || columnLabel(props.columnIndexes?.[column] ?? column);
+                  props.header?.[source] || columnLabel(props.columnIndexes?.[source] ?? source);
                 if (!props.controls)
                   return (
                     <SharedTooltipTrigger
@@ -208,17 +234,51 @@ export default function VirtualTablePreview(props: {
                 const sort = props.controls.query.sort;
                 return (
                   <div
-                    key={column}
+                    key={source}
                     role="columnheader"
                     aria-colindex={column + 1}
-                    aria-sort={sort?.column === column ? sort.direction : "none"}
-                    className={`flex shrink-0 items-center border-r border-border ${fixed ? "sticky z-1 bg-background before:pointer-events-none before:absolute before:inset-0 before:bg-primary/10" : ""}`}
+                    aria-sort={sort?.column === source ? sort.direction : "none"}
+                    className={`flex shrink-0 items-center border-r border-border pr-1 data-drop-target:bg-primary/20 ${fixed ? "sticky z-1 bg-background before:pointer-events-none before:absolute before:inset-0 before:bg-primary/10" : "relative"}`}
+                    onDragOver={(event) => {
+                      if (!event.dataTransfer.types.includes(COLUMN_DRAG_TYPE)) return;
+                      event.preventDefault();
+                      event.dataTransfer.dropEffect = "move";
+                      event.currentTarget.dataset.dropTarget = "";
+                    }}
+                    onDragLeave={(event) => {
+                      if (
+                        event.relatedTarget instanceof Node &&
+                        event.currentTarget.contains(event.relatedTarget)
+                      )
+                        return;
+                      delete event.currentTarget.dataset.dropTarget;
+                    }}
+                    onDrop={(event) => {
+                      delete event.currentTarget.dataset.dropTarget;
+                      const data = event.dataTransfer.getData(COLUMN_DRAG_TYPE);
+                      if (!data) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      moveColumn(Number(data), column);
+                    }}
                     style={{
                       width: sizes[column],
                       ...(fixed ? { left: rowHeader, marginRight: gap } : {}),
                     }}
                   >
-                    <TableHeader column={column} label={label} controls={props.controls} />
+                    <TableHeader
+                      column={source}
+                      label={label}
+                      controls={props.controls}
+                      position={column}
+                      move={moveColumn}
+                    />
+                    <TableResizeHandle
+                      axis="widths"
+                      index={source}
+                      size={sizes[column]!}
+                      setLayout={props.controls.setLayout}
+                    />
                   </div>
                 );
               })}
@@ -231,6 +291,7 @@ export default function VirtualTablePreview(props: {
             {...props}
             columnsVisible={columns}
             sizes={sizes}
+            sourceWidths={sourceWidths}
             hasHorizontalOverflow={hasHorizontalOverflow}
             rowHeader={rowHeader}
             firstColumn={firstColumn}
@@ -248,6 +309,7 @@ function RowPage(
     gap: number;
     columnsVisible: number[];
     sizes: number[];
+    sourceWidths: number[];
     rowHeights?: ReadonlyMap<number, number> | undefined;
     rowHeader: number;
     firstColumn: number;
@@ -271,6 +333,8 @@ function RowPage(
         const row = rows?.[local];
         const index = start + local;
         if (props.header && index === 0) return null;
+        const rowId = props.getRowId?.(index) ?? index;
+        const height = props.controls?.layout.heights[rowId];
         const rowMinHeight = !props.source && row ? props.rowHeights?.get(index) : undefined;
         return (
           <div
@@ -283,7 +347,7 @@ function RowPage(
                 ? `flex min-h-[29px] font-mono ${props.revealLine != null && Math.min(props.count, Math.max(1, props.revealLine)) === index + 1 ? "bg-primary/10" : ""}`
                 : `flex min-h-[29px] border-b border-border/60 ${(index - (props.header ? 1 : 0)) % 2 ? "bg-muted/30" : ""}`
             }
-            style={rowMinHeight ? { minHeight: rowMinHeight } : undefined}
+            style={height ? { height } : rowMinHeight ? { minHeight: rowMinHeight } : undefined}
             data-preview-reveal={
               props.revealLine != null &&
               Math.min(props.count, Math.max(1, props.revealLine)) === index + 1
@@ -302,6 +366,14 @@ function RowPage(
               <span className="sticky top-0 block">
                 {(props.rowIndexes?.[index] ?? index - (props.header ? 1 : 0)) + 1}
               </span>
+              {props.controls && row && (
+                <TableResizeHandle
+                  axis="heights"
+                  index={rowId}
+                  size={height ?? rowMinHeight ?? 29}
+                  setLayout={props.controls.setLayout}
+                />
+              )}
             </div>
             {!props.source ? (
               <div
@@ -322,7 +394,7 @@ function RowPage(
                 className={
                   props.source
                     ? `min-w-0 flex-1 px-3 py-1 ${props.wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}`
-                    : `shrink-0 border-r border-border/40 px-3 py-1.5 whitespace-pre-wrap break-words tabular-nums ${props.pinned && column === 0 ? "relative z-1 bg-background font-medium shadow-sm" : ""}`
+                    : `shrink-0 overflow-hidden border-r border-border/40 px-3 py-1.5 whitespace-pre-wrap break-words tabular-nums ${props.pinned && column === 0 ? "relative z-1 bg-background font-medium shadow-sm" : ""}`
                 }
                 style={
                   props.source
@@ -338,7 +410,7 @@ function RowPage(
                       }
                 }
               >
-                {row?.[column] ?? ""}
+                {row?.[props.controls?.layout.order?.[column] ?? column] ?? ""}
               </div>
             ))}
           </div>
@@ -525,7 +597,7 @@ function ScaledRows(
   }, []);
   const page = Math.floor(first / PREVIEW_PAGE_ROWS);
   const visibleEnd = (first % PREVIEW_PAGE_ROWS) + Math.ceil(position.height / 29) + 1;
-  const sizesKey = `${props.sizes.join(",")}|${typographyKey}`;
+  const sizesKey = `${props.sourceWidths.join(",")}|${typographyKey}`;
   const pageCount = Math.min(
     Math.ceil(visibleEnd / PREVIEW_PAGE_ROWS),
     Math.ceil(props.count / PREVIEW_PAGE_ROWS) - page,
@@ -571,7 +643,7 @@ function ScaledRows(
         probe,
         uncached,
         props.columns,
-        props.sizes,
+        props.sourceWidths,
         fontSize,
         lineHeight,
         MAX_SYNC_SCAN_CHARS,

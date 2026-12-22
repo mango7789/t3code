@@ -18,11 +18,11 @@ export function FileExplorerPane({
   resizable,
   children,
   storageKey = "t3code.fileExplorerWidth",
-  defaultWidth = 256,
-  defaultWidthFraction,
-  minWidth = MIN_WIDTH,
-  resizeLabel,
   side = "right",
+  minWidth = MIN_WIDTH,
+  defaultWidth: initialWidthPx,
+  defaultWidthFraction,
+  resizeLabel,
   hidden = false,
 }: {
   resizable: boolean;
@@ -37,6 +37,7 @@ export function FileExplorerPane({
 }) {
   const gt = useGT();
   const onLeft = side === "left";
+  const defaultWidth = initialWidthPx ?? (onLeft ? minWidth : 256);
   const [maxWidth, setMaxWidth] = useState(MAX_WIDTH);
   const [responsiveDefaultWidth, setResponsiveDefaultWidth] = useState(defaultWidth);
   const { width, setWidth, resetWidth, handlers } = useResizableWidth({

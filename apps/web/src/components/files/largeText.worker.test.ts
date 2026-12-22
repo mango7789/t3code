@@ -159,10 +159,39 @@ it("keeps the header and original row boundaries across sorted and filtered page
       ["A\n66", "66", "Rome"],
       ["A\n4", "", "Rome"],
     ]);
+    expect(await page(0, { sort: null, filters: { 1: ["", "-1.5"], 2: ["Rome"] } })).toEqual([
+      header,
+      ["A\n4", "", "Rome"],
+      ["A\n68", "-1.5", "Rome"],
+    ]);
     expect(await page(0, { sort: null, filters: { 1: "absent" } })).toEqual([header]);
     expect(await page(0, { sort: null, filters: {} })).toEqual(
       parseDelimitedPreview(text, ",").rows.slice(0, PREVIEW_PAGE_ROWS),
     );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps blank and missing fields separate from literal NULL and supports exact value selections", async () => {
+  try {
+    const page = await openWorker({
+      text: "id,value\n1,null\n2,\n3,Null\n4\n5,nullable\n6,NULL\n7,  \n8,zero",
+      delimiter: ",",
+    });
+    expect((await page(0, { sort: null, filters: { 1: ["NULL"] } })).map((r) => r[0])).toEqual([
+      "id",
+      "1",
+      "3",
+      "6",
+    ]);
+    expect((await page(0, { sort: null, filters: { 1: ["", "zero"] } })).map((r) => r[0])).toEqual([
+      "id",
+      "2",
+      "4",
+      "7",
+      "8",
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }

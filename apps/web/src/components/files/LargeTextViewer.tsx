@@ -15,6 +15,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings } from "~/hooks/useSettings";
 import {
   FILE_PREVIEW_TOOLBAR_CLASS,
@@ -29,9 +30,11 @@ import {
   PREVIEW_PAGE_ROWS,
   emptyTableQuery,
   type TableQuery,
+  type ColumnValues,
   type TextPreviewResult,
 } from "./largeTextProtocol";
 import { previewFailureText } from "./previewFailureMessages";
+import { emptyTableLayout, type TableControls } from "./TableHeader";
 import VirtualTablePreview from "./VirtualTablePreview";
 
 const FIRST_SCREEN_BYTES = 16 * 1024;
@@ -56,6 +59,7 @@ function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boole
   return rows.slice(0, PREVIEW_PAGE_ROWS * 2);
 }
 
+type TablePage = Pick<Extract<TextPreviewResult, { type: "page" }>, "rows" | "rowIds">;
 type Meta = Extract<TextPreviewResult, { type: "meta" }>;
 
 function firstScreenState(text: string, delimiter: "," | "\t" | null, complete: boolean) {
@@ -63,10 +67,13 @@ function firstScreenState(text: string, delimiter: "," | "\t" | null, complete: 
   if (!rows.length) return null;
   const widest = rows.reduce((max, row) => Math.max(max, row.length), 1);
   return {
-    pages: new Map(
+    pages: new Map<number, TablePage>(
       [0, PREVIEW_PAGE_ROWS]
         .filter((start) => start < rows.length)
-        .map((start) => [start / PREVIEW_PAGE_ROWS, rows.slice(start, start + PREVIEW_PAGE_ROWS)]),
+        .map((start) => [
+          start / PREVIEW_PAGE_ROWS,
+          { rows: rows.slice(start, start + PREVIEW_PAGE_ROWS) },
+        ]),
     ),
     meta: {
       type: "meta",
@@ -118,8 +125,10 @@ export default function LargeTextViewer(props: {
   const [view, setView] = useState<{ revision: number; count: number }>();
   const [busy, setBusy] = useState(false);
   const [pinned, setPinned] = useState(false);
+  const [layout, setLayout] = useState(emptyTableLayout);
+  const valueRequest = useRef(0);
   const revision = useRef(0);
-  const [pages, setPages] = useState(initial?.pages ?? new Map<number, string[][]>());
+  const [pages, setPages] = useState(initial?.pages ?? new Map<number, TablePage>());
   const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
   const allowLargeFile = props.isLocalFile === true || loadAnyway;
@@ -144,6 +153,7 @@ export default function LargeTextViewer(props: {
     setBusy(false);
     setView(undefined);
     setPinned(false);
+    setLayout(emptyTableLayout);
     setPages(new Map());
     const controller = new AbortController();
     let indexed = false;
@@ -198,13 +208,13 @@ export default function LargeTextViewer(props: {
           if (result.viewCount !== undefined) {
             pending.current.clear();
             setView({ revision: result.revision, count: result.viewCount });
-            setPages(new Map([[0, result.rows]]));
+            setPages(new Map([[0, result]]));
             setBusy(false);
             return;
           }
           pending.current.delete(result.index);
           setPages((old) => {
-            const previous = old.get(result.index);
+            const previous = old.get(result.index)?.rows;
             if (
               previous?.length === result.rows.length &&
               previous.every(
@@ -216,7 +226,7 @@ export default function LargeTextViewer(props: {
               return old;
             const next = new Map(old);
             next.delete(result.index);
-            next.set(result.index, result.rows);
+            next.set(result.index, result);
             if (next.size > 12) next.delete([...next.keys()].find((key) => key !== 0)!);
             return next;
           });
@@ -313,6 +323,23 @@ export default function LargeTextViewer(props: {
       pending.current.clear();
     };
   }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes, allowLargeFile]);
+  const loadValues: TableControls["loadValues"] = useStableCallback(
+    (column: number, search: string, receive: (result: ColumnValues | null) => void) => {
+      const engine = worker.current;
+      if (!engine) return;
+      const id = ++valueRequest.current;
+      const handle = (event: MessageEvent<TextPreviewResult>) => {
+        const reply = event.data;
+        if (reply.type === "values" && reply.id === id) receive(reply.result);
+      };
+      engine.addEventListener("message", handle);
+      engine.postMessage({ type: "values", id, column, search, filters: query.filters }, []);
+      return () => {
+        engine.removeEventListener("message", handle);
+        engine.postMessage({ type: "cancelValues", id }, []);
+      };
+    },
+  );
   const onQuery = (query: TableQuery) => {
     if (!workerReady.current) return;
     clipboardSession.current = { writing: false };
@@ -396,7 +423,7 @@ export default function LargeTextViewer(props: {
       />
     );
   if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
-  const header = props.delimiter ? pages.get(0)?.[0] : undefined;
+  const header = props.delimiter ? pages.get(0)?.rows[0] : undefined;
   const count = view?.count ?? meta.count;
   const rowCount = Math.max(0, meta.count - 1);
   const columnCount = meta.count ? meta.columns : 0;
@@ -442,8 +469,14 @@ export default function LargeTextViewer(props: {
             <PinIcon className="size-3.5" />
           </FileSurfaceAction>
         )}
-        {active && (
-          <FileSurfaceAction label={gt`Reset`} onPress={() => onQuery(emptyTableQuery)}>
+        {(active || layout !== emptyTableLayout) && (
+          <FileSurfaceAction
+            label={gt`Reset`}
+            onPress={() => {
+              setLayout(emptyTableLayout);
+              if (active) onQuery(emptyTableQuery);
+            }}
+          >
             <RotateCcwIcon className="size-3.5" />
           </FileSurfaceAction>
         )}
@@ -467,7 +500,11 @@ export default function LargeTextViewer(props: {
           name={props.name}
           count={count}
           revision={view?.revision ?? 0}
-          controls={header && meta.complete ? { query, onQuery, pinned } : undefined}
+          controls={
+            header && meta.complete
+              ? { query, onQuery, pinned, loadValues, layout, setLayout }
+              : undefined
+          }
           indexing={!meta.complete}
           onCopyAll={copyAll}
           columns={meta.columns}
@@ -476,7 +513,11 @@ export default function LargeTextViewer(props: {
           wrap={wordWrap}
           revealLine={meta.complete && !active ? (props.revealLine ?? null) : null}
           revealRequestId={props.revealRequestId ?? 0}
-          getRows={(page) => pages.get(page)}
+          getRows={(page) => pages.get(page)?.rows}
+          getRowId={(index) =>
+            pages.get(Math.floor(index / PREVIEW_PAGE_ROWS))?.rowIds?.[index % PREVIEW_PAGE_ROWS] ??
+            index
+          }
           loadPage={(page) => {
             if (pending.current.has(page)) return;
             pending.current.add(page);

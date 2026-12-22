@@ -28,13 +28,13 @@ export function CollapsibleSectionHeader({
 }: Omit<ComponentProps<"button">, "className" | "style" | "aria-expanded"> & {
   expanded: boolean;
   tone?: keyof typeof tones;
-  variant?: "default" | "panel" | "shelf" | "plain" | "environment";
+  variant?: "default" | "panel" | "shelf" | "plain";
   connected?: boolean;
   shelfTone?: keyof typeof shelfTones;
   leading?: ReactNode;
   accessory?: ReactNode;
 }) {
-  if (variant === "plain" || variant === "environment") {
+  if (variant === "plain") {
     return (
       <button
         {...buttonProps}
@@ -42,9 +42,7 @@ export function CollapsibleSectionHeader({
         aria-expanded={expanded}
         className={cn(
           "flex h-8 w-full cursor-pointer items-center gap-1 rounded-md px-(--sidebar-row-content-inset) text-left hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 aria-[current=location]:bg-sidebar-row-active aria-[current=location]:text-sidebar-foreground",
-          variant === "environment"
-            ? "bg-sidebar-foreground/5 sidebar-title font-semibold text-sidebar-muted-foreground"
-            : "sidebar-section-title font-bold text-sidebar-foreground",
+          "sidebar-section-title font-bold text-sidebar-foreground",
           tone === "accent" && "text-primary",
         )}
       >

@@ -1,4 +1,4 @@
-import { FilePanelLayoutContext } from "./filePanelLayout";
+import { FILE_EXPLORER_ROW_CLASS, FilePanelLayoutContext } from "./filePanelLayout";
 import { includeLanguage } from "./sourceDecorations";
 import { SourceTools } from "./SourceTools";
 import { useFileFolding } from "./fileFolding";
@@ -1754,11 +1754,19 @@ function FilePreviewPanelContent({
   }
 
   const stacked = compact || hostFolderPath !== null;
+  const splitFiles = !!layout && !stacked;
   const showsHeader = breadcrumbPath !== null;
   const fileContent = (
     <div className={comparison ? "hidden" : "contents"}>
       {showsHeader ? (
-        <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
+        <div
+          className={
+            splitFiles
+              ? cn(FILE_EXPLORER_ROW_CLASS, "mb-0 gap-2 px-3")
+              : FILE_SURFACE_SUBHEADER_CLASS
+          }
+          data-surface-subheader
+        >
           <ScrollArea
             radius="none"
             ref={breadcrumbRef}
@@ -2150,13 +2158,7 @@ function FilePreviewPanelContent({
     >
       {editor}
       {showSidebar || (hasBrowsed && supportsExplorer) ? (
-        <FileExplorerPane
-          hidden={!showSidebar}
-          side="left"
-          resizable={!stacked}
-          defaultWidth={240}
-          defaultWidthFraction={0.32}
-        >
+        <FileExplorerPane hidden={!showSidebar} side="left" resizable={!stacked}>
           {layout && showSearch ? (
             <ProjectContentSearch
               key={JSON.stringify([threadRef.threadId, browserRoot])}
@@ -2197,7 +2199,7 @@ function FilePreviewPanelContent({
               key={`${environmentId}:${hostFolderPath ?? browserRoot}`}
               environmentId={environmentId}
               projectRoot={cwd}
-              showTreeHeader={!!layout && !stacked}
+              showTreeHeader={splitFiles}
               directoryRequest={projectDirectory}
               cwd={hostFolderPath ?? browserRoot}
               projectName={hostFolderPath ?? folder ?? projectName}
