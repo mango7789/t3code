@@ -724,6 +724,7 @@ describe("DesktopBrowserHost", () => {
       yield* settle;
       debuggee.release();
       yield* settle;
+      host.setDisplayInactive(true);
       // The model thinks between steps; a focus-sensitive menu must not blur meanwhile.
       yield* TestClock.adjust("1 minute");
       expect(debuggee.focusEmulation).toEqual([true]);

@@ -36,6 +36,11 @@ export class SessionControl {
   private owner: string | null = null;
   private epoch = 0;
   private closed = false;
+  private requests = 0;
+
+  get busy() {
+    return this.requests > 0;
+  }
 
   constructor(agentId: string | null, onGenerationChange: () => void = () => {}) {
     this.agentId = agentId;
@@ -125,7 +130,9 @@ export class SessionControl {
           reason: "humanControl",
         }),
       );
-    return this.action(() => this.agentMayAct(agentId) && this.owner === null, run, deadlineMs);
+    return this.observe(() =>
+      this.action(() => this.agentMayAct(agentId) && this.owner === null, run, deadlineMs),
+    );
   }
 
   agentCanActNow(agentId: string) {
@@ -133,9 +140,14 @@ export class SessionControl {
   }
 
   /** Read without control or queueing so agents can observe without delaying human input. */
-  observe<A>(run: () => Promise<A>) {
+  async observe<A>(run: () => Promise<A>) {
     this.assertOpen();
-    return run();
+    this.requests++;
+    try {
+      return await run();
+    } finally {
+      this.requests--;
+    }
   }
 
   system<A>(run: () => Promise<A>) {

@@ -1620,7 +1620,7 @@ describe("PreviewManager", () => {
   );
 
   effectIt.effect(
-    "opens a new-tab link in the background only when the agent's input led to it",
+    "opens links in the background when an agent clicks or the display is inactive",
     () =>
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.DesktopBrowserHost;
@@ -1680,6 +1680,9 @@ describe("PreviewManager", () => {
 
         // A person clicking in the guest itself gives it a focused frame.
         Object.assign(contents, { focusedFrame: {} });
+        host.setDisplayInactive(true);
+        expect(yield* openBlankLink).toBe(true);
+        host.setDisplayInactive(false);
         expect(yield* openBlankLink).toBe(false);
       }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );

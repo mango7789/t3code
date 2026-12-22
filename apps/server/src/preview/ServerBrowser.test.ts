@@ -390,6 +390,7 @@ const shownDesktopTabs = new (class extends Set<string> {
     return this;
   }
 })();
+const keptDesktopTabs = new Set<string>();
 const releasedDesktopTabs: Array<string> = [];
 const desktopConnections: Array<{
   endpoint: string;
@@ -426,7 +427,7 @@ const dependencies = Layer.mergeAll(
   }),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
-    keepAlive: () => false,
+    keepAlive: (key) => keptDesktopTabs.has(key.tabId),
     get displayInactive() {
       return displayInactive;
     },
@@ -547,6 +548,7 @@ beforeEach(() => {
   keyCopy = "";
   displayInactive = false;
   desktopTabs.clear();
+  keptDesktopTabs.clear();
   shownDesktopTabs.clear();
   desktopRendersNext = false;
   desktopPageUrl = "about:blank";
@@ -1655,8 +1657,6 @@ it.effect(
   () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
-        yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
         const { browser, broker, tabId } = yield* ready;
         const viewerScope = yield* Scope.fork(yield* Effect.scope);
         const viewer = yield* browser
@@ -1684,8 +1684,7 @@ it.effect(
         expect(viewerCdp.send).not.toHaveBeenCalledWith("Page.startScreencast", expect.anything());
 
         // Even well past the 30-minute idle cutoff, the paused viewer protects the headless tab.
-        now.mockReturnValue(31 * 60 * 1000 + 1_000);
-        yield* TestClock.adjust("2 minutes");
+        yield* TestClock.adjust("31 minutes");
         const alive = yield* broker.invoke<PreviewAutomationStatus>({
           scope,
           tabId,
@@ -1719,8 +1718,7 @@ it.effect(
 
         // Once the viewer actually detaches, the next idle sweep drops the idle headless tab.
         yield* Scope.close(viewerScope, Exit.void);
-        now.mockReturnValue(62 * 60 * 1000 + 1_000);
-        yield* TestClock.adjust("2 minutes");
+        yield* TestClock.adjust("31 minutes");
         expect(
           yield* browser.attachViewer(viewerInput(tabId, false)).pipe(Effect.flip),
         ).toMatchObject({ _tag: "ServerBrowserTabNotFoundError" });
@@ -3765,7 +3763,7 @@ it.effect("failed session and browser launches release capacity, as does closing
       expect(contexts.at(-1)!.page.isClosed()).toBe(true);
       expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toHaveLength(7);
       expect((yield* open).available).toBe(true);
-      expect(yield* open.pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
+      expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toHaveLength(8);
       expect(
         yield* broker
           .invoke<PreviewAutomationStatus>({
@@ -3788,20 +3786,18 @@ it.effect("failed session and browser launches release capacity, as does closing
         input: {},
       });
       expect(status.tabs).toHaveLength(8);
-      expect(
-        yield* broker
-          .invoke<PreviewAutomationStatus>({
-            scope: asSession("other-agent"),
-            operation: "open",
-            input: { reuseExistingTab: false, open: false },
-          })
-          .pipe(Effect.flip),
-      ).toMatchObject({ reason: "tabLimit" });
+      const next = yield* broker.invoke<PreviewAutomationStatus>({
+        scope: asSession("other-agent"),
+        operation: "open",
+        input: { reuseExistingTab: false, open: false },
+      });
+      expect(next.tabs).toHaveLength(5);
+      expect(next.tabId).toBeDefined();
     }),
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("a sleeping desktop blocks new agent tabs and reclaims only idle hidden ones", () =>
+it.effect("agents can open and reopen tabs with the screen off, with the same idle timeout", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const broker = yield* Broker.PreviewAutomationBroker;
@@ -3809,8 +3805,6 @@ it.effect("a sleeping desktop blocks new agent tabs and reclaims only idle hidde
       const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
       yield* ServerBrowser.ServerBrowser;
       yield* Effect.yieldNow;
-      const now = vi.spyOn(Date, "now").mockReturnValue(0);
-      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
       const open = () => {
         desktopRendersNext = true;
         return broker.invoke<PreviewAutomationStatus>({
@@ -3819,27 +3813,34 @@ it.effect("a sleeping desktop blocks new agent tabs and reclaims only idle hidde
           input: { reuseExistingTab: false, open: false },
         });
       };
+      displayInactive = true;
+      const status = () =>
+        broker.invoke<PreviewAutomationStatus>({ scope, operation: "status", input: {} });
+      expect(yield* status()).toMatchObject({ available: true, tabId: null });
       const hidden = (yield* open()).tabId!;
       const shown = (yield* open()).tabId!;
       shownDesktopTabs.add(shown);
       const finish = yield* activity.begin(testThread.threadId);
-      displayInactive = true;
-      expect(yield* open().pipe(Effect.flip)).toMatchObject({ reason: "interrupted" });
-      yield* TestClock.adjust("3 minutes");
+      yield* TestClock.adjust("11 minutes");
       expect(releasedDesktopTabs).toEqual([]);
       yield* finish;
-      yield* TestClock.adjust("2 minutes");
+      yield* TestClock.adjust("9 minutes");
+      expect(releasedDesktopTabs).toEqual([]);
+      yield* TestClock.adjust("1 minute");
       expect(
         (yield* manager.list({ threadId: testThread.threadId })).sessions.map((s) => s.tabId),
       ).toEqual([shown]);
       expect(releasedDesktopTabs).toEqual([hidden]);
+      const reopened = yield* open();
+      expect(reopened).toMatchObject({ available: true, visible: false });
+      expect(reopened.tabId).not.toBe(hidden);
       displayInactive = false;
-      expect((yield* open()).available).toBe(true);
+      expect((yield* status()).available).toBe(true);
     }),
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("a full server takes back the slot of the longest idle agent tab nobody views", () =>
+it.effect("a full server reclaims the least recently used half once across concurrent opens", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const broker = yield* Broker.PreviewAutomationBroker;
@@ -3879,96 +3880,40 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
         input: {},
       });
 
-      // Inside the idle window every desktop tab keeps its slot.
-      now.mockReturnValue(29 * 60 * 1000);
-      expect(yield* open("agent-new").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
-      expect(releasedDesktopTabs).toEqual([]);
-
-      now.mockReturnValue(31 * 60 * 1000);
-      // A session at its own limit couldn't use a freed slot, so nothing closes for it.
-      expect(yield* open("agent-3", threads[3]!).pipe(Effect.flip)).toMatchObject({
-        reason: "tabLimit",
-      });
-      expect(releasedDesktopTabs).toEqual([]);
-      // Tabs a desktop window shows keep their slots however long they sit idle.
+      displayInactive = true;
       for (const tabId of opened) shownDesktopTabs.add(tabId);
       expect(yield* open("agent-new").pipe(Effect.flip)).toMatchObject({ reason: "tabLimit" });
       expect(releasedDesktopTabs).toEqual([]);
       shownDesktopTabs.clear();
       shownDesktopTabs.add(opened[1]!);
-      desktopConnections[2]!.context.page.beforeUnload = "listen";
-      const events = yield* manager.subscribeEvents;
-      const releases = yield* Queue.unbounded<string>();
-      const recordRelease = (tabId: string) => Queue.offerUnsafe(releases, tabId);
-      desktopDetaches.on("release", recordRelease);
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => desktopDetaches.off("release", recordRelease)),
-      );
-      const fresh = yield* open("agent-new");
-      expect(fresh.tabId).toBeDefined();
-      expect(yield* Queue.take(releases)).toBe(opened[2]);
-      expect(desktopConnections[2]!.context.page.unloadEvents).toEqual([
-        "beforeunload",
-        "pagehide",
-        "visibilitychange",
-      ]);
-      yield* Stream.fromSubscription(events).pipe(
-        Stream.filter((event) => event.type === "closed" && event.tabId === opened[2]),
-        Stream.runHead,
-      );
-      expect(releasedDesktopTabs).toEqual([opened[2]]);
-      const sessions = yield* allSessions;
-      expect(sessions.map((session) => session.tabId).toSorted()).toEqual(
-        [...opened.filter((tabId) => tabId !== opened[2]), fresh.tabId!].toSorted(),
-      );
-
-      // A second open must reclaim a different tab while the first page is unloading.
-      const closingPage = desktopConnections[3]!.context.page;
+      keptDesktopTabs.add(opened[3]!);
+      const activity = yield* PreviewAgentActivity.PreviewAgentActivity;
+      const finish = yield* activity.begin(threads[1]!);
+      const closingPage = desktopConnections[2]!.context.page;
       closingPage.beforeUnload = "listen";
       closingPage.unloadGate = Promise.withResolvers<void>();
-      const closeRequests = yield* Queue.unbounded<void>();
-      const close = manager.close;
-      const closeSpy = vi
-        .spyOn(manager, "close")
-        .mockImplementation((input) =>
-          Queue.offer(closeRequests, undefined).pipe(Effect.andThen(close(input))),
-        );
-      yield* Effect.addFinalizer(() => Effect.sync(() => closeSpy.mockRestore()));
-      const firstOpen = yield* open("agent-concurrent").pipe(Effect.forkScoped);
-      yield* Queue.take(closeRequests);
+      const firstOpen = yield* open("agent-new").pipe(Effect.forkScoped);
       yield* Effect.promise(() => closingPage.pagehideWatched.promise);
       const secondOpen = yield* open("agent-concurrent").pipe(Effect.forkScoped);
-      yield* Queue.take(closeRequests);
       closingPage.unloadGate.resolve();
       const concurrent = yield* Effect.all([Fiber.join(firstOpen), Fiber.join(secondOpen)]);
       expect(concurrent.every((status) => status.available)).toBe(true);
-      const remaining = yield* allSessions;
-      expect(remaining).toHaveLength(32);
-      const closedBeforeReturn = yield* Deferred.make<void>();
-      const finishClose = yield* Deferred.make<void>();
-      let heldClose = false;
-      closeSpy.mockImplementation((input) => {
-        const hold = !heldClose;
-        heldClose = true;
-        return close(input).pipe(
-          Effect.andThen(
-            hold
-              ? Deferred.succeed(closedBeforeReturn, undefined).pipe(
-                  Effect.andThen(Deferred.await(finishClose)),
-                )
-              : Effect.void,
-          ),
-        );
-      });
-      const reclaimingOpen = yield* open("agent-reclaiming").pipe(Effect.forkScoped);
-      yield* Deferred.await(closedBeforeReturn);
-      const takingFreedSlot = yield* open("agent-taking-free-slot");
-      expect(takingFreedSlot.available).toBe(true);
-      yield* Deferred.succeed(finishClose, undefined);
-      expect((yield* Fiber.join(reclaimingOpen)).available).toBe(true);
-      expect(yield* allSessions).toHaveLength(32);
-      expect(remaining.some((session) => session.tabId === opened[3])).toBe(false);
-      expect(remaining.some((session) => session.tabId === opened[4])).toBe(false);
+      expect(closingPage.unloadEvents).toEqual(["beforeunload", "pagehide", "visibilitychange"]);
+      // Of 22 eligible tabs, keep the recently touched first tab and close the oldest 11.
+      const closed = [opened[2]!, ...opened.slice(4, 8), ...opened.slice(16, 22)];
+      expect(releasedDesktopTabs.toSorted()).toEqual(closed.toSorted());
+      const sessions = yield* allSessions;
+      expect(sessions.map((session) => session.tabId).toSorted()).toEqual(
+        [
+          ...opened.filter((id) => !closed.includes(id)),
+          ...concurrent.map((s) => s.tabId!),
+        ].toSorted(),
+      );
+      yield* finish;
+      yield* open("agent-1", threads[1]!);
+      expect(releasedDesktopTabs.slice(closed.length).toSorted()).toEqual(
+        opened.slice(8, 12).toSorted(),
+      );
     }),
   ).pipe(Effect.provide(layer)),
 );

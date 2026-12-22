@@ -385,7 +385,7 @@ export const make = Effect.gen(function* () {
           return;
         }
         // The agent pauses to think between steps; its tab stays focused until the turn ends.
-        if (!displayInactive && tab.agentUsed && agentTurns.has(tab.key.threadId)) return;
+        if (tab.agentUsed && agentTurns.has(tab.key.threadId)) return;
         tab.agentUsed = false;
         if (tabs.get(keyOf(tab.key)) === tab) setFocusEmulation(tab, false);
       }),
@@ -1143,11 +1143,6 @@ export const make = Effect.gen(function* () {
       if (displayInactive === inactive) return;
       displayInactive = inactive;
       emit({ type: "display", inactive });
-      if (inactive) {
-        for (const tab of tabs.values()) {
-          if (tab.focusEmulated) releaseFocusWhenIdle(tab);
-        }
-      }
     },
     isShown,
     setShown,

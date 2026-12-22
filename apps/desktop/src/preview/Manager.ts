@@ -1782,7 +1782,6 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys = passkeys.attachGuest(wc);
         wc.setWindowOpenHandler((details) => {
-          if (browserHost.displayInactive) return { action: "deny" };
           const action = previewWindowOpenAction(details);
           if (action === "popup") {
             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
@@ -1796,6 +1795,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
                 // A person's own click or key leaves the guest a focused frame; GuestInput hands
                 // focus back after the agent's press, so a foreground tab would take it again.
                 background:
+                  browserHost.displayInactive ||
                   details.disposition === "background-tab" ||
                   (wc.focusedFrame === null && browserHost.agentLedPage(wc)),
               }),
