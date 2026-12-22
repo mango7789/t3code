@@ -37,7 +37,7 @@ import { FilePanelLayoutContext, PANEL_TAB_ROW_CLASS } from "./filePanelLayout";
 import { useAtomValue } from "@effect/atom-react";
 import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
-import { workspaceRelativeFilePath } from "@t3tools/shared/path";
+import { fileDisplayName, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
@@ -748,7 +748,7 @@ export default function FileBrowserPanel({
             label={cwd}
             render={<span className="min-w-0 flex-1 truncate font-semibold" />}
           >
-            {externalFolder ? cwd.split(/[\\/]/).at(-1) || cwd : gt`Files`}
+            {fileDisplayName(cwd) || projectName}
           </SharedTooltipTrigger>
           {externalFolder && (
             <SharedTooltipTrigger
