@@ -2197,6 +2197,7 @@ function FilePreviewPanelContent({
               key={`${environmentId}:${hostFolderPath ?? browserRoot}`}
               environmentId={environmentId}
               projectRoot={cwd}
+              showTreeHeader={!!layout && !stacked}
               directoryRequest={projectDirectory}
               cwd={hostFolderPath ?? browserRoot}
               projectName={hostFolderPath ?? folder ?? projectName}

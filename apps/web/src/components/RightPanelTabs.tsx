@@ -83,6 +83,7 @@ import { isAgentBrowserTab, type DesktopPreviewOverlay } from "~/previewStateSto
 import { linkedThreadTitle } from "~/linkedThreadSurface";
 import {
   FilePanelLayoutContext,
+  PANEL_TAB_ROW_CLASS,
   initialFilePanelState,
   type FilePanelState,
   type FileExplorerControl,
@@ -2179,7 +2180,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     visibleTabs.length > 0 ? (
       <div
         data-panel-tab-row
-        className="@container/panel-tabs flex h-10 min-w-0 shrink-0 items-center relative bg-muted/40 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border/60 in-data-[preview-panel-mode=inline]:h-9"
+        className={cn(
+          PANEL_TAB_ROW_CLASS,
+          "@container/panel-tabs",
+          activeGroup !== "files" && "h-10 in-data-[preview-panel-mode=inline]:h-9",
+        )}
       >
         {tabStrip}
         {browserActive && launcher}

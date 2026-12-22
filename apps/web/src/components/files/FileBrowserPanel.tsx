@@ -33,7 +33,7 @@ import {
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
 
-import { FilePanelLayoutContext } from "./filePanelLayout";
+import { FilePanelLayoutContext, PANEL_TAB_ROW_CLASS } from "./filePanelLayout";
 import { useAtomValue } from "@effect/atom-react";
 import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
@@ -57,7 +57,7 @@ import { useEnvironmentQuery } from "~/state/query";
 import { vcsEnvironment } from "~/state/vcs";
 import { useProjectPathSearch } from "~/state/queries";
 import type { FileTabMode } from "~/rightPanelStore";
-import { isMacPlatform } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { type PreviewAction, subscribePreviewAction } from "../preview/previewActionBus";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -66,6 +66,8 @@ const FILE_BROWSER_CSS =
   PIERRE_TREE_UNSAFE_CSS +
   `
   :host {
+    --trees-padding-inline-override: 4px;
+    --trees-item-padding-x-override: 4px;
     ${Object.entries(fileBadges)
       .map(([status, badge]) => `--trees-git-${status}-color-override: ${badge.color};`)
       .join("\n")}
@@ -124,6 +126,7 @@ interface FileBrowserPanelProps {
   cwd: string;
   projectName: string;
   selectedPath: string | null;
+  showTreeHeader?: boolean;
   directoryRequest?: { folderPath?: string } | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onOpenFilePreview?: (relativePath: string) => void;
@@ -230,6 +233,7 @@ export default function FileBrowserPanel({
   cwd,
   projectName,
   selectedPath,
+  showTreeHeader,
   directoryRequest,
   onOpenFile,
   onOpenFilePreview,
@@ -258,6 +262,7 @@ export default function FileBrowserPanel({
   const gt = useGT();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
+  const externalFolder = !!layout?.state.folder && !hostFolder;
   const returnToProject = () => {
     layout?.update({ folder: null, query: "", comparison: null });
   };
@@ -737,6 +742,31 @@ export default function FileBrowserPanel({
         focusSearch();
       }}
     >
+      {showTreeHeader || externalFolder ? (
+        <div className={cn(PANEL_TAB_ROW_CLASS, "gap-1 px-2 text-xs")}>
+          <SharedTooltipTrigger
+            label={cwd}
+            render={<span className="min-w-0 flex-1 truncate font-semibold" />}
+          >
+            {externalFolder ? cwd.split(/[\\/]/).at(-1) || cwd : gt`Files`}
+          </SharedTooltipTrigger>
+          {externalFolder && (
+            <SharedTooltipTrigger
+              label={gt`Back to project`}
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={gt`Back to project`}
+                  onClick={returnToProject}
+                />
+              }
+            >
+              <Undo2 className="size-3.5" />
+            </SharedTooltipTrigger>
+          )}
+        </div>
+      ) : null}
       {searchOpen && (
         <div className="flex shrink-0 items-center border-b px-2 py-1">
           <FileSearchField
@@ -749,29 +779,6 @@ export default function FileBrowserPanel({
           />
         </div>
       )}
-      {layout?.state.folder && !hostFolder ? (
-        <div className="flex h-8 shrink-0 items-center gap-1 border-b px-2 text-xs">
-          <SharedTooltipTrigger
-            label={cwd}
-            render={<span className="min-w-0 flex-1 truncate font-medium" />}
-          >
-            {cwd.split(/[\\/]/).at(-1) || cwd}
-          </SharedTooltipTrigger>
-          <SharedTooltipTrigger
-            label={gt`Back to project`}
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={gt`Back to project`}
-                onClick={returnToProject}
-              />
-            }
-          >
-            <Undo2 className="size-3.5" />
-          </SharedTooltipTrigger>
-        </div>
-      ) : null}
       {error || pathSearch.error ? (
         <button
           type="button"
