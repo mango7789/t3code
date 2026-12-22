@@ -54,7 +54,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 ### 项目文件存放规则
 
-- 禁止在桌面或项目目录旁另建文件或文件夹，展示截图时直接引用已有文件。
+- 禁止在桌面、`~` 或项目父目录（`../`）另建文件、文件夹、克隆副本或手工 `git worktree`（隔离分支统一走 T3 Code 原生 worktree）；展示截图时直接引用已有文件。
 - 临时脚本、运行日志、测试数据、草稿和临时截图、录屏统一放在系统 `/tmp` 下，用 `mktemp -d /tmp/t3-XXXXXX` 为任务创建独立目录。任务完成后清理本次创建的临时文件。
 - 发布产物和验收记录放在 `release/<批次>/`，交付截图和录屏放在该批次的 `screenshots/`。展示时直接引用项目内的文件，禁止在项目外另存副本。临时文件和发布产物均不提交到 Git。
 
