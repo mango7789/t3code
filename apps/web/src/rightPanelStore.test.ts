@@ -453,21 +453,23 @@ describe("rightPanelStore", () => {
     });
   });
 
-  it("reuses Files for breadcrumbs and resolved folders, and returns to it from previews", () => {
+  it("keeps the active editor when navigating folders and closing a preview", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     store.openFile(refA, "README.md");
     store.openFile(refA, "apps/web/src");
     store.navigateFolder(refA, "apps/web/src", "file:apps/web/src");
+    expect(state().activeSurfaceId).toBe("file:README.md");
     store.navigateFolder(refA, "apps");
+    expect(state().activeSurfaceId).toBe("file:README.md");
     expect(state().surfaces).toEqual([
       { id: "files", kind: "files", folderPath: "apps" },
       expect.objectContaining({ id: "file:README.md" }),
     ]);
     store.openFile(refA, "apps/index.ts", undefined, "preview");
     store.closeSurface(refA, "file:apps/index.ts");
-    expect(state().activeSurfaceId).toBe("files");
+    expect(state().activeSurfaceId).toBe("file:README.md");
     store.navigateFolder(refA, "");
     expect(state().surfaces[0]).toEqual({ id: "files", kind: "files" });
   });
@@ -478,6 +480,7 @@ describe("rightPanelStore", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId;
     store.openFile(refA, "first.py");
     store.open(refA, "files");
+    expect(active()).toBe("file:first.py");
     store.openFile(refA, "second.py", undefined, "preview");
     store.closeSurfaces(refA, ["file:second.py"], { filesAvailable: true });
     expect(active()).toBe("file:first.py");

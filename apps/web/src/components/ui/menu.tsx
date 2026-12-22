@@ -42,6 +42,7 @@ function MenuPopup({
   collisionAvoidance,
   anchor,
   keepMounted = false,
+  height = "available",
   width = "default",
   native = true,
   ...props
@@ -53,6 +54,7 @@ function MenuPopup({
   collisionAvoidance?: MenuPrimitive.Positioner.Props["collisionAvoidance"];
   anchor?: MenuPrimitive.Positioner.Props["anchor"];
   keepMounted?: boolean;
+  height?: "available" | "compact";
   width?: "default" | "content";
   native?: boolean;
 }) {
@@ -92,7 +94,12 @@ function MenuPopup({
         >
           <div
             ref={useNative ? mount : undefined}
-            className="max-h-(--available-height) w-full overflow-y-auto p-1"
+            className={cn(
+              "w-full overflow-y-auto p-1",
+              height === "compact"
+                ? "max-h-[min(var(--available-height),50dvh,15.5rem)] overscroll-contain"
+                : "max-h-(--available-height)",
+            )}
           >
             <NativeActions value={useNative || nativeParent}>{children}</NativeActions>
           </div>
@@ -433,6 +440,7 @@ function MenuSubPopup({
   align?: MenuPrimitive.Positioner.Props["align"];
   sideOffset?: MenuPrimitive.Positioner.Props["sideOffset"];
   alignOffset?: MenuPrimitive.Positioner.Props["alignOffset"];
+  height?: "available" | "compact";
 }) {
   const nativeId = React.use(NativeSubmenuId);
   const defaultAlignOffset = align !== "center" ? -5 : undefined;

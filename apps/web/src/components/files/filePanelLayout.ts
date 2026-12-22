@@ -1,4 +1,4 @@
-import { createContext, type Ref } from "react";
+import { createContext, type ReactNode, type Ref } from "react";
 
 export interface FilePanelState {
   folder: string | null;
@@ -22,6 +22,8 @@ export interface FileExplorerControl {
 }
 
 export const FilePanelLayoutContext = createContext<{
+  tabs: ReactNode;
+  directory: { folderPath?: string } | undefined;
   state: FilePanelState;
   update: (patch: Partial<FilePanelState>) => void;
   onOpenFile: (() => void) | undefined;

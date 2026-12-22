@@ -1195,7 +1195,14 @@ function RightPanelTab(
             )}
           </button>
         }
-        label={sideChatShell === null ? title : <div dir={textDirection(title)}>{title}</div>}
+        label={
+          <div
+            className="max-h-40 overflow-y-auto overscroll-contain break-words"
+            dir={sideChatShell === null ? undefined : textDirection(title)}
+          >
+            {title}
+          </div>
+        }
       />
       <span
         className={cn(
@@ -1503,7 +1510,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       shortcut: "F",
       available: props.filesAvailable,
       disabledReason: messages(SURFACE_DISABLED_REASONS.files),
-      onClick: props.onAddFiles,
+      onClick: () => {
+        if (filePanelActive && explorer) {
+          if (!explorer.visible) explorer.toggle();
+        } else {
+          props.onAddFiles();
+        }
+      },
     },
     {
       label: msg("Diff"),
@@ -1940,6 +1953,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           {browserActive ? <Plus className="size-3.5" /> : <ChevronDown className="size-3.5" />}
         </SharedTooltipTrigger>
         <MenuPopup
+          height="compact"
+          native={!filePanelActive}
           align="start"
           side="bottom"
           sideOffset={6}
@@ -2030,10 +2045,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       </Menu>
     ) : null;
   const tabStrip = (
-    <div
-      ref={attachTabStrip}
-      className={cn("flex h-full min-w-0 items-center gap-1", "flex-initial")}
-    >
+    <div ref={attachTabStrip} className="flex h-full min-w-0 flex-initial items-center gap-1">
       <ScrollArea
         radius="none"
         hideScrollbars
@@ -2163,6 +2175,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       ) : null}
     </div>
   );
+  const tabRow =
+    visibleTabs.length > 0 ? (
+      <div
+        data-panel-tab-row
+        className="@container/panel-tabs flex h-10 min-w-0 shrink-0 items-center relative bg-muted/40 after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border/60 in-data-[preview-panel-mode=inline]:h-9"
+      >
+        {tabStrip}
+        {browserActive && launcher}
+      </div>
+    ) : null;
   return (
     <PreviewPanelShell
       workspaceArea
@@ -2290,15 +2312,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      {visibleTabs.length > 0 ? (
-        <div
-          data-panel-tab-row
-          className="@container/panel-tabs flex h-10 min-w-0 shrink-0 items-center border-b border-border/60 bg-muted/40 in-data-[preview-panel-mode=inline]:h-9"
-        >
-          {tabStrip}
-          {browserActive && launcher}
-        </div>
-      ) : null}
+      {!filePanelActive && tabRow}
       {agentsActive && agentSearch.open && (
         <div className="flex shrink-0 items-center gap-1 border-b px-2 py-1">
           <InputGroup className="min-w-0 flex-1">
@@ -2355,6 +2369,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             value={
               filePanelActive
                 ? {
+                    tabs: tabRow,
+                    directory: props.surfaces.find((surface) => surface.kind === "files"),
                     explorerRef: setExplorer,
                     state: files,
                     update: updateFiles,

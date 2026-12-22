@@ -92,7 +92,6 @@ describe("FileBrowserPanel", () => {
         cwd="/repo"
         projectName="repo"
         selectedPath={null}
-        selectedPathRevealId={0}
         onOpenFile={onOpenFile}
         workspaceMutationId={null}
       />,
@@ -136,7 +135,6 @@ describe("FileBrowserPanel", () => {
         cwd="/repo-search-spaces"
         projectName="repo"
         selectedPath={null}
-        selectedPathRevealId={0}
         onOpenFile={() => {}}
         workspaceMutationId={null}
       />,
@@ -158,7 +156,6 @@ describe("FileBrowserPanel", () => {
         cwd="/repo-large-folder-3"
         projectName="repo"
         selectedPath={null}
-        selectedPathRevealId={0}
         onOpenFile={() => {}}
         workspaceMutationId={null}
       />

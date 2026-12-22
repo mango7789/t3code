@@ -1355,6 +1355,9 @@ function FilePreviewPanelContent({
   }, [explorer, isFolder, relativePath, onNavigateFolder]);
   const layout = useContext(FilePanelLayoutContext);
   const folder = layout?.state.folder;
+  const directory = layout?.directory;
+  const folderPath = directory?.folderPath;
+  const projectDirectory = !folder && folderPath && !isHostPath(folderPath) ? directory : undefined;
   const comparison = layout?.state.comparison;
   const browserRoot = folder ?? cwd;
   const treePath =
@@ -1377,12 +1380,11 @@ function FilePreviewPanelContent({
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
-    relativePath:
-      folder && previewPath ? (treePath ?? ".") : previewPath && (treePath ?? previewPath),
+    relativePath: previewPath && (treePath ?? (layout ? "." : previewPath)),
     explorerOpen: compact ? browseRequest === revealRequestId : explorerOpen,
     attachmentOpen: attachment !== undefined,
   });
-  const supportsExplorer = !attachment && (Boolean(folder) || !isHostFile || treePath !== null);
+  const supportsExplorer = !attachment && (Boolean(layout) || !isHostFile || treePath !== null);
   const showSearch = Boolean(layout?.state.search && canReadFiles);
   const [emptyTreeHidden, setEmptyTreeHidden] = useState(false);
   const emptyEditor = !previewPath && !comparison;
@@ -1736,6 +1738,7 @@ function FilePreviewPanelContent({
   if (attachment === undefined && !canReadFiles) {
     return (
       <>
+        {layout?.tabs}
         {fileAccess.isPending ? (
           <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
             <Spinner className="size-4" />
@@ -2117,6 +2120,7 @@ function FilePreviewPanelContent({
         compact && showSidebar && (previewPath || comparison) && "hidden",
       )}
     >
+      {layout?.tabs}
       {comparison && layout ? (
         <FileComparison
           environmentId={environmentId}
@@ -2193,14 +2197,11 @@ function FilePreviewPanelContent({
               key={`${environmentId}:${hostFolderPath ?? browserRoot}`}
               environmentId={environmentId}
               projectRoot={cwd}
-              onReturnToProject={() => {
-                if (isHostFile) onNavigateFolder("");
-              }}
+              directoryRequest={projectDirectory}
               cwd={hostFolderPath ?? browserRoot}
               projectName={hostFolderPath ?? folder ?? projectName}
               hostFolder={hostFolderPath !== null}
               selectedPath={treePath}
-              selectedPathRevealId={revealRequestId}
               onOpenFile={(path, mode) =>
                 openFromExplorer(hostFolderPath ? path : panelPath(path), mode)
               }

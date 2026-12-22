@@ -11,6 +11,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { create } from "zustand";
+import { isHostPath } from "@t3tools/shared/path";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
@@ -521,6 +522,13 @@ const upsertSurface = (
     : [...current.surfaces, surface],
   activeSurfaceId: activate ? surface.id : current.activeSurfaceId,
 });
+
+function openExplorer(current: ThreadRightPanelState) {
+  const active = current.surfaces.find((surface) => surface.id === current.activeSurfaceId);
+  const keepEditor =
+    active?.kind === "file" && !active.attachment && !active.relativePath.startsWith("ssh://");
+  return upsertSurface(current, singletonSurface("files"), !keepEditor);
+}
 
 const updateThreadStateMap = (
   byThreadKey: Record<string, ThreadRightPanelState>,
@@ -1098,6 +1106,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               const existing = current.surfaces.find((surface) => surface.kind === "preview");
               return upsertSurface(current, existing ?? browserSurface(null));
             }
+            if (kind === "files") return openExplorer(current);
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
@@ -1244,7 +1253,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
-              return upsertSurface(current, singletonSurface("files"));
+              return openExplorer(current);
             }
             const relativePath = normalizeWorkspaceFilePath(requestedPath);
             const surfaceId = `file:${relativePath}` as const;
@@ -1324,10 +1333,19 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const surfaces = current.surfaces.filter(
               (surface) => surface.kind !== "files" && surface.id !== resolvedFolderId,
             );
+            const editors = surfaces.filter(
+              (surface) =>
+                surface.kind === "file" &&
+                !surface.attachment &&
+                !surface.relativePath.startsWith("ssh://"),
+            );
+            const editor =
+              editors.find((surface) => surface.id === current.activeSurfaceId)?.id ??
+              (resolvedFolderId ? recentSibling(current, editors) : undefined);
             return {
               ...current,
               isOpen: true,
-              activeSurfaceId: explorer.id,
+              activeSurfaceId: !isHostPath(path) && editor ? editor : explorer.id,
               surfaces: [explorer, ...surfaces],
             };
           }),

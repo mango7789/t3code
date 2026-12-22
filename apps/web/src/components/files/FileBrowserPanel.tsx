@@ -43,7 +43,6 @@ import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
-  onlyChildren,
   readExpandedDirectories,
   subscribeOncePerTask,
   setAllDirectoriesExpanded,
@@ -114,13 +113,12 @@ interface FileBrowserPanelProps {
   cwd: string;
   projectName: string;
   selectedPath: string | null;
-  selectedPathRevealId: number;
+  directoryRequest?: { folderPath?: string } | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onOpenFilePreview?: (relativePath: string) => void;
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
   projectRoot?: string;
-  onReturnToProject?: () => void;
   hostFolder?: boolean;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
@@ -216,55 +214,17 @@ function buildTreeEntries(
   return { entries, byPath, treePaths, directoryPaths, expandableDirectoryPaths };
 }
 
-// Pierre replaces a folder with its only child when it compacts their labels.
-// Without a focus transfer it falls back to an ancestor or the first row.
-function restoreFlattenedFolderFocus(
-  model: FileTreeModel,
-  path: string,
-  entries: readonly ProjectEntry[],
-) {
-  // Resolve by path since other listings may have inserted rows above this one.
-  const children = onlyChildren(entries);
-  let target = path.slice(0, -1);
-  let child = children.get(target);
-  while (child?.kind === "directory") {
-    target = child.path;
-    child = children.get(target);
-  }
-  if (`${target}/` === path) return;
-  model.focusPath(`${target}/`);
-
-  // Focus scrolls its target into view. If the user has already scrolled past
-  // the folder, keep keyboard focus in the viewport without selecting a file.
-  const viewport = model
-    .getFileTreeContainer()
-    ?.shadowRoot?.querySelector<HTMLElement>("[data-file-tree-virtualized-scroll]");
-  const height = model.getItemHeight();
-  if (!viewport || viewport.clientHeight < 2 * height) return;
-  const index = model.getFocusedIndex();
-  const first = Math.ceil(viewport.scrollTop / height);
-  const last = Math.floor((viewport.scrollTop + viewport.clientHeight) / height) - 1;
-  const nearest = Math.max(first, Math.min(last, index));
-  if (nearest === index) return;
-  const anchor = model.getVisibleRows(nearest, nearest)[0];
-  if (anchor) model.focusPath(anchor.path);
-}
-
-// A symlink to its own parent lists itself as an only child without end.
-const MAX_FOLDERS_OPENED_WITH_PARENT = 16;
-
 export default function FileBrowserPanel({
   environmentId,
   cwd,
   projectName,
   selectedPath,
-  selectedPathRevealId,
+  directoryRequest,
   onOpenFile,
   onOpenFilePreview,
   onRefreshSelectedFile,
   workspaceMutationId,
   projectRoot,
-  onReturnToProject,
   hostFolder = false,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
@@ -289,7 +249,6 @@ export default function FileBrowserPanel({
   const { resolvedTheme } = useTheme();
   const returnToProject = () => {
     layout?.update({ folder: null, query: "", comparison: null });
-    onReturnToProject?.();
   };
   const pickFolder = () => {
     if (!canPick) return;
@@ -340,12 +299,8 @@ export default function FileBrowserPanel({
   );
   const entriesRef = useRef(byPath);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
-  const syncingSelectionRef = useRef(false);
-  const treeSelectionPathRef = useRef<string | null>(null);
-  const handledRevealRef = useRef<{ path: string; revealId: number } | null>(null);
-  // Tree path of the revealed row. Folders restored or loaded later insert rows above it, so each
-  // path update scrolls to it again until the user takes over the scroll position.
-  const followedRevealRef = useRef<string | null>(null);
+  const handledDirectory = useRef<typeof directoryRequest>(undefined);
+  const folderPath = directoryRequest?.folderPath;
 
   // Shadow-DOM row rects are unreliable; capture the composed contextmenu event's viewport position.
   const contextMenuPointerRef = useRef<{
@@ -474,10 +429,12 @@ export default function FileBrowserPanel({
 
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
-  const dragMention = createFileTreeDragMentionController(
-    hostFolder || layout?.state.folder
-      ? { mentionPath: (path: string) => joinHostPath(cwd, path) }
-      : {},
+  const [dragMention] = useState(() =>
+    createFileTreeDragMentionController(
+      hostFolder || layout?.state.folder
+        ? { mentionPath: (path: string) => joinHostPath(cwd, path) }
+        : {},
+    ),
   );
   const icons = materialTreeIcons(resolvedTheme, treePaths);
   const { model } = useFileTree({
@@ -492,22 +449,11 @@ export default function FileBrowserPanel({
     dragAndDrop: { canDrop: () => false },
     density: "compact",
     fileTreeSearchMode: "hide-non-matches",
-    flattenEmptyDirectories: true,
+    flattenEmptyDirectories: false,
     initialExpansion: "closed",
     icons,
-    onSelectionChange: (selectedPaths) => {
-      // Update drag selection even for reveals so subsequent drags cannot use stale paths.
-      dragMention.handleSelectionChange(selectedPaths);
-      if (syncingSelectionRef.current || selectedPaths.length !== 1) return;
-      if (dragMention.isDragInProgress()) {
-        return;
-      }
-      const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
-      if (selectedPath && entriesRef.current.get(selectedPath)?.kind === "file") {
-        treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath), "preview");
-      }
-    },
+    // Selection also changes on folder collapse, keyboard navigation and drag.
+    onSelectionChange: dragMention.handleSelectionChange,
     paths: [],
     renderRowDecoration: ({ item, row }) => {
       const path = item.path.replace(/\/$/, "");
@@ -587,41 +533,12 @@ export default function FileBrowserPanel({
   const expansionRoot = `${environmentId}:${cwd}`;
   // Folders expanded when the panel last unmounted; each reopens once lazy loading lists it.
   const [pendingExpandedPaths] = useState(() => new Set(readExpandedDirectories(expansionRoot)));
-  // Folders just opened and not listed yet, with how many only-child folders may open below each.
-  // Pierre merges such a chain into one row that takes its open state from the last folder.
-  const openingPathsRef = useRef(new Map<string, number>());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
   useEffect(() => {
     const isDirectory = (path: string) => byPath.get(path.slice(0, -1))?.kind === "directory";
     for (const path of expandedPathsRef.current) {
       if (!isDirectory(path)) expandedPathsRef.current.delete(path);
     }
-    for (const path of openingPathsRef.current.keys()) {
-      if (!isDirectory(path)) openingPathsRef.current.delete(path);
-    }
-    let childrenByParent: ReadonlyMap<string, ProjectEntry | null> | null = null;
-    const openOnlyChild = (path: string) => {
-      const remaining = openingPathsRef.current.get(path);
-      if (remaining === undefined) return;
-      if (childrenByParent === null) childrenByParent = onlyChildren(directoryEntries);
-      const parent = path.slice(0, -1);
-      const child = childrenByParent.get(parent);
-      if (child === undefined) return;
-      // Like expand all, leave an ignored folder such as `node_modules` to open by hand.
-      const opensChild =
-        child?.kind === "directory" && (!child.ignored || byPath.get(parent)?.ignored);
-      if (!opensChild || remaining === 0) {
-        openingPathsRef.current.delete(path);
-        return;
-      }
-      const childItem = model.getItem(treePath(child));
-      // The listing reaches the tree after this effect, which notifies again.
-      if (!childItem || !("expand" in childItem)) return;
-      openingPathsRef.current.delete(path);
-      if (childItem.isExpanded()) return;
-      openingPathsRef.current.set(treePath(child), remaining - 1);
-      childItem.expand();
-    };
     // Restoring calls item.expand(), which notifies subscribers synchronously.
     const loadExpanded = () => {
       if (model.isSearchOpen()) return;
@@ -634,15 +551,10 @@ export default function FileBrowserPanel({
           if (!expandedPathsRef.current.has(path)) {
             expandedPathsRef.current.add(path);
             changed = true;
-            if (!restored && !openingPathsRef.current.has(path)) {
-              openingPathsRef.current.set(path, MAX_FOLDERS_OPENED_WITH_PARENT);
-            }
             void load(path.replace(/\/$/, ""));
           }
-          openOnlyChild(path);
         } else {
           if (item?.isDirectory() && expandedPathsRef.current.has(path)) setExpandAll(false);
-          openingPathsRef.current.delete(path);
           if (expandedPathsRef.current.delete(path)) changed = true;
         }
       }
@@ -656,23 +568,18 @@ export default function FileBrowserPanel({
     const unsubscribe = subscribeOncePerTask(model, loadExpanded);
     loadExpanded();
     return unsubscribe;
-  }, [byPath, directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
+  }, [byPath, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the imperative tree with directory listings and Git updates
   useEffect(() => {
     model.setGitStatus(fileTreeGitStatus(entries, changes));
   }, [entries, changes, model]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads the selected file's ancestor directories and aborts on cleanup
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load ancestors only for explicit folder navigation
   useEffect(() => {
-    if (!selectedPath) return;
+    if (!folderPath) return;
     const controller = new AbortController();
-    void loadFileAncestors(selectedPath, load, { signal: controller.signal });
-    return () => {
-      controller.abort();
-    };
-  }, [load, selectedPath]);
-  const stopFollowingReveal = () => {
-    followedRevealRef.current = null;
-  };
+    void loadFileAncestors(folderPath, load, { signal: controller.signal });
+    return () => controller.abort();
+  }, [folderPath, load]);
   const handleSearchValueChange = (value: string) => {
     if (value.trim().length === 0) search.close();
     else search.setValue(value);
@@ -724,7 +631,6 @@ export default function FileBrowserPanel({
       return;
     }
     const updates = buildFileTreePathUpdates(previousTreePaths, treePaths);
-    const focusedPath = model.getFocusedPath();
     if (shouldRebuildFileTree(previousTreePaths, treePaths, updates)) {
       // A reset keeps old search matches, so search closes first and recomputes afterwards.
       const activeSearch = model.isSearchOpen() ? model.getSearchValue() : null;
@@ -735,20 +641,8 @@ export default function FileBrowserPanel({
       rebuildingTreeRef.current = false;
     } else if (updates.length > 0) {
       model.batch(updates);
-    } else {
-      return;
     }
-    if (
-      focusedPath?.endsWith("/") &&
-      model.getFocusedPath() !== focusedPath &&
-      !model.isSearchOpen()
-    ) {
-      restoreFlattenedFolderFocus(model, focusedPath, entries);
-    }
-    if (followedRevealRef.current !== null) {
-      model.scrollToPath(followedRevealRef.current, { focus: false, offset: "nearest" });
-    }
-  }, [ready, entries, byPath, entriesRef, model, treePaths]);
+  }, [ready, byPath, entriesRef, model, treePaths]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {
@@ -756,75 +650,34 @@ export default function FileBrowserPanel({
       setAllDirectoriesExpanded(model, expandableDirectoryPaths, true);
   }, [expandableDirectoryPaths, expandAll, model, query]);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
+  const listedFolder =
+    folderPath && byPath.get(folderPath)?.kind === "directory" ? folderPath : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only folder navigation may expand or scroll the imperative tree
   useEffect(() => {
-    if (!selectedPath) {
-      if (handledRevealRef.current) {
-        syncingSelectionRef.current = true;
-        clearTreeSelection(model);
-        syncingSelectionRef.current = false;
-        treeSelectionPathRef.current = null;
-      }
-      handledRevealRef.current = null;
-      followedRevealRef.current = null;
-      return;
-    }
-    const selectedKind = byPath.get(selectedPath)?.kind;
-    if (selectedKind === undefined) {
-      handledRevealRef.current = null;
-      return;
-    }
-    const revealRequest = { path: selectedPath, revealId: selectedPathRevealId };
-    const handledReveal = handledRevealRef.current;
-    // Refresh rebuilds treePaths; replaying handled reveals would close search and steal focus.
-    if (
-      handledReveal?.path === revealRequest.path &&
-      handledReveal.revealId === revealRequest.revealId
-    ) {
-      return;
-    }
-    const selectedTreePath = selectedKind === "directory" ? `${selectedPath}/` : selectedPath;
-    const selectedItem = model.getItem(selectedTreePath);
-    if (!selectedItem) return;
-
-    // Reveal only external selections; tree selections are visible and re-revealing would close search.
-    const selectedInTree = model
-      .getSelectedPaths()
-      .some((path) => path.replace(/\/$/, "") === selectedPath);
-    if (selectedInTree && treeSelectionPathRef.current === selectedPath) {
-      treeSelectionPathRef.current = null;
-      handledRevealRef.current = revealRequest;
-      followedRevealRef.current = null;
-      return;
-    }
-    treeSelectionPathRef.current = null;
-    handledRevealRef.current = revealRequest;
-
-    syncingSelectionRef.current = true;
-    setQuery("");
+    if (!directoryRequest || handledDirectory.current === directoryRequest || !listedFolder) return;
+    const target = model.getItem(listedFolder + "/");
+    if (!target || !("expand" in target)) return;
+    handledDirectory.current = directoryRequest;
     model.closeSearch();
-    clearTreeSelection(model);
-
-    // Directory paths include trailing slashes; ancestor lookups must match.
-    const segments = selectedPath.split("/");
-    let ancestorPath = "";
-    for (const segment of segments.slice(0, -1)) {
-      ancestorPath = ancestorPath ? `${ancestorPath}/${segment}` : segment;
-      const item = model.getItem(`${ancestorPath}/`) ?? model.getItem(ancestorPath);
+    const segments = listedFolder.split("/");
+    let ancestor = "";
+    for (const segment of segments) {
+      ancestor += segment + "/";
+      const item = model.getItem(ancestor);
       if (item && "expand" in item) item.expand();
     }
+    model.scrollToPath(listedFolder + "/", { focus: false, offset: "nearest" });
+  }, [directoryRequest, listedFolder, model]);
 
-    if ("expand" in selectedItem) selectedItem.expand();
-    selectedItem.select();
-    model.scrollToPath(selectedTreePath, {
-      focus: false,
-      offset: "nearest",
-    });
-    followedRevealRef.current = selectedTreePath;
-    queueMicrotask(() => {
-      syncingSelectionRef.current = false;
-    });
-  }, [byPath, model, selectedPath, selectedPathRevealId]);
+  const listedSelection = selectedPath && byPath.has(selectedPath) ? selectedPath : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reflect tab changes without moving the tree's focus, scroll position or expansion
+  useEffect(() => {
+    if (model.isSearchOpen()) return;
+    const selected = model.getSelectedPaths();
+    if (selected.length === 1 && selected[0] === listedSelection) return;
+    clearTreeSelection(model);
+    if (listedSelection) model.getItem(listedSelection)?.select();
+  }, [model, listedSelection]);
 
   return (
     <div
@@ -865,11 +718,7 @@ export default function FileBrowserPanel({
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
       onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
       onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
-      onWheel={stopFollowingReveal}
-      onPointerDown={stopFollowingReveal}
-      onTouchStart={stopFollowingReveal}
       onKeyDown={(event) => {
-        stopFollowingReveal();
         const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
         if (!isModPressed || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f")
           return;
@@ -964,11 +813,8 @@ export default function FileBrowserPanel({
             if (!path || entriesRef.current.get(path)?.kind !== "file") return;
             event.preventDefault();
             if (event.repeat) return;
-            treeSelectionPathRef.current = path;
-            syncingSelectionRef.current = true;
             clearTreeSelection(model);
             model.getItem(path)?.select();
-            syncingSelectionRef.current = false;
             onOpenFile(panelPath(path), event.key === "Enter" ? "kept" : "preview");
           }}
           onClickCapture={(event) => {
@@ -983,18 +829,14 @@ export default function FileBrowserPanel({
             ) {
               return;
             }
-            // Pierre emits no change for its sole selected row; read before the click to avoid double opens.
-            const selected = model.getSelectedPaths();
-            const path = selected.length === 1 ? selected[0] : undefined;
-            if (!path || entriesRef.current.get(path)?.kind !== "file") return;
-            const clickedSelectedRow = event.nativeEvent
+            const row = event.nativeEvent
               .composedPath()
-              .some(
-                (node) =>
-                  node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
+              .find(
+                (node): node is Element =>
+                  node instanceof Element && node.hasAttribute("data-item-path"),
               );
-            if (!clickedSelectedRow) return;
-            treeSelectionPathRef.current = path;
+            const path = row?.getAttribute("data-item-path");
+            if (!path || entriesRef.current.get(path)?.kind !== "file") return;
             onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}
           style={pierreTreeStyle(resolvedTheme)}

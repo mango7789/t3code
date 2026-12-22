@@ -42,7 +42,7 @@ export function FolderMenu(props: {
         <span className="max-w-40 truncate">{props.label}</span>
         <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground/60" />
       </SharedTooltipTrigger>
-      <MenuPopup native={false} align="start" className={popupWidth}>
+      <MenuPopup height="compact" native={false} align="start" className={popupWidth}>
         {props.children}
       </MenuPopup>
     </Menu>
@@ -65,7 +65,9 @@ function FolderSubmenu({ row, children }: { row: ReactNode; children: ReactNode 
       >
         {row}
       </MenuSubTrigger>
-      <MenuSubPopup className={popupWidth}>{children}</MenuSubPopup>
+      <MenuSubPopup height="compact" className={popupWidth}>
+        {children}
+      </MenuSubPopup>
     </MenuSub>
   );
 }
