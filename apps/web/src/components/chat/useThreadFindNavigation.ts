@@ -138,7 +138,13 @@ function revealThreadFindMatch(
   ) {
     const rect = range.getBoundingClientRect();
     const viewport = horizontalViewport.getBoundingClientRect();
-    if (rect.left < viewport.left) horizontalViewport.scrollLeft += rect.left - viewport.left - 16;
+    const cell = range.startContainer.parentElement?.closest("td, th");
+    const first = cell?.parentElement?.firstElementChild;
+    const left =
+      first && first !== cell && cell?.closest("table") === horizontalViewport.firstElementChild
+        ? first.getBoundingClientRect().right
+        : viewport.left;
+    if (rect.left < left) horizontalViewport.scrollLeft += rect.left - left - 16;
     else if (rect.right > viewport.right)
       horizontalViewport.scrollLeft += rect.right - viewport.right + 16;
   }

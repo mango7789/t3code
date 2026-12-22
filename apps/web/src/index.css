@@ -2552,13 +2552,10 @@ code {
   }
 }
 
-/* Diagnostics-style tables: row separators only, and a scroll-fade container
-   for horizontal overflow. Cells wrap and the table fits its lane. The root
-   chat-markdown wrapping rules (overflow-wrap: anywhere) would let columns
-   shrink to single characters, so restore word-boundary wrapping: the min
-   column width is the longest word, and only wider content scrolls. */
+/* Let wide tables scroll before CJK columns shrink to one character per line. */
 .chat-markdown table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   overflow-wrap: normal;
   word-break: normal;
@@ -2621,13 +2618,77 @@ code {
   max-width: none;
 }
 
-/* Keep overflow discoverable when the edge fade falls between columns. */
-.chat-markdown
-  .chat-markdown-table-container
-  [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] {
-  opacity: 1;
-  --app-scrollbar-thumb: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
-  --app-scrollbar-thumb-hover: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+/* User bubbles size to their contents and already have a query container on the row. */
+.chat-markdown:not(.user-message-markdown) .chat-markdown-table-container {
+  container-type: inline-size;
+}
+
+.chat-markdown table > :is(thead, tbody, tfoot) > tr > :first-child:not(:only-child) {
+  max-width: min(24rem, var(--table-column-limit, 36cqi));
+}
+
+.chat-markdown-table-container [data-slot="scroll-area-viewport"][data-has-overflow-x] {
+  --tw-mask-left-from-position: 100%;
+  padding-bottom: 4px;
+
+  > table {
+    isolation: isolate;
+    border-collapse: separate;
+    border-spacing: 0;
+
+    > :is(thead, tbody, tfoot) > tr > :first-child:not(:only-child) {
+      position: sticky;
+      left: 0;
+      z-index: 1;
+      background-color: var(--table-column-surface, var(--background));
+    }
+  }
+
+  &[data-overflow-x-start]
+    > table
+    > :is(thead, tbody, tfoot)
+    > tr
+    > :first-child:not(:only-child)::after {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 100%;
+    width: 0.9rem;
+    border-left: 1px solid var(--contrast-border);
+    background: linear-gradient(
+      to right,
+      var(--table-column-surface, var(--background)),
+      transparent
+    );
+    pointer-events: none;
+  }
+}
+
+.chat-markdown.user-message-markdown {
+  --table-column-limit: 28cqi;
+  --table-column-surface: color-mix(in srgb, var(--info) 10%, var(--background));
+
+  @variant dark {
+    --table-column-surface: color-mix(in srgb, var(--info-foreground) 15%, var(--background));
+  }
+}
+
+.bg-guest-surface .chat-markdown.user-message-markdown {
+  --table-column-surface: var(--guest-surface);
+}
+
+.bg-message .chat-markdown.user-message-markdown {
+  --table-column-surface: var(--message-surface);
+}
+
+/* Center the thumb on the last row divider, with a larger drag target. */
+.chat-markdown-table-container [data-slot="scroll-area-scrollbar"][data-orientation="horizontal"] {
+  height: 9px;
+  margin-bottom: 0;
+
+  [data-slot="scroll-area-thumb"] {
+    padding-block: 3px;
+    background-clip: content-box;
+  }
 }
 
 :root {

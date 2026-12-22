@@ -234,7 +234,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
   if (!surface) throw new Error("A canvas is unavailable for the table image.");
   const { canvas, context } = surface;
 
-  const originX = bounds.left - MARGIN;
+  let originX = bounds.left - MARGIN;
   const originY = bounds.top - MARGIN;
   const toBox = (rect: DOMRect): Box => ({
     x: rect.left - originX,
@@ -597,6 +597,16 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       return;
     }
 
+    // Export a pinned cell and its descendants at the row's unscrolled origin.
+    const parentOriginX = originX;
+    if (
+      style.position === "sticky" &&
+      element instanceof HTMLTableCellElement &&
+      element.parentElement
+    ) {
+      originX +=
+        element.getBoundingClientRect().left - element.parentElement.getBoundingClientRect().left;
+    }
     const inline = (parent?.inline ?? false) || style.display.startsWith("inline");
     if (visible) {
       for (const rect of element.getClientRects()) {
@@ -646,6 +656,7 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       blockOps.push({ kind: "unclip" });
       contentOps.push({ kind: "unclip" });
     }
+    originX = parentOriginX;
   };
 
   // The backdrop: the nearest opaque background behind the table and every layer above it.
