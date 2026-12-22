@@ -278,6 +278,17 @@ function deepActiveElement() {
   return active;
 }
 
+function toggleWordWrap() {
+  document.querySelector("[data-file-text-host]")!.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      code: "KeyZ",
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+}
+
 describe("source file focus", () => {
   it.each(["src/find.ts", "/outside/find.ts"])(
     "refreshes an open Find field from the new selection in %s",
@@ -513,7 +524,10 @@ describe("source file focus", () => {
     const height = () => row()!.getBoundingClientRect().height;
     const initial = height();
     expect(initial).toBeLessThan(35);
-    await screen.getByRole("button", { name: "Enable word wrap" }).click();
+    for (const name of ["Enable word wrap", "Copy contents", "Save file"]) {
+      expect(screen.getByRole("button", { name, exact: true }).query()).toBeNull();
+    }
+    toggleWordWrap();
     await vi.waitFor(() => expect(height()).toBeGreaterThan(initial));
     await screen.rerender(panel("second.ts"));
     await vi.waitFor(() => expect(height()).toBe(initial));
@@ -731,7 +745,7 @@ describe("source file scroll", () => {
     };
 
     await using screen = await render(hostFile(null));
-    await screen.getByRole("button", { name: "Enable word wrap" }).click();
+    toggleWordWrap();
     await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(3000));
     scroller()!.scrollTop = 2500;
     // The viewer has moved its window of mounted rows to the new offset.
@@ -818,7 +832,7 @@ describe("source file scroll", () => {
       );
 
       // Keep the wrapped viewer's measured overscan for this window-shift scenario.
-      await screen.getByRole("button", { name: "Enable word wrap" }).click();
+      toggleWordWrap();
       const shadowRoot = () => screen.container.querySelector("diffs-container")?.shadowRoot;
       const rows = () => shadowRoot()?.querySelectorAll<HTMLElement>("[data-line]") ?? [];
       await vi.waitFor(() =>
@@ -991,6 +1005,7 @@ describe("workspace document previews", () => {
 describe("workspace image previews", () => {
   it("keeps an unchanged image loaded across commands and reloads it on refresh", async () => {
     using _settings = setup();
+    await page.viewport(860, 600);
     localStorage.setItem("t3code.fileExplorerOpen", "true");
     state.assetUrl = {
       _tag: "Success",
@@ -1045,6 +1060,7 @@ describe("workspace browser preview refresh", () => {
   ])("$label", async ({ relativePath, workspaceMutationId, withFileRevision }) => {
     using _settings = setup();
     using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
+    await page.viewport(860, 600);
     localStorage.setItem("t3code.fileExplorerOpen", "true");
     const isPdf = relativePath.endsWith(".pdf");
     const mediaType = isPdf ? "application/pdf" : "text/html";

@@ -141,6 +141,8 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     background-origin: content-box;
   }
   [data-definition-link] { cursor: pointer; }
+  ::highlight(t3-project-match) { background-color: var(--app-theme-search-match-background, #fef08a); color: var(--app-theme-search-match-foreground, #171717); }
+  ::highlight(t3-project-active) { background-color: var(--app-theme-search-match-active-background, #fb923c); color: var(--app-theme-search-match-active-foreground, #171717); }
   ::highlight(t3-definition) { color: light-dark(#064ab5, #69baff); text-decoration: underline; }
   ::highlight(t3-bracket-0) { color: var(--t3-bracket-0); }
   ::highlight(t3-bracket-1) { color: var(--t3-bracket-1); }

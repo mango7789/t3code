@@ -530,7 +530,7 @@ export function AttachmentFilePreview(props: {
   );
   const actions = (
     <>
-      {showsRawText ? (
+      {!embedded && showsRawText ? (
         <FileSurfaceAction
           label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
           pressed={wordWrap}
@@ -554,7 +554,7 @@ export function AttachmentFilePreview(props: {
           )}
         </FileSurfaceAction>
       ) : null}
-      {failure === null && (visibleContent || streamsText) ? (
+      {!embedded && failure === null && (visibleContent || streamsText) ? (
         <FileSurfaceAction
           label={
             isCopied ? gt`Copied` : visibleContent?.truncated ? gt`Copy preview` : gt`Copy contents`
@@ -622,7 +622,7 @@ export function AttachmentFilePreview(props: {
           <XIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
-      {url ? (
+      {!embedded && url ? (
         <FileSurfaceAction
           label={saving ? gt`Preparing file…` : gt`Save file`}
           disabled={saving}

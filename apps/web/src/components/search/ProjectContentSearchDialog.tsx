@@ -2,7 +2,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
 
 import { plural, T, useGT, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
@@ -13,6 +13,7 @@ import { readEnvironmentScope } from "~/state/session";
 
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
+import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle } from "../ui/toggle";
 import { HighlightedSearchLine } from "./HighlightedSearchLine";
@@ -102,16 +103,53 @@ const scrollSelectedRowIntoView = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: "nearest" });
 };
 
-function OpenContentSearchDialog(props: {
-  readonly onOpenChange: (open: boolean) => void;
-  readonly target: ActiveProjectTarget;
-}) {
+function compactMatch(match: ProjectContentMatch): ProjectContentMatch {
+  const first = match.matchRanges[0]?.start ?? 0;
+  const indent = match.lineContent.length - match.lineContent.trimStart().length;
+  const start = Math.min(first, Math.max(indent, first - 8));
+  if (!start) return match;
+  return {
+    ...match,
+    lineContent: match.lineContent.slice(start),
+    matchRanges: match.matchRanges.map((range) => ({
+      start: range.start - start,
+      end: range.end - start,
+    })),
+  };
+}
+
+function focusSearch(input: HTMLInputElement | null) {
+  input?.focus();
+  input?.select();
+}
+
+export function ProjectContentSearch(
+  props: {
+    readonly target: ActiveProjectTarget;
+  } & (
+    | {
+        readonly inline: true;
+        readonly onDismiss: () => void;
+        readonly initialQuery: string;
+        readonly onQuery: (query: string) => void;
+        readonly onSelect: (
+          match: ProjectContentMatch,
+          matches: readonly ProjectContentMatch[],
+          keep: boolean,
+        ) => void;
+      }
+    | {
+        readonly inline?: false;
+        readonly onOpenChange: (open: boolean) => void;
+      }
+  ),
+) {
   const { target } = props;
   const gt = useGT();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
   const renderedAppearance = useRenderedAppearance();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(props.inline ? props.initialQuery : "");
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
@@ -146,7 +184,8 @@ function OpenContentSearchDialog(props: {
   const visibleMatches = matches.slice(0, visibleCount);
   const groups = groupMatches(visibleMatches);
   // Widen the line number column past five digits so numbers from 100,000 up stay inside it.
-  const lineNumberWidth = `max(2.5rem, ${Math.max(0, ...visibleMatches.map((match) => String(match.lineNumber).length))}ch)`;
+  const digits = Math.max(2, ...visibleMatches.map((match) => String(match.lineNumber).length));
+  const lineNumberWidth = props.inline ? `${digits}ch` : `max(2.5rem, ${digits}ch)`;
   const matchCounts = new Map<string, number>();
   for (const { path } of matches) {
     matchCounts.set(path, (matchCounts.get(path) ?? 0) + 1);
@@ -163,8 +202,12 @@ function OpenContentSearchDialog(props: {
     return () => observer.disconnect();
   };
 
-  const openMatch = (match: ProjectContentMatch) => {
+  const openMatch = (match: ProjectContentMatch, keep = false) => {
     if (!canOpenMatches || !readEnvironmentScope(target.environmentId, AuthFilesystemReadScope)) {
+      return;
+    }
+    if (props.inline) {
+      props.onSelect(match, matches, keep);
       return;
     }
     props.onOpenChange(false);
@@ -175,75 +218,67 @@ function OpenContentSearchDialog(props: {
     search.canReadFiles &&
     (search.hasQuery || search.isPending || search.error !== null || search.invalidRegex);
 
-  return (
-    <CommandPaletteContent
-      aria-label={gt`Search file contents in ${{ project: target.projectName }}`}
-      escapeLabel={gt`Back`}
-      footerActionLabel={gt`Open file`}
-      inputAccessory={
-        <div className="absolute inset-e-2.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-0.5 rounded-lg border bg-muted/30 p-0.5">
-          <SearchOptionButton
-            active={caseSensitive}
-            disabled={!search.canReadFiles}
-            label={gt`Match case`}
-            onClick={() => setCaseSensitive((current) => !current)}
-          >
-            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- match-case glyph; the label carries the meaning */}
-            {"Aa"}
-          </SearchOptionButton>
-          <SearchOptionButton
-            active={wholeWord}
-            disabled={!search.canReadFiles}
-            label={gt`Match whole word`}
-            onClick={() => setWholeWord((current) => !current)}
-          >
-            <span className="underline decoration-2 underline-offset-2">ab</span>
-          </SearchOptionButton>
-          <SearchOptionButton
-            active={useRegex}
-            disabled={!search.canReadFiles}
-            label={gt`Use regular expression`}
-            onClick={() => setUseRegex((current) => !current)}
-          >
-            .*
-          </SearchOptionButton>
-        </div>
+  const options = (
+    <>
+      <SearchOptionButton
+        active={caseSensitive}
+        disabled={!search.canReadFiles}
+        label={gt`Match case`}
+        onClick={() => setCaseSensitive((current) => !current)}
+      >
+        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- match-case glyph; the label carries the meaning */}
+        {"Aa"}
+      </SearchOptionButton>
+      <SearchOptionButton
+        active={wholeWord}
+        disabled={!search.canReadFiles}
+        label={gt`Match whole word`}
+        onClick={() => setWholeWord((current) => !current)}
+      >
+        <span className="underline decoration-2 underline-offset-2">ab</span>
+      </SearchOptionButton>
+      <SearchOptionButton
+        active={useRegex}
+        disabled={!search.canReadFiles}
+        label={gt`Use regular expression`}
+        onClick={() => setUseRegex((current) => !current)}
+      >
+        .*
+      </SearchOptionButton>
+    </>
+  );
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === "ArrowDown" && matches.length > 0) {
+      event.preventDefault();
+      setScrollSelectionIntoView(true);
+      setSelectedIndex((current) => (current + 1) % matches.length);
+    } else if (event.key === "ArrowUp" && matches.length > 0) {
+      event.preventDefault();
+      setScrollSelectionIntoView(true);
+      setSelectedIndex((current) => (current - 1 + matches.length) % matches.length);
+    } else if (event.key === "Enter") {
+      if (!canOpenMatches) {
+        event.preventDefault();
+        return;
       }
-      inputProps={{
-        className: "pe-30",
-        disabled: !search.canReadFiles,
-        placeholder: gt`Search in ${{ project: target.projectName }}`,
-        onKeyDown: (event) => {
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-          if (event.key === "ArrowDown" && matches.length > 0) {
-            event.preventDefault();
-            setScrollSelectionIntoView(true);
-            setSelectedIndex((current) => (current + 1) % matches.length);
-          } else if (event.key === "ArrowUp" && matches.length > 0) {
-            event.preventDefault();
-            setScrollSelectionIntoView(true);
-            setSelectedIndex((current) => (current - 1 + matches.length) % matches.length);
-          } else if (event.key === "Enter") {
-            if (!canOpenMatches) {
-              event.preventDefault();
-              return;
-            }
-            const match = matches[selectedIndex];
-            if (match) {
-              event.preventDefault();
-              openMatch(match);
-            }
-          }
-        },
-      }}
-      mode="none"
-      onValueChange={setQuery}
-      panelSize="fill"
-      testId="project-content-search"
-      value={query}
-    >
+      const match = matches[selectedIndex];
+      if (match) {
+        event.preventDefault();
+        openMatch(match, true);
+      }
+    }
+  };
+  const results = (
+    <>
       {showSearchStatus ? (
-        <div className="flex h-9 shrink-0 items-center border-b px-3 text-xs text-muted-foreground">
+        <div
+          role="status"
+          className={cn(
+            "flex min-h-9 shrink-0 items-center border-b px-3 py-1 text-xs text-muted-foreground",
+            props.inline && "px-2 text-2xs",
+          )}
+        >
           {search.isPending ? (
             <span className="flex items-center gap-2">
               <Spinner size="sm" /> <T>Searching…</T>
@@ -279,23 +314,42 @@ function OpenContentSearchDialog(props: {
               const path = splitPath(group.path);
               return (
                 <section className="pb-2" key={group.path}>
-                  <div className="sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm">
+                  <SharedTooltipTrigger
+                    label={group.path}
+                    render={
+                      <div
+                        className={cn(
+                          "sticky top-0 z-10 flex h-8 items-center gap-2 bg-popover/95 px-3 text-xs backdrop-blur-sm",
+                          props.inline && "gap-1.5 px-2",
+                        )}
+                      />
+                    }
+                  >
                     <PierreEntryIcon
                       pathValue={group.path}
                       kind="file"
                       theme={resolvedTheme}
                       className="size-3.5"
                     />
-                    <span className="font-medium text-foreground">{path.name}</span>
-                    {path.directory ? (
+                    <span
+                      className={cn(
+                        "font-medium text-foreground",
+                        props.inline
+                          ? "min-w-0 flex-1 overflow-hidden mask-r-from-90% whitespace-nowrap"
+                          : "truncate",
+                      )}
+                    >
+                      {path.name}
+                    </span>
+                    {path.directory && !props.inline ? (
                       <span className="min-w-0 truncate text-muted-foreground">
                         {path.directory}
                       </span>
                     ) : null}
-                    <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 tabular-nums text-3xs text-muted-foreground">
+                    <span className="ml-auto shrink-0 rounded-full bg-muted px-1.5 py-0.5 tabular-nums text-3xs text-muted-foreground">
                       {matchCounts.get(group.path)}
                     </span>
-                  </div>
+                  </SharedTooltipTrigger>
                   {group.matches.map((match) => (
                     <button
                       type="button"
@@ -307,6 +361,7 @@ function OpenContentSearchDialog(props: {
                       }
                       className={cn(
                         "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs hover:bg-accent/60 disabled:pointer-events-none",
+                        props.inline && "scroll-mt-8 gap-2 px-2",
                         match.resultIndex === selectedIndex &&
                           "bg-accent text-accent-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
                       )}
@@ -315,7 +370,13 @@ function OpenContentSearchDialog(props: {
                         setScrollSelectionIntoView(false);
                         setSelectedIndex(match.resultIndex);
                       }}
-                      onClick={() => openMatch(match)}
+                      aria-label={
+                        props.inline ? match.lineNumber + " " + match.lineContent : undefined
+                      }
+                      onClick={(event) => {
+                        setSelectedIndex(match.resultIndex);
+                        openMatch(match, event.detail !== 1);
+                      }}
                     >
                       <span
                         className="shrink-0 text-right tabular-nums text-muted-foreground/70"
@@ -323,9 +384,15 @@ function OpenContentSearchDialog(props: {
                       >
                         {match.lineNumber}
                       </span>
-                      <span className="min-w-0 flex-1 truncate whitespace-pre">
+                      <span
+                        className={cn(
+                          "min-w-0 flex-1 whitespace-pre",
+                          props.inline ? "overflow-hidden mask-r-from-90%" : "truncate",
+                        )}
+                      >
                         <HighlightedSearchLine
-                          match={match}
+                          active={match.resultIndex === selectedIndex}
+                          match={props.inline ? compactMatch(match) : match}
                           path={group.path}
                           theme={renderedAppearance}
                         />
@@ -341,6 +408,67 @@ function OpenContentSearchDialog(props: {
           </div>
         </ScrollArea>
       )}
+    </>
+  );
+  const label = gt`Search file contents in ${{ project: target.projectName }}`;
+  if (props.inline) {
+    return (
+      <div
+        role="search"
+        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+            return;
+          event.preventDefault();
+          event.stopPropagation();
+          props.onDismiss();
+        }}
+      >
+        <div className="flex shrink-0 flex-col gap-1 border-b border-border/60 p-2">
+          <Input
+            size="sm"
+            ref={focusSearch}
+            role="searchbox"
+            aria-label={label}
+            placeholder={gt`Search project contents`}
+            value={query}
+            disabled={!search.canReadFiles}
+            spellCheck={false}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              props.onQuery(event.target.value);
+            }}
+            onKeyDown={onKeyDown}
+          />
+          <div className="flex items-center gap-0.5">{options}</div>
+        </div>
+        {results}
+      </div>
+    );
+  }
+  return (
+    <CommandPaletteContent
+      aria-label={label}
+      escapeLabel={gt`Back`}
+      footerActionLabel={gt`Open file`}
+      inputAccessory={
+        <div className="absolute inset-e-2.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-0.5 rounded-lg border bg-muted/30 p-0.5">
+          {options}
+        </div>
+      }
+      inputProps={{
+        className: "pe-30",
+        disabled: !search.canReadFiles,
+        placeholder: gt`Search in ${{ project: target.projectName }}`,
+        onKeyDown,
+      }}
+      mode="none"
+      onValueChange={setQuery}
+      panelSize="fill"
+      testId="project-content-search"
+      value={query}
+    >
+      {results}
     </CommandPaletteContent>
   );
 }
@@ -349,7 +477,7 @@ export function ProjectContentSearchDialog(props: ProjectContentSearchDialogProp
   const target = useActiveProjectTarget();
 
   return target ? (
-    <OpenContentSearchDialog
+    <ProjectContentSearch
       key={`${target.environmentId}:${target.cwd}`}
       onOpenChange={props.onOpenChange}
       target={target}

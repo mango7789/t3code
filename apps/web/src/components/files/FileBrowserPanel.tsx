@@ -1,7 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 
-import { RefreshIcon } from "~/components/ui/refresh-icon";
 import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
@@ -14,8 +13,8 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
-import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+import { Undo2 } from "lucide-react";
+import { type Ref, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
@@ -34,6 +33,11 @@ import {
   titleClippedPierreTreeRow,
 } from "~/pierre-tree-theme";
 
+import { FilePanelLayoutContext } from "./filePanelLayout";
+import { useAtomValue } from "@effect/atom-react";
+import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { isLocalEnvironmentDisabled } from "~/localEnvironment";
+import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { joinHostPath } from "./filePath";
 import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
@@ -49,7 +53,7 @@ import { buildFileTreePathUpdates, shouldRebuildFileTree } from "./fileTreePathR
 import { loadFileAncestors } from "./loadFileAncestors";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useFileDownload } from "./useFileDownload";
-import { fileTreeGitStatus, worktreeStatuses } from "./fileTreeGitStatus";
+import { fileBadges, fileTreeGitStatus, worktreeStatuses } from "./fileTreeGitStatus";
 import { useEnvironmentQuery } from "~/state/query";
 import { vcsEnvironment } from "~/state/vcs";
 import { useProjectPathSearch } from "~/state/queries";
@@ -63,15 +67,19 @@ const FILE_BROWSER_CSS =
   PIERRE_TREE_UNSAFE_CSS +
   `
   :host {
-    --trees-git-modified-color-override: light-dark(#895503, #e2c08d);
-    --trees-git-added-color-override: light-dark(#587c0c, #81b88b);
-    --trees-git-deleted-color-override: light-dark(#ad0707, #c74e39);
-    --trees-git-renamed-color-override: light-dark(#007100, #73c991);
-    --trees-git-untracked-color-override: light-dark(#007100, #73c991);
+    ${Object.entries(fileBadges)
+      .map(([status, badge]) => `--trees-git-${status}-color-override: ${badge.color};`)
+      .join("\n")}
   }
   [data-item-section="spacing"] > [data-item-section="spacing-item"] {
     width: 12px;
     transform: translateX(2px);
+  }
+  [data-truncate-content="visible"] {
+    text-overflow: clip;
+  }
+  [data-item-section="content"] {
+    mask-image: linear-gradient(to right, black calc(100% - 10px), transparent);
   }
   [data-item-type="folder"] > [data-item-section="content"] {
     font-weight: 600;
@@ -111,34 +119,20 @@ interface FileBrowserPanelProps {
   onOpenFilePreview?: (relativePath: string) => void;
   /** Host-folder entries use absolute paths. Avoid full traversal: disable expand-all and search only
    * loaded folders. */
+  projectRoot?: string;
+  onReturnToProject?: () => void;
   hostFolder?: boolean;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
   answersPanelFind?: boolean;
 }
 
-function treePath(entry: ProjectEntry): string {
-  return entry.kind === "directory" ? `${entry.path}/` : entry.path;
+function clearTreeSelection(model: FileTreeModel) {
+  for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect();
 }
 
-function RefreshFilesButton(props: { isPending: boolean; onRefresh: () => void }) {
-  const gt = useGT();
-  return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label={gt`Refresh workspace files`}
-          onClick={props.onRefresh}
-        />
-      }
-      label={props.isPending ? gt`Refreshing…` : gt`Refresh files`}
-    >
-      <RefreshIcon refreshing={props.isPending} />
-    </SharedTooltipTrigger>
-  );
+function treePath(entry: ProjectEntry): string {
+  return entry.kind === "directory" ? `${entry.path}/` : entry.path;
 }
 
 function FileSearchField({
@@ -171,12 +165,8 @@ function FileSearchField({
         onKeyDown={(event) => {
           if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
             return;
-          if (props.value || event.repeat) {
-            event.preventDefault();
-            event.stopPropagation();
-            if (props.value) props.onClose();
-            return;
-          }
+          event.preventDefault();
+          event.stopPropagation();
           props.onClose();
           event.currentTarget.blur();
         }}
@@ -273,14 +263,48 @@ export default function FileBrowserPanel({
   onOpenFilePreview,
   onRefreshSelectedFile,
   workspaceMutationId,
+  projectRoot,
+  onReturnToProject,
   hostFolder = false,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
+  const layout = useContext(FilePanelLayoutContext);
+  const local = useAtomValue(localEnvironmentIdAtom);
+  const [localDisabled] = useState(isLocalEnvironmentDisabled);
+  const canPick =
+    layout &&
+    !hostFolder &&
+    !localDisabled &&
+    environmentId === local &&
+    window.desktopBridge?.pickFolder;
   const panelPath = (relativePath: string) =>
     hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
+  const comparisonPath = (path: string) => {
+    if (!layout?.state.folder || hostFolder) return path;
+    const absolute = joinHostPath(cwd, path);
+    return workspaceRelativeFilePath(absolute, projectRoot) ?? absolute;
+  };
   const gt = useGT();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
+  const returnToProject = () => {
+    layout?.update({ folder: null, query: "", comparison: null });
+    onReturnToProject?.();
+  };
+  const pickFolder = () => {
+    if (!canPick) return;
+    void canPick({ initialPath: cwd })
+      .then((folder) => {
+        if (folder && folder === projectRoot) returnToProject();
+        else if (folder)
+          layout.update({
+            folder,
+            query: "",
+            comparison: null,
+          });
+      })
+      .catch(() => toastManager.add({ type: "error", title: gt`Couldn't open the folder picker` }));
+  };
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
@@ -329,6 +353,7 @@ export default function FileBrowserPanel({
     y: number;
     at: number;
     source: ContextMenuSource;
+    actions: readonly { id: string; label: string; run: () => void }[];
   } | null>(null);
 
   const showEntryContextMenu = useStableCallback(
@@ -339,7 +364,7 @@ export default function FileBrowserPanel({
         return;
       }
       const relativePath = item.path.replace(/\/$/, "");
-      const mention = serializeComposerFileLink(panelPath(relativePath));
+      const mention = serializeComposerFileLink(comparisonPath(panelPath(relativePath)));
       const pointer = contextMenuPointerRef.current;
       const pointerIsFresh = pointer !== null && isRecentPointer(pointer.at);
       const anchorRect = context.anchorElement.getBoundingClientRect();
@@ -353,6 +378,10 @@ export default function FileBrowserPanel({
         isDirectory: item.kind === "directory",
       };
       const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+      const actions = item.kind === "directory" && pointerIsFresh ? pointer.actions : [];
+      const path = comparisonPath(panelPath(relativePath));
+      const first = layout?.state.compareFrom;
+      const canCompare = layout && item.kind !== "directory";
       const canOpenPreview =
         onOpenFilePreview !== undefined &&
         entriesRef.current.get(relativePath)?.kind === "file" &&
@@ -364,17 +393,32 @@ export default function FileBrowserPanel({
           [
             ...(canOpenPreview ? [{ id: "open-preview", label: gt`Open preview` }] : []),
             ...fileMenuItems,
+            ...(canCompare && first && first !== path
+              ? [{ id: "compare", label: gt`Compare with Selected` }]
+              : []),
+            ...(canCompare ? [{ id: "select-compare", label: gt`Select for Compare` }] : []),
             ...(downloadFile && item.kind !== "directory"
               ? [{ id: "download", label: gt({ context: "verb, saves a file" })`Download` }]
               : []),
             { id: "copy-path", label: gt`Copy path` },
             { id: "copy-mention", label: gt`Copy mention` },
             { id: "add-to-chat", label: gt`Add to chat` },
+            ...actions.map(({ id, label }) => ({ id, label })),
           ],
           position,
           pointerIsFresh ? pointer.source : undefined,
         );
         if (clicked === null) return;
+        const command = actions.find((item) => item.id === clicked);
+        if (command) return command.run();
+        if (clicked === "select-compare") {
+          layout?.update({ compareFrom: path });
+          return;
+        }
+        if (clicked === "compare" && first) {
+          layout?.update({ comparison: [first, path] });
+          return;
+        }
         // Open-with submenu ids are absent from the top-level item list.
         const isFileMenuAction =
           fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
@@ -431,7 +475,9 @@ export default function FileBrowserPanel({
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
   const dragMention = createFileTreeDragMentionController(
-    hostFolder ? { mentionPath: (path: string) => joinHostPath(cwd, path) } : {},
+    hostFolder || layout?.state.folder
+      ? { mentionPath: (path: string) => joinHostPath(cwd, path) }
+      : {},
   );
   const icons = materialTreeIcons(resolvedTheme, treePaths);
   const { model } = useFileTree({
@@ -452,14 +498,14 @@ export default function FileBrowserPanel({
     onSelectionChange: (selectedPaths) => {
       // Update drag selection even for reveals so subsequent drags cannot use stale paths.
       dragMention.handleSelectionChange(selectedPaths);
-      if (syncingSelectionRef.current) return;
+      if (syncingSelectionRef.current || selectedPaths.length !== 1) return;
       if (dragMention.isDragInProgress()) {
         return;
       }
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entriesRef.current.get(selectedPath)?.kind === "file") {
         treeSelectionPathRef.current = selectedPath;
-        onOpenFile(panelPath(selectedPath), "kept");
+        onOpenFile(panelPath(selectedPath), "preview");
       }
     },
     paths: [],
@@ -510,19 +556,27 @@ export default function FileBrowserPanel({
       expanded,
     );
   };
+  const [searchOpen, setSearchOpen] = useState(false);
+  const hostRef = useRef<HTMLDivElement>(null);
   const closeSearch = () => {
+    setSearchOpen(false);
     setQuery("");
     search.close();
   };
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const attachSearch = useStableCallback((node: HTMLInputElement | null) => {
+    searchInputRef.current = node;
+    node?.focus();
+  });
   const focusSearch = () => {
+    setSearchOpen(true);
     searchInputRef.current?.focus();
     searchInputRef.current?.select();
   };
   const view = useOwnerWindow();
   const onPanelAction = useEffectEvent((action: PreviewAction) => {
     // Hidden panel tabs stay mounted; only the visible Files tab answers.
-    if (action === "find" && searchInputRef.current?.getClientRects().length) focusSearch();
+    if (action === "find" && hostRef.current?.getClientRects().length) focusSearch();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the panel find command, which fires while focus is anywhere in the right panel
   useEffect(() => {
@@ -635,6 +689,20 @@ export default function FileBrowserPanel({
     if (query.trim()) pathSearch.refresh();
     onRefreshSelectedFile?.();
   };
+  const treeActions = () => [
+    ...(canPick ? [{ id: "pick-folder", label: gt`Open Folder`, run: pickFolder }] : []),
+    { id: "search-files", label: gt`Search files`, run: focusSearch },
+    { id: "refresh-files", label: gt`Refresh files`, run: handleRefresh },
+    ...(directoryPaths.length > 0 && !hostFolder
+      ? [
+          {
+            id: "toggle-folders",
+            label: collapsesAll ? gt`Collapse all folders` : gt`Expand all folders`,
+            run: toggleAllDirectories,
+          },
+        ]
+      : []),
+  ];
   useWorkspaceMutationRefresh({
     mutationId: workspaceMutationId,
     refresh: () => {
@@ -678,7 +746,7 @@ export default function FileBrowserPanel({
       restoreFlattenedFolderFocus(model, focusedPath, entries);
     }
     if (followedRevealRef.current !== null) {
-      model.scrollToPath(followedRevealRef.current, { focus: false, offset: "center" });
+      model.scrollToPath(followedRevealRef.current, { focus: false, offset: "nearest" });
     }
   }, [ready, entries, byPath, entriesRef, model, treePaths]);
 
@@ -691,6 +759,12 @@ export default function FileBrowserPanel({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
   useEffect(() => {
     if (!selectedPath) {
+      if (handledRevealRef.current) {
+        syncingSelectionRef.current = true;
+        clearTreeSelection(model);
+        syncingSelectionRef.current = false;
+        treeSelectionPathRef.current = null;
+      }
       handledRevealRef.current = null;
       followedRevealRef.current = null;
       return;
@@ -729,9 +803,7 @@ export default function FileBrowserPanel({
     syncingSelectionRef.current = true;
     setQuery("");
     model.closeSearch();
-    for (const path of model.getSelectedPaths()) {
-      model.getItem(path)?.deselect();
-    }
+    clearTreeSelection(model);
 
     // Directory paths include trailing slashes; ancestor lookups must match.
     const segments = selectedPath.split("/");
@@ -745,8 +817,8 @@ export default function FileBrowserPanel({
     if ("expand" in selectedItem) selectedItem.expand();
     selectedItem.select();
     model.scrollToPath(selectedTreePath, {
-      focus: true,
-      offset: "center",
+      focus: false,
+      offset: "nearest",
     });
     followedRevealRef.current = selectedTreePath;
     queueMicrotask(() => {
@@ -757,14 +829,36 @@ export default function FileBrowserPanel({
   return (
     <div
       className="flex min-h-0 flex-1 flex-col bg-background"
+      ref={hostRef}
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-panel-find-responder={answersPanelFind ? "" : undefined}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={(event) => {
+        if (
+          !event.nativeEvent
+            .composedPath()
+            .some((node) => node instanceof HTMLElement && node.hasAttribute("data-item-path"))
+        ) {
+          if (event.target instanceof HTMLElement && event.target.closest("input,button")) return;
+          const api = readLocalApi();
+          if (!api) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const actions = treeActions();
+          void api.contextMenu
+            .show(
+              actions.map(({ id, label }) => ({ id, label })),
+              { x: event.clientX, y: event.clientY },
+              contextMenuSourceOf(event),
+            )
+            .then((id) => actions.find((item) => item.id === id)?.run());
+          return;
+        }
         contextMenuPointerRef.current = {
           x: event.clientX,
           y: event.clientY,
           at: event.timeStamp,
+          actions: treeActions(),
           source: contextMenuSourceOf(event),
         };
       }}
@@ -783,40 +877,41 @@ export default function FileBrowserPanel({
         focusSearch();
       }}
     >
-      <div
-        className="flex h-10 min-h-10 shrink-0 items-center gap-1 border-b border-border/60 bg-background px-2 in-data-[preview-panel-mode=inline]:mb-1 in-data-[preview-panel-mode=inline]:h-9 in-data-[preview-panel-mode=inline]:min-h-9 in-data-[preview-panel-mode=inline]:border-b-transparent"
-        data-surface-subheader
-      >
-        <RefreshFilesButton isPending={isPending} onRefresh={handleRefresh} />
-        <FileSearchField
-          ref={searchInputRef}
-          name="project-files-search"
-          ariaLabel={gt`Search ${{ projectName }} files`}
-          value={query}
-          onValueChange={handleSearchValueChange}
-          onClose={closeSearch}
-        />
-        {directoryPaths.length > 0 && !hostFolder ? (
+      {searchOpen && (
+        <div className="flex shrink-0 items-center border-b px-2 py-1">
+          <FileSearchField
+            ref={attachSearch}
+            name="project-files-search"
+            ariaLabel={gt`Search ${{ projectName }} files`}
+            value={query}
+            onValueChange={handleSearchValueChange}
+            onClose={closeSearch}
+          />
+        </div>
+      )}
+      {layout?.state.folder && !hostFolder ? (
+        <div className="flex h-8 shrink-0 items-center gap-1 border-b px-2 text-xs">
           <SharedTooltipTrigger
+            label={cwd}
+            render={<span className="min-w-0 flex-1 truncate font-medium" />}
+          >
+            {cwd.split(/[\\/]/).at(-1) || cwd}
+          </SharedTooltipTrigger>
+          <SharedTooltipTrigger
+            label={gt`Back to project`}
             render={
               <Button
-                type="button"
                 size="icon-xs"
                 variant="ghost"
-                aria-label={collapsesAll ? gt`Collapse all folders` : gt`Expand all folders`}
-                onClick={toggleAllDirectories}
+                aria-label={gt`Back to project`}
+                onClick={returnToProject}
               />
             }
-            label={collapsesAll ? gt`Collapse all folders` : gt`Expand all folders`}
           >
-            {collapsesAll ? (
-              <ChevronsDownUpIcon className="size-3.5" />
-            ) : (
-              <ChevronsUpDownIcon className="size-3.5" />
-            )}
+            <Undo2 className="size-3.5" />
           </SharedTooltipTrigger>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       {error || pathSearch.error ? (
         <button
           type="button"
@@ -854,6 +949,28 @@ export default function FileBrowserPanel({
           model={model}
           aria-label={gt`${{ projectName }} files`}
           className="min-h-0 flex-1 overflow-hidden"
+          onKeyDownCapture={(event) => {
+            if (
+              event.defaultPrevented ||
+              event.nativeEvent.isComposing ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              (event.key !== "Enter" && event.key !== " ")
+            )
+              return;
+            const path = model.getFocusedPath();
+            if (!path || entriesRef.current.get(path)?.kind !== "file") return;
+            event.preventDefault();
+            if (event.repeat) return;
+            treeSelectionPathRef.current = path;
+            syncingSelectionRef.current = true;
+            clearTreeSelection(model);
+            model.getItem(path)?.select();
+            syncingSelectionRef.current = false;
+            onOpenFile(panelPath(path), event.key === "Enter" ? "kept" : "preview");
+          }}
           onClickCapture={(event) => {
             if (
               event.defaultPrevented ||
@@ -878,7 +995,7 @@ export default function FileBrowserPanel({
               );
             if (!clickedSelectedRow) return;
             treeSelectionPathRef.current = path;
-            onOpenFile(panelPath(path), "kept");
+            onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
           }}
           style={pierreTreeStyle(resolvedTheme)}
           onPointerOver={titleClippedPierreTreeRow}

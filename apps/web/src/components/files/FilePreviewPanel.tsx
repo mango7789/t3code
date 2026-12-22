@@ -1,19 +1,11 @@
+import { FilePanelLayoutContext } from "./filePanelLayout";
 import { includeLanguage } from "./sourceDecorations";
-import { createPortal } from "react-dom";
 import { SourceTools } from "./SourceTools";
 import { useFileFolding } from "./fileFolding";
 import { useGitGutter, withChangeBlock, InlineChange } from "./useGitGutter";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
-import {
-  DownloadIcon,
-  CopyIcon,
-  CheckIcon,
-  Code2Icon,
-  EyeIcon,
-  QuoteIcon,
-  Table2Icon,
-} from "lucide-react";
+import { DownloadIcon, Code2Icon, EyeIcon, QuoteIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -21,12 +13,11 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useFilePreviewReveal } from "~/fileContextMenu";
 import { readLocalApi } from "~/localApi";
 import { contextMenuSourceOf } from "~/contextMenuSource";
+import { FileComparison } from "./FileComparison";
+import { joinHostPath } from "./filePath";
+import { ProjectContentSearch } from "../search/ProjectContentSearchDialog";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
-import {
-  namedClipboardTarget,
-  useCopyToClipboard,
-  writeTextToClipboard,
-} from "~/hooks/useCopyToClipboard";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import {
   type AssetResource,
@@ -35,6 +26,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ResolvedKeybindingsConfig,
+  type ProjectContentMatch,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
@@ -65,12 +57,13 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
-import { FolderTree, Globe2, WrapTextIcon } from "lucide-react";
+import { FolderOpen, FolderTree, Globe2 } from "lucide-react";
 import * as Schema from "effect/Schema";
 import {
   lazy,
   Suspense,
   useContext,
+  useImperativeHandle,
   useEffect,
   useEffectEvent,
   useRef,
@@ -97,14 +90,14 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { Button } from "~/components/ui/button";
+import { isHostPath, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment, type ReviewCommentContext } from "~/reviewCommentContext";
 import { assetEnvironment } from "~/state/assets";
-import { useFileDownload } from "./useFileDownload";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
 import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/environments";
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
@@ -417,7 +410,6 @@ export function WorkspaceBrowserPreview(props: {
   ) : null;
   return (
     <>
-      {save && props.actionsTarget ? createPortal(save, props.actionsTarget) : null}
       <BrowserDocumentFrame
         src={`${url}${revisionSuffix}`}
         documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}`}`}
@@ -1361,7 +1353,18 @@ function FilePreviewPanelContent({
   useEffect(() => {
     if (!explorer && isFolder && relativePath) onNavigateFolder(relativePath, true);
   }, [explorer, isFolder, relativePath, onNavigateFolder]);
-  const hostFolderPath = isFolder && isHostFile ? relativePath : null;
+  const layout = useContext(FilePanelLayoutContext);
+  const folder = layout?.state.folder;
+  const comparison = layout?.state.comparison;
+  const browserRoot = folder ?? cwd;
+  const treePath =
+    relativePath && (isHostFile || folder)
+      ? workspaceRelativeFilePath(
+          isHostFile ? relativePath : joinHostPath(cwd, relativePath),
+          browserRoot,
+        )
+      : relativePath;
+  const hostFolderPath = isFolder && isHostFile && !treePath ? relativePath : null;
   const fileManagerAction = fileManagerActionForPath({
     isFolder: relativePath === null || isFolder,
     isSettled: file.data !== null || file.error !== null,
@@ -1369,13 +1372,33 @@ function FilePreviewPanelContent({
   });
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
+  const [compact, setCompact] = useState(false);
+  const [browseRequest, setBrowseRequest] = useState<number | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
-    relativePath: previewPath,
-    explorerOpen,
+    relativePath:
+      folder && previewPath ? (treePath ?? ".") : previewPath && (treePath ?? previewPath),
+    explorerOpen: compact ? browseRequest === revealRequestId : explorerOpen,
     attachmentOpen: attachment !== undefined,
   });
+  const supportsExplorer = !attachment && (Boolean(folder) || !isHostFile || treePath !== null);
+  const showSearch = Boolean(layout?.state.search && canReadFiles);
+  const [emptyTreeHidden, setEmptyTreeHidden] = useState(false);
+  const emptyEditor = !previewPath && !comparison;
+  const canHideEmptyTree = emptyEditor && !compact && !hostFolderPath && !!layout?.onOpenFile;
+  const treeVisible = comparison
+    ? !compact && explorerOpen
+    : showExplorer && !(canHideEmptyTree && emptyTreeHidden);
+  const showSidebar = showSearch || treeVisible;
+  const [hasBrowsed, setHasBrowsed] = useState(false);
+  if (showSidebar && !hasBrowsed) setHasBrowsed(true);
+  const [matches, setMatches] = useState<readonly ProjectContentMatch[]>([]);
+  const panelPath = (path: string) => {
+    if (!folder) return path;
+    const full = joinHostPath(folder, path);
+    return workspaceRelativeFilePath(full, cwd) ?? full;
+  };
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
     false,
@@ -1454,16 +1477,6 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
-  const copyableContents =
-    previewPath !== null &&
-    !isMedia &&
-    !isDocument &&
-    !isPdf &&
-    file.data &&
-    !file.data.truncated &&
-    file.data.contents.length > 0
-      ? file.data.contents
-      : null;
   const showsLargeText =
     previewPath !== null &&
     attachment === undefined &&
@@ -1473,18 +1486,6 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     file.data?.truncated === true;
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
-  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
-    target: namedClipboardTarget(previewPath ?? ""),
-    onCopy: setCopiedPath,
-    onError: (error) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not copy file`,
-        description: thrownErrorMessage(error, m) ?? error.message,
-      }),
-  });
-  const isCopied = hasCopied && copiedPath === previewPath;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
   const canRunTools = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
@@ -1612,15 +1613,14 @@ function FilePreviewPanelContent({
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
   const previewReveal = useFilePreviewReveal(environmentId, previewPath ? absolutePath : null, cwd);
-  const downloadFile = useFileDownload(environmentId);
-  // PDFs, large text, and binary or document files render their own Save button.
-  const rendersOwnSave = isPdf || showsLargeText || rendersDocumentPreview;
-  const handleSave =
-    downloadFile && previewPath !== null && absolutePath !== null && !rendersOwnSave
-      ? () => downloadFile(cwd, absolutePath)
-      : null;
   const positionKey = useContext(PreviewPositionKey);
-  const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
+  const fileLineReveal = useFileLineReveal(
+    relativePath,
+    positionKey,
+    revealLine,
+    revealRequestId,
+    matches,
+  );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -1664,7 +1664,22 @@ function FilePreviewPanelContent({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
   }, [breadcrumbPath, canReadFiles]);
 
-  const toggleExplorer = () => {
+  const toggleExplorer = useStableCallback(() => {
+    if (showSearch || (compact && comparison)) {
+      layout?.update({ search: false, ...(compact ? { comparison: null } : {}) });
+      setEmptyTreeHidden(false);
+      if (compact) setBrowseRequest(revealRequestId);
+      else setExplorerOpen(true);
+      return;
+    }
+    if (canHideEmptyTree) {
+      setEmptyTreeHidden(!emptyTreeHidden);
+      return;
+    }
+    if (compact) {
+      setBrowseRequest(showExplorer ? null : revealRequestId);
+      return;
+    }
     setExplorerOpen((current) => {
       const next = !current;
       try {
@@ -1674,6 +1689,23 @@ function FilePreviewPanelContent({
       }
       return next;
     });
+  });
+
+  const explorerVisible = treeVisible && !showSearch;
+  useImperativeHandle(
+    (previewPath || showSearch || comparison || canHideEmptyTree) &&
+      supportsExplorer &&
+      canReadFiles
+      ? (layout?.explorerRef ?? null)
+      : null,
+    () => ({ visible: explorerVisible, toggle: toggleExplorer }),
+    [explorerVisible, toggleExplorer],
+  );
+  const openFromExplorer = (path: string, tabMode: FileTabMode = "preview") => {
+    setBrowseRequest(null);
+    if (comparison) layout?.update({ comparison: null });
+    if (!compact && !previewPath) setExplorerOpen(true);
+    onOpenFile(path, tabMode);
   };
 
   const handleOpenInBrowser = () => {
@@ -1702,24 +1734,26 @@ function FilePreviewPanelContent({
   };
 
   if (attachment === undefined && !canReadFiles) {
-    if (fileAccess.isPending) {
-      return (
-        <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
-          <Spinner className="size-4" />
-          <T>Checking file access...</T>
-        </div>
-      );
-    }
     return (
-      <div className="p-4 text-sm text-muted-foreground">
-        {fileAccess.error ?? gt`This connection cannot read host files.`}
-      </div>
+      <>
+        {fileAccess.isPending ? (
+          <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Spinner className="size-4" />
+            <T>Checking file access...</T>
+          </div>
+        ) : (
+          <div className="p-4 text-sm text-muted-foreground">
+            {fileAccess.error ?? gt`This connection cannot read host files.`}
+          </div>
+        )}
+      </>
     );
   }
 
+  const stacked = compact || hostFolderPath !== null;
   const showsHeader = breadcrumbPath !== null;
-  return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+  const fileContent = (
+    <div className={comparison ? "hidden" : "contents"}>
       {showsHeader ? (
         <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
           <ScrollArea
@@ -1734,7 +1768,7 @@ function FilePreviewPanelContent({
               <FileBreadcrumbs
                 cwd={cwd}
                 environmentId={environmentId}
-                onOpenFile={onOpenFile}
+                onOpenFile={openFromExplorer}
                 projectName={projectName}
                 relativePath={breadcrumbPath}
                 onPathContextMenu={(event, crumb) =>
@@ -1763,21 +1797,6 @@ function FilePreviewPanelContent({
               fileManagerAction={fileManagerAction}
             />
           ) : null}
-          {showsRawText ? (
-            <FileSurfaceAction
-              label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
-              pressed={wordWrap}
-              onPress={() => {
-                if (relativePath === null) return;
-                const next = new Set(wrappedFiles);
-                if (wordWrap) next.delete(relativePath);
-                else next.add(relativePath);
-                setWrappedFiles(next);
-              }}
-            >
-              <WrapTextIcon className="size-3.5" />
-            </FileSurfaceAction>
-          ) : null}
           {canToggleRendered && renderedMode ? (
             <FileSurfaceAction
               label={renderedToggleLabel(renderedMode, rendered, m)}
@@ -1801,14 +1820,6 @@ function FilePreviewPanelContent({
               )}
             </FileSurfaceAction>
           ) : null}
-          {copyableContents !== null && previewPath !== null ? (
-            <FileSurfaceAction
-              label={isCopied ? gt`Copied` : gt`Copy contents`}
-              onPress={() => copyToClipboard(copyableContents, previewPath)}
-            >
-              {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-            </FileSurfaceAction>
-          ) : null}
           {canOpenInBrowser ? (
             <FileSurfaceAction
               label={gt`Open file in preview browser`}
@@ -1817,28 +1828,13 @@ function FilePreviewPanelContent({
               <Globe2 className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {!isHostFile && previewPath !== null ? (
+          {!layout && !isHostFile && previewPath !== null ? (
             <FileSurfaceAction
-              label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
-              pressed={explorerOpen}
+              label={showExplorer ? gt`Hide file explorer` : gt`Show file explorer`}
+              pressed={showExplorer}
               onPress={toggleExplorer}
             >
               <FolderTree className="size-3.5" />
-            </FileSurfaceAction>
-          ) : null}
-          {showsLargeText && absolutePath && relativePath ? (
-            <LargeFileActions
-              environmentId={environmentId}
-              threadRef={threadRef}
-              absolutePath={absolutePath}
-              draftCwd={draft ? cwd : null}
-              name={relativePath}
-              copyContents={copyLargeText}
-            />
-          ) : null}
-          {handleSave ? (
-            <FileSurfaceAction label={gt`Save file`} onPress={handleSave}>
-              <DownloadIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
@@ -1867,9 +1863,38 @@ function FilePreviewPanelContent({
         </FileSurfaceNotice>
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden">
+        {!previewPath && !stacked && layout?.onOpenFile ? (
+          <div className="flex flex-1 items-center justify-center">
+            <Button variant="outline" size="sm" onClick={layout.onOpenFile}>
+              <FolderOpen />
+              {gt`Open file`}
+            </Button>
+          </div>
+        ) : null}
         <div
           ref={definitionHost}
+          onKeyDownCapture={(event) => {
+            if (
+              !showsRawText ||
+              !relativePath ||
+              !event.altKey ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.code !== "KeyZ" ||
+              event.nativeEvent.isComposing
+            )
+              return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (event.repeat) return;
+            const next = new Set(wrappedFiles);
+            if (wordWrap) next.delete(relativePath);
+            else next.add(relativePath);
+            setWrappedFiles(next);
+          }}
           onContextMenu={previewReveal.onContextMenu}
+          data-file-text-host={showsRawText ? "" : undefined}
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
         >
           {mayOpenEditor ? (
@@ -2081,43 +2106,122 @@ function FilePreviewPanelContent({
             )
           ) : null}
         </div>
-        {showExplorer ? (
-          <FileExplorerPane resizable={Boolean(previewPath)}>
-            <div
-              className="contents"
-              onClick={focusEditorOnTreeRowClickOrEnter}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
-              }}
-            >
-              <FileBrowserPanel
-                key={`${environmentId}:${hostFolderPath ?? cwd}`}
-                environmentId={environmentId}
-                cwd={hostFolderPath ?? cwd}
-                projectName={hostFolderPath ?? projectName}
-                hostFolder={hostFolderPath !== null}
-                selectedPath={hostFolderPath === null ? relativePath : null}
-                selectedPathRevealId={revealRequestId}
-                onOpenFile={onOpenFile}
-                onOpenFilePreview={(path) => {
-                  setRenderMarkdownPreferred(true);
-                  onOpenFile(path);
-                }}
-                answersPanelFind={!previewPath}
-                workspaceMutationId={workspaceMutationId}
-                {...(previewPath
-                  ? {
-                      onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
-                        setFileRefreshRevision((value) => value + 1);
-                      },
-                    }
-                  : {})}
-              />
-            </div>
-          </FileExplorerPane>
-        ) : null}
       </div>
+    </div>
+  );
+  const editor = (
+    <div
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background",
+        stacked && !previewPath && !comparison && "flex-none",
+        compact && showSidebar && (previewPath || comparison) && "hidden",
+      )}
+    >
+      {comparison && layout ? (
+        <FileComparison
+          environmentId={environmentId}
+          cwd={cwd}
+          paths={comparison}
+          onClose={() => layout.update({ comparison: null })}
+          onSwap={() => layout.update({ comparison: [comparison[1], comparison[0]] })}
+        />
+      ) : null}
+      {fileContent}
+    </div>
+  );
+  return (
+    <div
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
+        stacked && "flex-col",
+      )}
+      ref={(host) => {
+        if (!host) return;
+        const measure = () => {
+          if (host.clientWidth > 0) setCompact(host.clientWidth < 480);
+        };
+        measure();
+        return observeResize(host, measure);
+      }}
+    >
+      {editor}
+      {showSidebar || (hasBrowsed && supportsExplorer) ? (
+        <FileExplorerPane
+          hidden={!showSidebar}
+          side="left"
+          resizable={!stacked}
+          defaultWidth={240}
+          defaultWidthFraction={0.32}
+        >
+          {layout && showSearch ? (
+            <ProjectContentSearch
+              key={JSON.stringify([threadRef.threadId, browserRoot])}
+              inline
+              target={{
+                environmentId,
+                cwd: browserRoot,
+                projectName: folder ?? projectName,
+                threadRef,
+              }}
+              initialQuery={layout.state.query}
+              onQuery={(query) => {
+                layout.update({ query });
+                setMatches([]);
+              }}
+              onDismiss={() => layout.update({ search: false })}
+              onSelect={(match, results, keep) => {
+                const path = panelPath(match.path);
+                setMatches(
+                  results.filter((row) => row.path === match.path).map((row) => ({ ...row, path })),
+                );
+                if (compact) setBrowseRequest(null);
+                layout.update({ comparison: null, search: !compact });
+                useRightPanelStore
+                  .getState()
+                  .openFile(threadRef, path, match.lineNumber, keep ? "kept" : "preview");
+              }}
+            />
+          ) : null}
+          <div
+            className={showSearch ? "hidden" : "contents"}
+            onDoubleClick={focusEditorOnTreeRowClickOrEnter}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") focusEditorOnTreeRowClickOrEnter(event);
+            }}
+          >
+            <FileBrowserPanel
+              key={`${environmentId}:${hostFolderPath ?? browserRoot}`}
+              environmentId={environmentId}
+              projectRoot={cwd}
+              onReturnToProject={() => {
+                if (isHostFile) onNavigateFolder("");
+              }}
+              cwd={hostFolderPath ?? browserRoot}
+              projectName={hostFolderPath ?? folder ?? projectName}
+              hostFolder={hostFolderPath !== null}
+              selectedPath={treePath}
+              selectedPathRevealId={revealRequestId}
+              onOpenFile={(path, mode) =>
+                openFromExplorer(hostFolderPath ? path : panelPath(path), mode)
+              }
+              onOpenFilePreview={(path) => {
+                setRenderMarkdownPreferred(true);
+                openFromExplorer(hostFolderPath ? path : panelPath(path));
+              }}
+              answersPanelFind={showExplorer && !showSearch && (compact || !previewPath)}
+              workspaceMutationId={workspaceMutationId}
+              {...(previewPath
+                ? {
+                    onRefreshSelectedFile: () => {
+                      if (!isDocument && !isPdf && !isMedia) file.refresh();
+                      setFileRefreshRevision((value) => value + 1);
+                    },
+                  }
+                : {})}
+            />
+          </div>
+        </FileExplorerPane>
+      ) : null}
     </div>
   );
 }
@@ -2141,83 +2245,6 @@ function largeFileResource(
         path: absolutePath,
         disposition: "attachment",
       };
-}
-
-/** Copy and save for a file past the 1 MB preview, which the panel holds only in its viewer. */
-function LargeFileActions(props: {
-  environmentId: EnvironmentId;
-  threadRef: ScopedThreadRef;
-  absolutePath: string;
-  draftCwd: string | null;
-  name: string;
-  copyContents: RefObject<(() => Promise<string>) | null>;
-}) {
-  const m = useMessages();
-  const gt = useGT();
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
-  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
-    target: namedClipboardTarget(props.name),
-    onCopy: setCopiedPath,
-    onError: (error) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not copy file`,
-        description: thrownErrorMessage(error, m) ?? error.message,
-      }),
-  });
-  const isCopied = hasCopied && copiedPath === props.absolutePath;
-  const [saving, setSaving] = useState(false);
-  const refreshAssetUrl = useAssetUrlRefresh(
-    props.environmentId,
-    largeFileResource(props.threadRef, props.absolutePath, props.draftCwd),
-  );
-  const showError = (cause: unknown) => {
-    toastManager.add({
-      type: "error",
-      title: gt`Could not read file`,
-      description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
-    });
-  };
-  return (
-    <>
-      <FileSurfaceAction
-        label={isCopied ? gt`Copied` : gt`Copy contents`}
-        onPress={() => {
-          const copy = props.copyContents.current;
-          if (!copy) return;
-          const path = props.absolutePath;
-          void copy()
-            .then((text) => copyToClipboard(text, path))
-            .catch(showError);
-        }}
-      >
-        {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-      </FileSurfaceAction>
-      <FileSurfaceAction
-        label={saving ? gt`Preparing file…` : gt`Save file`}
-        disabled={saving}
-        onPress={() => {
-          setSaving(true);
-          void (async () => {
-            const url = await refreshAssetUrl();
-            if (!url) throw new Error(gt`Reconnect to the environment and try again.`);
-            const response = await fetch(url);
-            if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
-            const downloadUrl = URL.createObjectURL(await response.blob());
-            setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
-            const anchor = document.createElement("a");
-            anchor.href = downloadUrl;
-            anchor.download = props.name.split(/[\\/]/).at(-1) || props.name;
-            anchor.click();
-          })()
-            .catch(showError)
-            .finally(() => setSaving(false));
-        }}
-      >
-        <DownloadIcon className="size-3.5" />
-      </FileSurfaceAction>
-    </>
-  );
 }
 
 export function WorkspaceLargeTextPreview(props: {

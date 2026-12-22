@@ -22,6 +22,8 @@ export function FileExplorerPane({
   defaultWidthFraction,
   minWidth = MIN_WIDTH,
   resizeLabel,
+  side = "right",
+  hidden = false,
 }: {
   resizable: boolean;
   children: ReactNode;
@@ -30,16 +32,19 @@ export function FileExplorerPane({
   defaultWidthFraction?: number;
   minWidth?: number;
   resizeLabel?: string;
+  side?: "left" | "right";
+  hidden?: boolean;
 }) {
   const gt = useGT();
+  const onLeft = side === "left";
   const [maxWidth, setMaxWidth] = useState(MAX_WIDTH);
   const [responsiveDefaultWidth, setResponsiveDefaultWidth] = useState(defaultWidth);
-  const { width, setWidth, handlers } = useResizableWidth({
+  const { width, setWidth, resetWidth, handlers } = useResizableWidth({
     storageKey,
     defaultWidth: responsiveDefaultWidth,
     minWidth,
     maxWidth,
-    edge: "left",
+    edge: onLeft ? "right" : "left",
   });
 
   return (
@@ -54,8 +59,8 @@ export function FileExplorerPane({
           );
           // A responsive default must not shrink to make room for the content reserve.
           const availableWidth = Math.max(
-            row.clientWidth - FILE_CONTENT_MIN_WIDTH,
-            defaultWidthFraction === undefined ? minWidth : initialWidth,
+            row.clientWidth - (onLeft ? 320 : FILE_CONTENT_MIN_WIDTH),
+            onLeft || defaultWidthFraction === undefined ? minWidth : initialWidth,
           );
           setMaxWidth(Math.max(minWidth, Math.min(MAX_WIDTH, availableWidth)));
           setResponsiveDefaultWidth(initialWidth);
@@ -66,7 +71,10 @@ export function FileExplorerPane({
       aria-label={gt`File explorer`}
       className={cn(
         "relative flex min-h-0 min-w-0 shrink-0 bg-background",
-        resizable ? "border-l border-border/60" : "flex-1",
+        onLeft && resizable && "order-first",
+        hidden && "hidden",
+        resizable ? "border-border/60" : "flex-1",
+        resizable && (onLeft ? "border-r" : "border-l"),
       )}
       style={
         resizable
@@ -79,7 +87,9 @@ export function FileExplorerPane({
     >
       {resizable ? (
         <RightPanelResizeHandle
+          className={onLeft ? "left-auto right-0 translate-x-1/2" : ""}
           handlers={handlers}
+          onDoubleClick={resetWidth}
           label={resizeLabel ?? gt`Resize file explorer`}
           tabIndex={0}
           aria-valuenow={width}
@@ -90,10 +100,10 @@ export function FileExplorerPane({
             let nextWidth: number;
             switch (event.key) {
               case "ArrowLeft":
-                nextWidth = width + 16;
+                nextWidth = width + (onLeft ? -16 : 16);
                 break;
               case "ArrowRight":
-                nextWidth = width - 16;
+                nextWidth = width + (onLeft ? 16 : -16);
                 break;
               case "Home":
                 nextWidth = minWidth;

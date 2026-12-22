@@ -178,6 +178,8 @@ describe("add surface launcher", () => {
     );
     const add = screen.getByRole("button", { name: "Open browser", exact: true });
     const tab = screen.container.querySelector("[data-active-tab=true]")!;
+    expect(tab.closest("[data-panel-tab-row]")).toBe(add.element().closest("[data-panel-tab-row]"));
+    expect(tab.closest("[data-right-panel-tabbar]")).toBeNull();
     expect(
       add.element().getBoundingClientRect().left - tab.getBoundingClientRect().right,
     ).toBeLessThanOrEqual(6);
@@ -316,8 +318,8 @@ it("switches groups without including hidden tabs in bulk close", async () => {
     }),
   );
   const tabs = screen.container.querySelectorAll("[data-active-tab]");
-  expect(tabs).toHaveLength(2);
-  expect(tabs[0]).toHaveTextContent("Diff");
+  expect(tabs).toHaveLength(1);
+  expect(screen.container.querySelector('[data-panel-groups] [aria-label="Diff"]')).toBeTruthy();
   expect(screen.container.querySelector('[aria-label="Close Diff"]')).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Diff", exact: true }));
   expect(onActivate).toHaveBeenCalledWith(DIFF_SURFACE);
@@ -365,12 +367,12 @@ it("closes only the current group from the tab actions menu, keeping Diff", asyn
       onCloseSelectedSurfaces,
     }),
   );
-  await userEvent.click(screen.getByRole("button", { name: "Open file", exact: true }), {
+  await userEvent.click(screen.getByRole("button", { name: "Add panel surface", exact: true }), {
     button: "right",
   });
   await userEvent.click(page.getByRole("menuitem", { name: "Close others", exact: true }));
   expect(onCloseSelectedSurfaces).toHaveBeenLastCalledWith([other]);
-  await userEvent.click(screen.getByRole("button", { name: "Open file", exact: true }), {
+  await userEvent.click(screen.getByRole("button", { name: "Add panel surface", exact: true }), {
     button: "right",
   });
   await userEvent.click(page.getByRole("menuitem", { name: "Close all", exact: true }));

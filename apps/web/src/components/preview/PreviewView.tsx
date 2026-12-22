@@ -32,7 +32,16 @@ import {
   resolveSearchUrlTemplate,
 } from "@t3tools/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useImperativeHandle,
+  useRef,
+  useState,
+} from "react";
+import { useStableCallback } from "~/hooks/useStableCallback";
+import { PageFindContext } from "../panelSearch";
 
 import {
   recordVisitForThread,
@@ -418,6 +427,15 @@ export function PreviewView({
     setFind(null);
     if (runtimeTabId) focusPreviewPage(runtimeTabId);
   };
+
+  const pageFindRef = useContext(PageFindContext);
+  const finding = !!find && canFindInPage && find.tabId === runtimeTabId;
+  const toggleFind = useStableCallback(() => (finding ? closeFind() : handleFind()));
+  useImperativeHandle(
+    visible ? pageFindRef : null,
+    () => ({ visible: finding, toggle: toggleFind }),
+    [finding, toggleFind],
+  );
 
   const handleZoomIn = () => {
     if (serverOwnsRendering) stepServerZoom(1);

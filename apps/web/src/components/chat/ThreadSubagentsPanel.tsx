@@ -75,6 +75,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { useOpenThreadFamily } from "../ThreadRouteView";
 import { Button } from "../ui/button";
+import { SubagentFilterContext } from "../panelSearch";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -857,6 +858,19 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
     resolve: m,
   });
 
+  const filter = use(SubagentFilterContext).trim().toLocaleLowerCase();
+  const rows = filter
+    ? overview.rows.filter(({ childShell, subagent, workflowGroup }) =>
+        [
+          childShell?.title,
+          subagent?.title,
+          subagent?.prompt,
+          workflowGroup?.workflow.workflowName,
+          subagent && subagentDetailPreview(subagent),
+        ].some((value) => value?.toLocaleLowerCase().includes(filter)),
+      )
+    : overview.rows;
+
   const projects = allProjects.filter((project) => project.environmentId === environmentId);
   const openInMain = (targetThreadId: ThreadId) => {
     if (targetThreadId === threadId) return;
@@ -959,7 +973,10 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           <ScrollArea scrollFade className="min-h-0 flex-1">
             <div className="flex flex-col p-1.5">
               <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                {overview.rows.map((row) => (
+                {rows.length === 0 && (
+                  <li className="px-2 py-4 text-center text-xs text-muted-foreground">{gt`No results found.`}</li>
+                )}
+                {rows.map((row) => (
                   <SubagentRowItem key={row.key} row={row} />
                 ))}
               </ul>

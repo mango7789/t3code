@@ -102,6 +102,7 @@ function tokenStyle(token: CodeToken): CSSProperties {
 }
 
 function HighlightedTokens(props: {
+  readonly active?: boolean | undefined;
   readonly line: string;
   readonly ranges: ReadonlyArray<Range>;
   readonly tokens: ReadonlyArray<CodeToken>;
@@ -111,9 +112,9 @@ function HighlightedTokens(props: {
     .map((segment) =>
       segment.isMatch ? (
         <mark
-          className="rounded-xs bg-primary/25 text-inherit"
+          className="t3-project-match rounded-xs"
+          data-current={props.active || undefined}
           key={`${segment.start}:${segment.end}:match`}
-          style={tokenStyle(segment.token)}
         >
           {segment.content}
         </mark>
@@ -139,6 +140,7 @@ function firstLineTokens(
 }
 
 function SyntaxHighlightedTokens(props: {
+  readonly active?: boolean | undefined;
   readonly line: string;
   readonly language: string;
   readonly ranges: ReadonlyArray<Range>;
@@ -149,9 +151,15 @@ function SyntaxHighlightedTokens(props: {
   const tokens = firstLineTokens(highlighter, props.line, props.language, theme);
 
   return tokens ? (
-    <HighlightedTokens line={props.line} ranges={props.ranges} tokens={tokens} />
+    <HighlightedTokens
+      active={props.active}
+      line={props.line}
+      ranges={props.ranges}
+      tokens={tokens}
+    />
   ) : (
     <HighlightedTokens
+      active={props.active}
       line={props.line}
       ranges={props.ranges}
       tokens={[{ content: props.line, offset: 0 }]}
@@ -160,6 +168,7 @@ function SyntaxHighlightedTokens(props: {
 }
 
 export const HighlightedSearchLine = memo(function HighlightedSearchLine(props: {
+  readonly active?: boolean | undefined;
   readonly match: ProjectContentMatch;
   readonly path: string;
   readonly theme: "light" | "dark";
@@ -167,6 +176,7 @@ export const HighlightedSearchLine = memo(function HighlightedSearchLine(props: 
   const ranges = normalizeRanges(props.match);
   const fallback = (
     <HighlightedTokens
+      active={props.active}
       line={props.match.lineContent}
       ranges={ranges}
       tokens={[{ content: props.match.lineContent, offset: 0 }]}
@@ -177,6 +187,7 @@ export const HighlightedSearchLine = memo(function HighlightedSearchLine(props: 
     <RenderErrorBoundary fallback={fallback}>
       <Suspense fallback={fallback}>
         <SyntaxHighlightedTokens
+          active={props.active}
           line={props.match.lineContent}
           language={getFiletypeFromFileName(props.path)}
           ranges={ranges}

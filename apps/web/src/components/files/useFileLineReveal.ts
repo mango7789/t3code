@@ -1,3 +1,4 @@
+import type { ProjectContentMatch } from "@t3tools/contracts";
 import { VirtualizedFile, type File as FileInstance, type PostRenderPhase } from "@pierre/diffs";
 import { useState } from "react";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "./fileSurfaceChrome";
@@ -45,12 +46,68 @@ function updateFileLinkReveal(fileContainer: HTMLElement, line: number | null): 
     ?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
 }
 
+function highlightResults(
+  container: HTMLElement,
+  matches: readonly ProjectContentMatch[],
+  current: number | null,
+) {
+  const view = container.ownerDocument.defaultView;
+  if (!view?.CSS.highlights || !view.Highlight || !matches.length) return;
+  const root = container.shadowRoot ?? container;
+  const registered: [Highlight, StaticRange][] = [];
+  for (const match of matches) {
+    const row = root.querySelector<HTMLElement>(`[data-line="${match.lineNumber}"]`);
+    if (!row?.textContent?.startsWith(match.lineContent)) continue;
+    const key = match.lineNumber === current ? "t3-project-active" : "t3-project-match";
+    let highlight = view.CSS.highlights.get(key);
+    if (!highlight) {
+      highlight = new view.Highlight();
+      highlight.priority = 1;
+      view.CSS.highlights.set(key, highlight);
+    }
+    // Highlight individual text runs so a match can cross syntax tokens without changing the editor DOM.
+    const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    let offset = 0;
+    let index = 0;
+    for (
+      let node = walker.nextNode();
+      node && index < match.matchRanges.length;
+      node = walker.nextNode()
+    ) {
+      const end = offset + (node.nodeValue?.length ?? 0);
+      while (index < match.matchRanges.length) {
+        const hit = match.matchRanges[index]!;
+        if (hit.start >= end) break;
+        const startOffset = Math.max(0, hit.start - offset);
+        const endOffset = Math.min(end, hit.end) - offset;
+        if (endOffset > startOffset) {
+          const range = new view.StaticRange({
+            startContainer: node,
+            startOffset,
+            endContainer: node,
+            endOffset,
+          });
+          highlight.add(range);
+          registered.push([highlight, range]);
+        }
+        if (hit.end > end) break;
+        index++;
+      }
+      offset = end;
+    }
+  }
+  return () => {
+    for (const [highlight, range] of registered) highlight.delete(range);
+  };
+}
+
 const REVEAL_MAX_ATTEMPTS = 30;
 /** Hold the reveal target against late focus/restoration scroll resets. */
 const REVEAL_GUARD_FRAMES = 20;
 const REVEAL_GUARD_TOLERANCE_PX = 2;
 
 interface FileRevealState {
+  clearHighlights?: (() => void) | undefined;
   frameId: number | null;
   cancelGuard: (() => void) | null;
   handledRequestId: number | null;
@@ -71,6 +128,7 @@ export function useFileLineReveal(
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
+  matches?: readonly ProjectContentMatch[],
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
 
@@ -106,6 +164,8 @@ export function useFileLineReveal(
 
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
+    state.clearHighlights?.();
+    state.clearHighlights = undefined;
     if (phase === "unmount") {
       // A view torn down before its restore ran never showed the saved offset, so keep it.
       const restorePending = state.restoreFrameId !== null;
@@ -128,6 +188,8 @@ export function useFileLineReveal(
     const contents = instance.file?.contents;
     const targetLine = resolveRevealLine(contents, revealLine, complete);
     updateFileLinkReveal(fileContainer, targetLine);
+    if (matches?.[0]?.path === relativePath)
+      state.clearHighlights = highlightResults(fileContainer, matches, targetLine);
 
     if (!(instance instanceof VirtualizedFile)) return;
 

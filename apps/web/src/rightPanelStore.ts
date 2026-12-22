@@ -657,11 +657,13 @@ const withoutSurfaces = (
         : active?.kind === "preview" && context?.browserOpener
           ? `browser:${context.browserOpener}`
           : undefined;
-    if (
-      active?.kind === "file" &&
-      context?.filesAvailable &&
-      !siblings.some((tab) => tab.kind === "file" || tab.id === opener)
-    ) {
+    if (active?.kind === "file" && context?.filesAvailable) {
+      const files = siblings.filter((tab) => tab.kind === "file");
+      const nextFile =
+        recentSibling(current, files) ??
+        files.find((tab) => tab.id === opener)?.id ??
+        files.at(-1)?.id;
+      if (nextFile) return { ...current, surfaces, activeSurfaceId: nextFile };
       if (!siblings.some((tab) => tab.kind === "files"))
         surfaces.unshift(singletonSurface("files"));
       return { ...current, surfaces, activeSurfaceId: "files" };
@@ -1260,7 +1262,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             if (typeof sshPreview === "string") surface.sshText = sshPreview;
             else if (sshPreview) surface.sshDirectory = sshPreview;
             const previewIndex = preview ? current.surfaces.findIndex(isPreviewFileSurface) : -1;
-            const source = current.surfaces.find((entry) => entry.id === current.activeSurfaceId);
+            const sourceIndex = current.surfaces.findIndex(
+              (entry) => entry.id === current.activeSurfaceId,
+            );
+            const source = current.surfaces[sourceIndex];
             if (
               !source ||
               source.id === surface.id ||
@@ -1282,11 +1287,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               activeSurfaceId: surface.id,
               surfaces: existing
                 ? current.surfaces.map((entry) => (entry.id === surface.id ? surface : entry))
-                : previewIndex < 0
-                  ? [...current.surfaces, surface]
-                  : current.surfaces.map((entry, index) =>
-                      index === previewIndex ? surface : entry,
-                    ),
+                : previewIndex >= 0
+                  ? current.surfaces.with(previewIndex, surface)
+                  : current.isOpen && source?.kind === "file"
+                    ? current.surfaces.toSpliced(sourceIndex + 1, 0, surface)
+                    : [...current.surfaces, surface],
             };
           }),
         ),

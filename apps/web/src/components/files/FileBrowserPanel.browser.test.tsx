@@ -3,8 +3,26 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+import { isMacPlatform } from "~/lib/utils";
 import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
+
+async function openFileSearch() {
+  const host = document.querySelector("[data-file-browser-panel]")!;
+  const mac = isMacPlatform(navigator.platform);
+  host.dispatchEvent(
+    new KeyboardEvent("keydown", {
+      key: "f",
+      bubbles: true,
+      cancelable: true,
+      metaKey: mac,
+      ctrlKey: !mac,
+    }),
+  );
+  const input = page.getByRole("searchbox", { name: "Search repo files" });
+  await expect.element(input).toBeVisible();
+  return input;
+}
 
 const entries: readonly ProjectEntry[] = [
   { path: "src", kind: "directory" },
@@ -102,8 +120,10 @@ describe("FileBrowserPanel", () => {
     // The selection stays put, so reopening the selected file must not depend on a selection change.
     row.click();
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
+    row.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, detail: 2 }));
     expect(onOpenFile.mock.calls).toEqual([
-      ["README.md", "kept"],
+      ["README.md", "preview"],
+      ["README.md", "preview"],
       ["README.md", "kept"],
     ]);
   });
@@ -121,7 +141,7 @@ describe("FileBrowserPanel", () => {
         workspaceMutationId={null}
       />,
     );
-    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    const search = await openFileSearch();
     await userEvent.type(search, "My notes");
 
     await expect.element(search).toHaveValue("My notes");
@@ -149,7 +169,7 @@ describe("FileBrowserPanel", () => {
       { path: "lib/generated-existing.ts", kind: "file" },
     ]);
     await using screen = await render(renderPanel());
-    const search = page.getByRole("searchbox", { name: "Search repo files" });
+    const search = await openFileSearch();
     await userEvent.fill(search, "generated-");
     await vi.waitFor(() => expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull());
 

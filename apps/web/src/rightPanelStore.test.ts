@@ -472,6 +472,21 @@ describe("rightPanelStore", () => {
     expect(state().surfaces[0]).toEqual({ id: "files", kind: "files" });
   });
 
+  it("keeps browsing files until the last editor closes, even with a diff open", () => {
+    const store = useRightPanelStore.getState();
+    const active = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).activeSurfaceId;
+    store.openFile(refA, "first.py");
+    store.open(refA, "files");
+    store.openFile(refA, "second.py", undefined, "preview");
+    store.closeSurfaces(refA, ["file:second.py"], { filesAvailable: true });
+    expect(active()).toBe("file:first.py");
+    store.open(refA, "diff");
+    store.openFile(refA, "first.py");
+    store.closeSurfaces(refA, ["file:first.py"], { filesAvailable: true });
+    expect(active()).toBe("files");
+  });
+
   it("remembers the other group and closes to a sibling even across interleaved tabs", () => {
     const store = useRightPanelStore.getState();
     const state = () =>
@@ -1020,9 +1035,9 @@ describe("rightPanelStore", () => {
     store.openFile(refA, "src/next.ts", undefined, "preview");
     expect(state().surfaces.map((surface) => surface.id)).toEqual([
       "file:src/preview.ts",
+      "file:src/next.ts",
       "file:README.md",
       "diff",
-      "file:src/next.ts",
     ]);
   });
 });
