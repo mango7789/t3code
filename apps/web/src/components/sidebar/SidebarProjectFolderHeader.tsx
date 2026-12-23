@@ -130,7 +130,7 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           <ProjectFavicon
             project={group}
             fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
-            className="pointer-events-none size-4 shrink-0"
+            className="pointer-events-none ms-1.5 size-4 shrink-0"
           />
         }
         badge={

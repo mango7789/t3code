@@ -167,7 +167,7 @@ export const T3_CODE_LIGHT_THEME_COLORS: ThemeColors = {
   sidebarForeground: "#27272a",
   sidebarMutedForeground: "#71717b",
   sidebarControlSurface: "#f4f4f5",
-  sidebarRowHover: "#fcfcfc",
+  sidebarRowHover: "#ededee",
   sidebarRowActive: "#ffffff",
   sidebarRowSelected: "#ffffff",
   sidebarBorder: "#e4e4e7",

@@ -41,7 +41,7 @@ export function CollapsibleSectionHeader({
         type="button"
         aria-expanded={expanded}
         className={cn(
-          "flex h-8 w-full cursor-pointer items-center gap-1 rounded-md px-(--sidebar-row-content-inset) text-left hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 aria-[current=location]:bg-sidebar-row-active aria-[current=location]:text-sidebar-foreground",
+          "flex h-8 w-full cursor-pointer items-center gap-1 rounded-md ps-0.5 pe-(--sidebar-row-content-inset) text-left hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70 aria-[current=location]:bg-sidebar-row-active aria-[current=location]:text-sidebar-foreground",
           "sidebar-section-title font-bold text-sidebar-foreground",
           tone === "accent" && "text-primary",
         )}
