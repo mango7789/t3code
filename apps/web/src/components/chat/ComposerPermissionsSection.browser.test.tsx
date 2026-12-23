@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { OwnerWindowContext } from "../../lib/ownerWindow";
 import { ComposerContextPermissions } from "../ComposerContextPermissions";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -15,9 +15,34 @@ import {
   useComposerMenuProps,
 } from "./composerEventScope";
 import { ComposerPermissionsSection } from "./ComposerFooterControls";
+import { ComposerPickerFooter } from "./ComposerModelEffort";
 import { resolveRuntimeModeOption, runtimeModeOptions } from "./runtimeModeConfig";
 
 const options = runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode));
+
+it("keeps the model picker's permission previews interactive on macOS", async () => {
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const showContextMenu = vi.fn().mockResolvedValue(null);
+  using _bridge = stubGlobal("desktopBridge", { showContextMenu });
+  const change = vi.fn();
+  await using screen = await render(
+    <ComposerPickerFooter
+      traits={null}
+      runtimeMode="full-access"
+      runtimeModeOptions={options}
+      onRuntimeModeChange={change}
+    />,
+    { router: false },
+  );
+  await screen.getByRole("button", { name: "Permissions: Full access" }).click();
+  const edits = page.getByRole("menuitemradio", { name: "Auto-accept edits" });
+  await edits.hover();
+  await expect.element(page.getByText("Auto-accept edits", { exact: true })).toBeVisible();
+  expect(showContextMenu).not.toHaveBeenCalled();
+  expect(change).not.toHaveBeenCalled();
+  await edits.click();
+  expect(change).toHaveBeenCalledExactlyOnceWith("auto-accept-edits");
+});
 
 // Mirrors the overflow menu, which holds the Permissions section.
 function OverflowMenu() {
