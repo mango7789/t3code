@@ -407,7 +407,7 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
     <TooltipProvider delay={80} closeDelay={0}>
       <div
         data-composer-quota-strip="true"
-        className="me-[13px] hidden sm:flex shrink-0 items-center gap-6 text-sm font-medium tabular-nums select-none *:gap-1.5"
+        className="me-[5px] hidden sm:flex shrink-0 items-center gap-4 text-sm font-medium tabular-nums select-none *:gap-1.5"
       >
         {rate && turn ? (
           <Tooltip>
