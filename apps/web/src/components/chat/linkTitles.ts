@@ -44,18 +44,14 @@ const failures = new LRUCache<number>(256, 256 * 4096);
 type Job = () => Promise<void>;
 const queue: Job[] = [];
 const pastes: Job[] = [];
-let visiting = false;
 let active = 0;
 
 function drain() {
   while (active < 4) {
-    const paste = !visiting && pastes.length > 0;
-    const run = (paste ? pastes : queue).shift();
+    const run = pastes.shift() ?? queue.shift();
     if (!run) return;
-    if (paste) visiting = true;
     active++;
     void run().finally(() => {
-      if (paste) visiting = false;
       active--;
       drain();
     });

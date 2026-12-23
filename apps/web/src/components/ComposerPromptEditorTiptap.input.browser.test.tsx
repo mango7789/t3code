@@ -483,7 +483,7 @@ it.each([true, false])(
         new ClipboardEvent("paste", { clipboardData, cancelable: true }),
       );
     });
-    // Synthetic clipboard events must never authorize Chrome navigation.
+    // Synthetic clipboard events must not authorize signed-in document lookups.
     await vi.waitFor(() =>
       expect(readLinkMetadata).toHaveBeenCalledExactlyOnceWith({
         url,

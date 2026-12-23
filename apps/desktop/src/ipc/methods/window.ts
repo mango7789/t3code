@@ -468,7 +468,7 @@ export const readLinkMetadata = DesktopIpc.makeIpcMethod({
       },
       catch: () => "LinkMetadataUnavailable" as const,
     }).pipe(
-      Effect.timeout(request.pasted ? "20 seconds" : "7 seconds"),
+      Effect.timeout(request.pasted ? "10 seconds" : "7 seconds"),
       Effect.orElseSucceed(() => null),
     );
   }),

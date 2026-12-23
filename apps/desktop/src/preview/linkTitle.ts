@@ -12,7 +12,7 @@ import { isBenchmarkingAddressHost, isPublicFaviconHost } from "@t3tools/shared/
 import type { DesktopLinkRequest } from "@t3tools/contracts";
 import { MAX_FAVICON_RESPONSE_BYTES, normalizeFaviconBuffer } from "./FaviconCapture.ts";
 
-import { chromeProfile, chromeTitle, chromeIcon, visitPastedLink } from "./ChromeLinkMetadata.ts";
+import { chromeProfile, chromeTitle, chromeIcon } from "./ChromeLinkMetadata.ts";
 
 const MAX_BYTES = 64 * 1024;
 
@@ -235,9 +235,6 @@ export async function readPageMetadata(
         doc[2]!,
         AbortSignal.any([signal, AbortSignal.timeout(3000)]),
       ).catch(() => null);
-    if (!title && profile && (await publicAddress(url).catch(() => null)) && !signal.aborted) {
-      title = await visitPastedLink(url).catch(() => null);
-    }
   }
   const pageSignal = AbortSignal.any([signal, AbortSignal.timeout(4000)]);
   const head = request.title && !title ? await htmlHead(url, pageSignal).catch(() => null) : null;
