@@ -18,7 +18,6 @@ import {
   MenuSubTrigger,
   MenuTrigger,
 } from "~/components/ui/menu";
-import { supportsNativeMenu } from "~/components/ui/native-menu";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 const COLOR_SCHEME_OPTIONS: ReadonlyArray<{
@@ -141,64 +140,51 @@ export function PreviewMoreMenu({
           </MenuSubPopup>
         </MenuSub>
         <MenuSeparator />
-        {supportsNativeMenu() ? (
-          <MenuSub>
-            <MenuSubTrigger disabled={disabled}>
-              {gt`Zoom`} · {zoomLabel}
-            </MenuSubTrigger>
-            <MenuSubPopup>
-              <MenuItem onClick={actions.zoomIn}>{gt`Zoom in`}</MenuItem>
-              <MenuItem onClick={actions.zoomOut}>{gt`Zoom out`}</MenuItem>
-              <MenuItem onClick={actions.resetZoom}>{gt`Reset zoom`}</MenuItem>
-            </MenuSubPopup>
-          </MenuSub>
-        ) : (
-          <MenuItem
-            closeOnClick={false}
-            onClick={(event: React.MouseEvent) => event.preventDefault()}
-            className="justify-between"
-            disabled={disabled}
-          >
-            <span>
-              <T>Zoom</T>
+        <MenuItem
+          closeOnClick={false}
+          onClick={(event: React.MouseEvent) => event.preventDefault()}
+          className="justify-between"
+          disabled={disabled}
+        >
+          <span>
+            <T>Zoom</T>
+          </span>
+          <span className="flex items-center gap-1">
+            <Button
+              variant="outline"
+              size="icon-xs"
+              type="button"
+              onClick={actions.zoomOut}
+              aria-label={gt`Zoom out`}
+              disabled={disabled}
+            >
+              <Minus />
+            </Button>
+            <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">
+              {zoomLabel}
             </span>
-            <span className="flex items-center gap-1">
-              <Button
-                variant="outline"
-                size="icon-xs"
-                type="button"
-                onClick={actions.zoomOut}
-                aria-label={gt`Zoom out`}
-                disabled={disabled}
-              >
-                <Minus />
-              </Button>
-              <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">
-                {zoomLabel}
-              </span>
-              <Button
-                variant="outline"
-                size="icon-xs"
-                type="button"
-                onClick={actions.zoomIn}
-                aria-label={gt`Zoom in`}
-                disabled={disabled}
-              >
-                <PlusIcon />
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                onClick={actions.resetZoom}
-                aria-label={gt`Reset zoom`}
-                disabled={disabled}
-              >
-                <RotateCcw />
-              </Button>
-            </span>
-          </MenuItem>
-        )}
+            <Button
+              variant="outline"
+              size="icon-xs"
+              type="button"
+              onClick={actions.zoomIn}
+              aria-label={gt`Zoom in`}
+              disabled={disabled}
+            >
+              <PlusIcon />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              type="button"
+              onClick={actions.resetZoom}
+              aria-label={gt`Reset zoom`}
+              disabled={disabled}
+            >
+              <RotateCcw />
+            </Button>
+          </span>
+        </MenuItem>
         <MenuSeparator />
         <MenuGroup>
           {profileName ? (

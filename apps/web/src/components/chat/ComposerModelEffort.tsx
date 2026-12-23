@@ -720,7 +720,6 @@ function PermissionsMenu(props: {
         <ChevronUpIcon aria-hidden="true" className="size-3" />
       </MenuTrigger>
       <MenuPopup
-        native={false}
         side="top"
         align="end"
         {...composerFloatingLayerProps}

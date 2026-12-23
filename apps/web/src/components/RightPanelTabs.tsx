@@ -1951,7 +1951,6 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         </SharedTooltipTrigger>
         <MenuPopup
           height="compact"
-          native={!filePanelActive}
           align="start"
           side="bottom"
           sideOffset={6}

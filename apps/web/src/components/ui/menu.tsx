@@ -1,9 +1,7 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CheckIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
-import * as React from "react";
-import { presentNativeMenu, supportsNativeMenu } from "./native-menu";
+import type * as React from "react";
 
-import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { buttonVariants } from "./button";
 import { renderClosingPositioner } from "./closing-positioner";
@@ -11,9 +9,6 @@ import { Input, type InputProps } from "./input";
 import { Spinner } from "./spinner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
-
-const NativeSubmenuId = React.createContext<string | undefined>(undefined);
-const NativeActions = React.createContext(false);
 
 function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
@@ -44,7 +39,6 @@ function MenuPopup({
   keepMounted = false,
   height = "available",
   width = "default",
-  native = true,
   ...props
 }: MenuPrimitive.Popup.Props & {
   align?: MenuPrimitive.Positioner.Props["align"];
@@ -56,14 +50,7 @@ function MenuPopup({
   keepMounted?: boolean;
   height?: "available" | "compact";
   width?: "default" | "content";
-  native?: boolean;
 }) {
-  const actions = React.use(PopupActionsProvider);
-  const nativeParent = React.use(NativeActions);
-  const useNative = native && !keepMounted && supportsNativeMenu();
-  const mount = useStableCallback((node: HTMLDivElement | null) => {
-    if (node && actions) return presentNativeMenu(node, () => actions.current?.close());
-  });
   return (
     <MenuPrimitive.Portal container={usePortalContainer()} keepMounted={keepMounted}>
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
@@ -93,7 +80,6 @@ function MenuPopup({
           {...props}
         >
           <div
-            ref={useNative ? mount : undefined}
             className={cn(
               "w-full overflow-y-auto p-1",
               height === "compact"
@@ -101,7 +87,7 @@ function MenuPopup({
                 : "max-h-(--available-height)",
             )}
           >
-            <NativeActions value={useNative || nativeParent}>{children}</NativeActions>
+            {children}
           </div>
         </MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
@@ -386,13 +372,7 @@ function MenuItemDetail({ className, ...props }: React.ComponentProps<"span">) {
 }
 
 function MenuSub(props: MenuPrimitive.SubmenuRoot.Props) {
-  const id = React.useId();
-  const native = React.use(NativeActions);
-  return (
-    <NativeSubmenuId value={native ? id : undefined}>
-      <MenuPrimitive.SubmenuRoot data-slot="menu-sub" {...props} />
-    </NativeSubmenuId>
-  );
+  return <MenuPrimitive.SubmenuRoot data-slot="menu-sub" {...props} />;
 }
 
 function MenuSubTrigger({
@@ -419,7 +399,6 @@ function MenuSubTrigger({
       data-density={density}
       data-inset={inset}
       data-slot="menu-sub-trigger"
-      data-native-submenu={React.use(NativeSubmenuId)}
       {...props}
     >
       {children}
@@ -442,7 +421,6 @@ function MenuSubPopup({
   alignOffset?: MenuPrimitive.Positioner.Props["alignOffset"];
   height?: "available" | "compact";
 }) {
-  const nativeId = React.use(NativeSubmenuId);
   const defaultAlignOffset = align !== "center" ? -5 : undefined;
 
   return (
@@ -451,9 +429,6 @@ function MenuSubPopup({
       alignOffset={alignOffset ?? defaultAlignOffset}
       className={className}
       data-slot="menu-sub-content"
-      native={false}
-      keepMounted={!!nativeId}
-      id={nativeId}
       side="inline-end"
       sideOffset={sideOffset}
       {...props}

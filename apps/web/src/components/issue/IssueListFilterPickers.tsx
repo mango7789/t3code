@@ -85,7 +85,7 @@ export function IssueFiltersMenu(props: {
           </span>
         ) : null}
       </MenuTrigger>
-      <MenuPopup native={false} align="end" side="bottom">
+      <MenuPopup align="end" side="bottom">
         <PullRequestFilterRadioSubmenu
           label={gt({ context: "issue state filter" })`State`}
           value={props.state}

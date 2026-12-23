@@ -13,10 +13,10 @@ import {
   MenuTrigger,
 } from "./menu";
 
-it("dispatches a nested native action to the original menu item", async () => {
+it("keeps nested menu actions in the app on macOS", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const select = vi.fn();
-  const show = vi.fn().mockResolvedValue("2");
+  const show = vi.fn().mockResolvedValue(null);
   using _bridge = stubGlobal("desktopBridge", { showContextMenu: show });
   await using screen = await render(
     <Menu>
@@ -33,12 +33,10 @@ it("dispatches a nested native action to the original menu item", async () => {
     </Menu>,
   );
   await page.getByText("Actions").click();
-  await expect.poll(() => show.mock.calls.length).toBe(1);
-  expect(show.mock.calls[0]?.[0]).toMatchObject([
-    { disabled: true },
-    { label: "More", children: [{ label: "Open" }] },
-  ]);
-  await expect.poll(() => select.mock.calls.length).toBe(1);
+  await page.getByText("More").hover();
+  await page.getByText("Open").click();
+  expect(select).toHaveBeenCalledOnce();
+  expect(show).not.toHaveBeenCalled();
   await expect.element(screen.getByText("Actions")).toHaveAttribute("aria-expanded", "false");
 });
 
