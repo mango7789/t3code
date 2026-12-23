@@ -1114,6 +1114,17 @@ export const DesktopLegacyOfficeInputSchema = Schema.Struct({
 export const DesktopLegacyOfficePreviewSchema = Schema.Record(Schema.String, Schema.String);
 export type DesktopLegacyOfficePreview = typeof DesktopLegacyOfficePreviewSchema.Type;
 
+export const DesktopLinkRequest = Schema.Struct({
+  pasted: Schema.Boolean,
+  url: Schema.String.check(Schema.isMaxLength(4096)),
+  title: Schema.Boolean,
+  icon: Schema.Boolean,
+});
+export const DesktopLinkMetadata = Schema.Struct({
+  title: Schema.NullOr(Schema.String),
+  icon: Schema.NullOr(Schema.String.check(Schema.isMaxLength(FAVICON_DATA_URL_MAX_LENGTH))),
+});
+
 export const DesktopMediaReadSchema = Schema.Struct({
   status: Schema.Number,
   mimeType: Schema.String,
@@ -1294,7 +1305,9 @@ export interface DesktopBridge {
   previewLegacyOffice?: (
     input: typeof DesktopLegacyOfficeInputSchema.Type,
   ) => Promise<DesktopLegacyOfficePreview | null>;
-  readLinkTitle?: (url: string) => Promise<string | null>;
+  readLinkMetadata?: (
+    request: typeof DesktopLinkRequest.Type,
+  ) => Promise<typeof DesktopLinkMetadata.Type | null>;
   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
   writeClipboardPng: (png: Uint8Array) => Promise<void>;

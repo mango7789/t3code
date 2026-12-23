@@ -473,8 +473,8 @@ it.each([true, false])(
     const url = "https://github.com/example/" + (rich ? "docs" : "guide");
     const title = "T3 Code · Getting started";
     const pending = Promise.withResolvers<string>();
-    const readLinkTitle = vi.fn(() => pending.promise);
-    using _bridge = stubGlobal("desktopBridge", { readLinkTitle });
+    const readLinkMetadata = vi.fn(async () => ({ title: await pending.promise, icon: null }));
+    using _bridge = stubGlobal("desktopBridge", { readLinkMetadata });
     await focusAt(editor, "end");
     await act(async () => {
       const clipboardData = new DataTransfer();
@@ -483,7 +483,15 @@ it.each([true, false])(
         new ClipboardEvent("paste", { clipboardData, cancelable: true }),
       );
     });
-    expect(readLinkTitle).toHaveBeenCalledExactlyOnceWith(url);
+    // Synthetic clipboard events must never authorize Chrome navigation.
+    await vi.waitFor(() =>
+      expect(readLinkMetadata).toHaveBeenCalledExactlyOnceWith({
+        url,
+        title: true,
+        icon: false,
+        pasted: false,
+      }),
+    );
     expect(serializeEditorDoc(editor.state.doc).value).toBe(url + " ");
     await userEvent.keyboard("看看这个");
     await act(async () => pending.resolve(title));

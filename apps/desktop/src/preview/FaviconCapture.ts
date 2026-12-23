@@ -543,7 +543,7 @@ export function sourceDimensions(
   );
 }
 
-async function normalizeFaviconBuffer(
+export async function normalizeFaviconBuffer(
   webContents: Electron.WebContents,
   mime: string | null,
   buffer: Buffer,

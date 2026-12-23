@@ -213,7 +213,6 @@ vi.mock(import("../speech/readAloud"), async () => {
   };
 });
 
-import { prefetchLinkTitle } from "./chat/linkTitles";
 import ChatMarkdown from "./ChatMarkdown";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
 import {
@@ -514,25 +513,55 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
-it("uses a late pasted page title only on bare user links and keeps the URL for copying", async () => {
+it("prefetches a title anonymously only on bare user links and keeps the URL for copying", async () => {
   setup();
   const url = "https://my.feishu.cn/wiki/example";
-  const readLinkTitle = vi.fn(async () => "项目笔记 · 枚举策略");
-  using _bridge = stubGlobal("desktopBridge", { readLinkTitle });
+  const readLinkMetadata = vi.fn(async () => ({ title: "项目笔记 · 枚举策略", icon: null }));
+  using _bridge = stubGlobal("desktopBridge", { readLinkMetadata });
   await using screen = await renderText(url + " 看看这个 [参考](" + url + ")", {
     extensions: USER_MESSAGE,
   });
-  expect(readLinkTitle).not.toHaveBeenCalled();
-  await act(async () => {
-    prefetchLinkTitle(new URL(url));
-    prefetchLinkTitle(new URL(url));
-  });
-  expect(readLinkTitle).toHaveBeenCalledOnce();
+  await vi.waitFor(() =>
+    expect(readLinkMetadata).toHaveBeenCalledExactlyOnceWith({
+      url,
+      title: true,
+      icon: false,
+      pasted: false,
+    }),
+  );
   const links = screen.container.querySelectorAll("a");
   await vi.waitFor(() => expect(links[0]?.textContent).toBe("项目笔记 · 枚举策略"));
   expect(links[0]?.href).toBe(url);
   expect(serializeRenderedMarkdownFragment(screen.container)).toContain(url + " 看看这个");
   expect(links[1]?.textContent).toBe("参考");
+});
+
+it("queues visible assistant links and reuses one site icon across paths", async () => {
+  setup();
+  const pixel =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  const readLinkMetadata = vi.fn(
+    async ({ url, icon }: { url: string; icon: boolean; pasted: boolean }) => ({
+      title: "资料 " + url.at(-1),
+      icon: icon ? pixel : null,
+    }),
+  );
+  using _bridge = stubGlobal("desktopBridge", { readLinkMetadata });
+  const urls = Array.from({ length: 6 }, (_, i) => "https://guides.example.com/notes/" + i);
+  const extensions = { assistantMessage: true };
+  await using screen = await renderText(urls.join(" "), { extensions });
+  await vi.waitFor(() => expect(screen.container.textContent).toContain("资料 5"));
+  expect(readLinkMetadata).toHaveBeenCalledTimes(6);
+  expect(readLinkMetadata.mock.calls.filter(([request]) => request.icon)).toHaveLength(1);
+  expect(readLinkMetadata.mock.calls.every(([request]) => !request.pasted)).toBe(true);
+  await using later = await renderText("https://guides.example.com/notes/6", { extensions });
+  await vi.waitFor(() => expect(later.container.textContent).toContain("资料 6"));
+  expect(readLinkMetadata).toHaveBeenLastCalledWith({
+    url: "https://guides.example.com/notes/6",
+    title: true,
+    icon: false,
+    pasted: false,
+  });
 });
 
 it("loads a host image through the page's own route when there is no environment", async () => {

@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { isPublicFaviconHost } from "@t3tools/shared/hostClassification";
 import { normalizeHostname } from "~/browser/browserTargetResolver";
 import { readThreadShell, useQuietThreadShell } from "~/state/entities";
 import { readPreparedConnection, usePreparedConnection } from "~/state/session";
@@ -314,12 +315,37 @@ function lookupFaviconForThread(
   if (pending && (!stored || pending.capturedAt > stored.capturedAt)) return pending.dataUrl;
   if (stored) return stored.dataUrl;
   if (!originKey || canCanonicalizeFaviconWithoutEnvironment(url)) return null;
+  return sharedFavicon(state.byKey, url, originKey);
+}
+
+function sharedFavicon(byKey: BrowserFaviconStoreState["byKey"], url: string, originKey: string) {
+  const parsed = new URL(url);
+  const otherScheme =
+    !parsed.port && isPublicFaviconHost(parsed.hostname)
+      ? pendingOriginKey((parsed.protocol === "https:" ? "http://" : "https://") + parsed.hostname)
+      : null;
   let newest: BrowserFaviconEntry | undefined;
-  for (const [key, entry] of Object.entries(state.byKey)) {
-    if (key.endsWith(" " + originKey) && (!newest || entry.capturedAt > newest.capturedAt))
+  for (const [key, entry] of Object.entries(byKey)) {
+    if (
+      (key.endsWith(" " + originKey) || (otherScheme && key.endsWith(" " + otherScheme))) &&
+      (!newest || entry.capturedAt > newest.capturedAt)
+    )
       newest = entry;
   }
   return newest?.dataUrl ?? null;
+}
+
+export function chatFavicon(
+  byKey: BrowserFaviconStoreState["byKey"],
+  origin: string,
+  projectKey?: string,
+) {
+  const key = projectKey ? faviconKey(projectKey, origin, null) : null;
+  if (key && byKey[key]) return byKey[key].dataUrl;
+  const parsed = new URL(origin);
+  if (parsed.port || !isPublicFaviconHost(parsed.hostname)) return null;
+  const originKey = pendingOriginKey(origin);
+  return originKey ? sharedFavicon(byKey, origin, originKey) : null;
 }
 
 function lookupFaviconEntry(

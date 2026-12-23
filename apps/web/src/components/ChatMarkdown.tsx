@@ -245,7 +245,7 @@ import {
   markdownDestination,
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
-import { MarkdownExternalLinkContent, UserLinkTitle } from "./chat/MarkdownExternalLink";
+import { MarkdownExternalLinkContent, AutoLinkTitle } from "./chat/MarkdownExternalLink";
 import { SshFileLink } from "./chat/SshFileLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
@@ -1652,6 +1652,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const gt = useGT();
     const {
       userMessage,
+      assistantMessage,
+      isStreaming,
       canOperateHost,
       canOperatePreview,
       cwd,
@@ -1796,7 +1798,8 @@ const CHAT_MARKDOWN_COMPONENTS = {
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
       const label = plainHastText(node);
       const autoTitle =
-        userMessage &&
+        (userMessage || assistantMessage) &&
+        !isStreaming &&
         webLink &&
         !webLink.username &&
         !webLink.password &&
@@ -1972,8 +1975,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
           }}
         >
           {autoTitle && webLink ? (
-            <UserLinkTitle
+            <AutoLinkTitle
               url={webLink}
+              fallback={userMessage ? undefined : label}
               origin={webLink.origin}
               environmentId={threadRef?.environmentId}
               projectId={threadRef ? readThreadShell(threadRef)?.projectId : undefined}

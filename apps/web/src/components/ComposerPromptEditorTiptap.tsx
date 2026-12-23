@@ -13,7 +13,8 @@ import {
   type JSONContent,
   type TiptapEditorHTMLElement,
 } from "@tiptap/core";
-import { prefetchLinkTitle } from "./chat/linkTitles";
+import { prefetchLink } from "./chat/linkTitles";
+import { siteIcon } from "./siteIcon";
 import { ComposerLinkIcon } from "./chat/MarkdownExternalLink";
 import {
   ReactRenderer,
@@ -1026,6 +1027,17 @@ const ComposerImeSelectAll = Extension.create({
   },
 });
 
+function* composerLinks(text: string) {
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"`，。！？；：、（）【】《》“”]+/giu)) {
+    if (match.index > 0 && /\w/.test(text.charAt(match.index - 1))) continue;
+    let href = match[0].replace(/[.,!?:;'"\]}]+$/u, "");
+    if (href.endsWith(")") && !href.includes("(")) href = href.replace(/\)+$/u, "");
+    const url = URL.parse(href);
+    if (!url?.hostname || url.username || url.password) continue;
+    yield { url, href, index: match.index };
+  }
+}
+
 const ComposerWebLinks = Extension.create({
   name: "composerWebLinks",
   addProseMirrorPlugins() {
@@ -1035,19 +1047,12 @@ const ComposerWebLinks = Extension.create({
       doc.descendants((node, pos) => {
         if (node.type.spec.code) return false;
         if (!node.isText || !node.text || node.marks.some((mark) => mark.type.spec.code)) return;
-        for (const match of node.text.matchAll(
-          /https?:\/\/[^\s<>"`，。！？；：、（）【】《》“”]+/giu,
-        )) {
-          if (match.index > 0 && /\w/.test(node.text.charAt(match.index - 1))) continue;
-          let href = match[0].replace(/[.,!?:;'"\]}]+$/u, "");
-          if (href.endsWith(")") && !href.includes("(")) href = href.replace(/\)+$/u, "");
-          const url = URL.parse(href);
-          if (!url?.hostname || url.username || url.password) continue;
-          const start = pos + match.index;
+        for (const { url, href, index } of composerLinks(node.text)) {
+          const start = pos + index;
           const end = start + href.length;
           const compact =
-            !node.text.endsWith("](", match.index) &&
-            node.text[match.index - 1] !== "`" &&
+            !node.text.endsWith("](", index) &&
+            node.text[index - 1] !== "`" &&
             !(selection.from < end && selection.to > start) &&
             !(selection.empty && selection.from === end);
           let icon: ReactRenderer | undefined;
@@ -1693,7 +1698,6 @@ function ComposerPromptEditorTiptapInner(
         left !== "`" &&
         right !== ">"
       ) {
-        prefetchLinkTitle(url);
         if (left && !/\s/u.test(left)) text = " " + text;
         if (!right || !/\s/u.test(right)) text += " ";
         const tr = view.state.tr.insertText(text);
@@ -2158,7 +2162,15 @@ function ComposerPromptEditorTiptapInner(
             captured ?? readPastedComposerClipboard(clipboardData, literalText || isInCode(view));
           if (!captured && clipboardData.files.length > 0 && !paste.context?.records.length)
             return false;
+          const pastedText =
+            event.isTrusted && !literalText && !isInCode(view) && !paste.context?.records.length
+              ? readPastedPlainText(clipboardData)
+              : "";
           if (!insertClipboardText(view, paste)) return false;
+          for (const { url, href } of composerLinks(pastedText)) {
+            if (!paste.text.includes(href)) continue;
+            prefetchLink(url.origin, url.href, !siteIcon(url.hostname, "", null).brand, true);
+          }
           event.preventDefault();
           return true;
         },

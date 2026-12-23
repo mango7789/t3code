@@ -1,10 +1,9 @@
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useLinkTitle } from "./linkTitles";
+import { prefetchLink, useLinkTitle } from "./linkTitles";
 import { FaviconBitmap } from "../FaviconBitmap";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { faviconKey } from "~/browserFaviconLogic";
-import { useBrowserFaviconStore } from "~/browserFaviconStore";
+import { chatFavicon, useBrowserFaviconStore } from "~/browserFaviconStore";
 import { ComposerContextActionsContext } from "../composerContextActions";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { GlobeIcon } from "lucide-react";
@@ -18,11 +17,12 @@ const MARKDOWN_LINK_FAVICON_CLASS_NAME = "inline-block size-[14px] [vertical-ali
 
 type LinkIconProps = {
   origin: string;
+  titleUrl?: string | undefined;
   environmentId: EnvironmentId | null | undefined;
   projectId: ProjectId | undefined;
 };
 
-// Drafts only use local icons. Never send unsubmitted domains to the favicon service.
+// Never send unsubmitted domains to a third-party favicon service.
 export function ComposerLinkIcon({
   url,
   compact,
@@ -36,7 +36,13 @@ export function ComposerLinkIcon({
   const title = useLinkTitle(url);
   return (
     <>
-      <LinkIcon origin={url.origin} environmentId={environmentId} projectId={projectId} draft />
+      <LinkIcon
+        origin={url.origin}
+        environmentId={environmentId}
+        projectId={projectId}
+        draft
+        titleUrl={compact ? url.href : undefined}
+      />
       {compact && (
         <SharedTooltipTrigger
           label={url.href}
@@ -59,10 +65,14 @@ export function ComposerLinkIcon({
   );
 }
 
-export function UserLinkTitle({ url, ...props }: LinkIconProps & { url: URL }) {
-  const label = useLinkTitle(url);
+export function AutoLinkTitle({
+  url,
+  fallback,
+  ...props
+}: LinkIconProps & { url: URL; fallback?: string | undefined }) {
+  const label = useLinkTitle(url, fallback);
   return (
-    <MarkdownExternalLinkContent {...props} plainText={label}>
+    <MarkdownExternalLinkContent {...props} titleUrl={url.href} plainText={label}>
       {label}
     </MarkdownExternalLinkContent>
   );
@@ -73,21 +83,36 @@ const LinkIcon = memo(function LinkIcon({
   environmentId,
   projectId,
   draft,
+  titleUrl,
 }: LinkIconProps & { draft?: boolean }) {
-  const key =
+  const projectKey =
     environmentId && projectId
-      ? faviconKey(scopedProjectKey(scopeProjectRef(environmentId, projectId)), origin, null)
-      : null;
-  const cached = useBrowserFaviconStore((state) => (key ? state.byKey[key]?.dataUrl : undefined));
+      ? scopedProjectKey(scopeProjectRef(environmentId, projectId))
+      : undefined;
+  const cached = useBrowserFaviconStore((state) => chatFavicon(state.byKey, origin, projectKey));
   const [failed, setFailed] = useState<string | null>(null);
   const { brand, captured } = siteIcon(
     new URL(origin).hostname,
     MARKDOWN_LINK_FAVICON_CLASS_NAME,
     cached,
   );
-  const source = captured ?? (draft || brand ? null : faviconUrlForOrigin(origin));
+  const desktop = !!window.desktopBridge?.readLinkMetadata;
+  const source = captured ?? (desktop || draft || brand ? null : faviconUrlForOrigin(origin));
+  function prefetch(node: HTMLSpanElement | null) {
+    if (!node || !desktop || (draft && !titleUrl) || (!titleUrl && (brand || cached))) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        observer.disconnect();
+        prefetchLink(origin, titleUrl, !brand && !cached);
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }
   return (
-    <span className={draft ? "me-[0.2em]" : "ms-[0.25em] me-[0.2em]"} aria-hidden>
+    <span ref={prefetch} className={draft ? "me-[0.2em]" : "ms-[0.25em] me-[0.2em]"} aria-hidden>
       {source && source !== failed ? (
         <FaviconBitmap
           src={source}

@@ -5,6 +5,8 @@ import {
   DatabaseMigrationProgress,
   DesktopEnvironmentBootstrapSchema,
   DesktopMediaReadSchema,
+  DesktopLinkRequest,
+  DesktopLinkMetadata,
   DesktopThemeSchema,
   EDITORS,
   EditorId,
@@ -450,22 +452,23 @@ export const openExternal = DesktopIpc.makeIpcMethod({
   }),
 });
 
-export const readLinkTitle = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.READ_LINK_TITLE_CHANNEL,
-  payload: Schema.String.check(Schema.isMaxLength(4096)),
-  result: Schema.NullOr(Schema.String),
-  handler: Effect.fn("desktop.ipc.window.readLinkTitle")(function* (url, event) {
+export const readLinkMetadata = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.READ_LINK_METADATA_CHANNEL,
+  payload: DesktopLinkRequest,
+  result: Schema.NullOr(DesktopLinkMetadata),
+  handler: Effect.fn("desktop.ipc.window.readLinkMetadata")(function* (request, event) {
     const window = yield* (yield* ElectronWindow.ElectronWindow).main;
     if (!event || Option.isNone(window) || window.value.webContents.id !== event.sender.id)
       return null;
+    const platform = yield* HostProcess.Platform;
     return yield* Effect.tryPromise({
       try: async (signal) => {
-        const { readPageTitle } = await import("../../preview/linkTitle.ts");
-        return readPageTitle(url, signal);
+        const { readPageMetadata } = await import("../../preview/linkTitle.ts");
+        return readPageMetadata(request, window.value.webContents, platform, signal);
       },
-      catch: () => "LinkTitleUnavailable" as const,
+      catch: () => "LinkMetadataUnavailable" as const,
     }).pipe(
-      Effect.timeout("4 seconds"),
+      Effect.timeout(request.pasted ? "20 seconds" : "7 seconds"),
       Effect.orElseSucceed(() => null),
     );
   }),
