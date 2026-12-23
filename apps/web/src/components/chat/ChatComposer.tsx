@@ -4,7 +4,6 @@ import { recordingFile } from "../files/voiceWaveform";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
-import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
@@ -267,6 +266,7 @@ import {
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
+import { ComposerMarkdownPreview } from "./ComposerMarkdownPreview";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -3076,6 +3076,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cancelHeldSend();
       return true;
     }
+    if (
+      (key === "Backspace" || key === "Delete") &&
+      !event.isComposing &&
+      event.keyCode !== 229 &&
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !composerSendHeld &&
+      canOperateThread &&
+      !activePendingIsResponding &&
+      readComposerSnapshot().value === ""
+    ) {
+      const image = preparingComposerImages.at(-1) ?? standaloneComposerImages.at(-1);
+      if (image) {
+        removeComposerImage(image.id);
+        return true;
+      }
+    }
     return composerCommandKeyHandler({
       keybindings,
       getShortcutContext,
@@ -3433,7 +3453,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const insertAttachmentReferences = (
     references: ReadonlyArray<ComposerContextReference>,
     selection?: { start: number; end: number },
-    pendingInsertion?: ComposerAttachmentInsertion,
     focus = true,
   ): boolean => {
     if (references.length === 0) return false;
@@ -3445,7 +3464,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       liveAttachmentTargetKey: attachmentTargetKeyRef.current,
       references,
       insertReferences: () => {
-        if (pendingInsertion?.insert(references)) return true;
         if (selection) {
           const edit = inlineContextReferenceReplacement(promptRef.current, selection, references);
           return applyPromptReplacementStable(edit.start, edit.end, edit.text, {
@@ -3630,7 +3648,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pendingUserInputs,
       supportsQuestionAttachments,
       isLiteralPendingAnswer,
-      projectSelectionRequired,
       questionAttachmentTarget,
       attachmentTargetKey,
       attachmentDraftTarget,
@@ -3829,7 +3846,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       event.stopPropagation();
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
-        void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment });
+        void addComposerAttachments(files);
       }
       return;
     }
@@ -4971,14 +4988,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     "hidden sm:flex",
                 )}
               >
-                {composerAttachButton ? <div className="me-2">{composerAttachButton}</div> : null}
+                {composerAttachButton}
+                {!activePendingProgress && (
+                  <ComposerContextActionsContext value={composerContextActions}>
+                    <ComposerMarkdownPreview
+                      key={composerDraftTargetKey}
+                      text={prompt}
+                      cwd={gitCwd ?? undefined}
+                      records={composerContextRecords}
+                      editorRef={composerEditorRef}
+                    />
+                  </ComposerContextActionsContext>
+                )}
                 <div
                   data-chat-composer-actions="right"
                   data-chat-composer-transition-actions="true"
                   data-chat-composer-primary-actions-compact={
                     isComposerPrimaryActionsCompact ? "true" : "false"
                   }
-                  className="relative flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
+                  className="relative ms-2 flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2"
                 >
                   <div
                     ref={attachExpandedComposerControls}

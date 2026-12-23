@@ -1,9 +1,33 @@
 import { ChevronDownIcon } from "lucide-react";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+export function SidebarProjectLabel({
+  project,
+  fallbackProjects,
+  label,
+}: {
+  project: ProjectFaviconProject;
+  fallbackProjects: ReadonlyArray<ProjectFaviconProject>;
+  label: string;
+}) {
+  return (
+    <span data-sidebar-project-label="" className="ms-1.5 flex min-w-0 items-center gap-1.5">
+      <ProjectFavicon
+        project={project}
+        fallbackProjects={fallbackProjects}
+        className="pointer-events-none size-4 shrink-0"
+      />
+      <span className="truncate" dir={textDirection(label)}>
+        {label}
+      </span>
+    </span>
+  );
+}
 
 export function SidebarTreeHeader({
   expanded,
@@ -18,8 +42,8 @@ export function SidebarTreeHeader({
 }: Omit<ComponentProps<"button">, "children" | "className" | "style" | "aria-expanded"> & {
   expanded: boolean;
   currentColor: string | null;
-  icon: ReactNode;
-  label: string;
+  icon?: ReactNode;
+  label: string | ReactElement;
   badge?: ReactNode;
   status?: ReactNode;
   count?: number | undefined;
@@ -48,12 +72,16 @@ export function SidebarTreeHeader({
           )}
         >
           {icon}
-          <SharedTooltipTrigger
-            label={label}
-            render={<span className="truncate" dir={textDirection(label)} />}
-          >
-            {label}
-          </SharedTooltipTrigger>
+          {typeof label === "string" ? (
+            <SharedTooltipTrigger
+              label={label}
+              render={<span className="truncate" dir={textDirection(label)} />}
+            >
+              {label}
+            </SharedTooltipTrigger>
+          ) : (
+            label
+          )}
           {badge}
         </span>
         {status}

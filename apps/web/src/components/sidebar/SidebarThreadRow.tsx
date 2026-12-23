@@ -149,6 +149,7 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import { useQuietThreadShell } from "../../state/entities";
+import { SidebarProjectLabel } from "./SidebarTreeHeader";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -1860,8 +1861,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
-        return projectFavicon;
+        return workingCard ? null : projectFavicon;
       case "projectName":
+        if (workingCard && props.project) {
+          return (
+            <span className="flex min-w-0 font-normal text-secondary-label sidebar-meta">
+              <SidebarProjectLabel
+                project={props.project}
+                fallbackProjects={projectIconFallbacks}
+                label={props.projectDisplayName ?? props.project.title}
+              />
+            </span>
+          );
+        }
         return props.projectDisplayName ? (
           <span
             className={cn(

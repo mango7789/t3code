@@ -1415,6 +1415,13 @@ describe("sidebar thread card layout", () => {
       screen.container.querySelectorAll('[data-testid="sidebar-project-folder"]');
     expect([...work].map((row) => row.textContent)).toEqual(["Mac1", "1441"]);
     expect(folders()).toHaveLength(11);
+    const projectStarts = (section: "working" | "active") => {
+      const label = screen.container.querySelector<HTMLElement>(
+        `[data-sidebar-section="${section}"] [data-sidebar-project-label]`,
+      )!;
+      return [...label.children].map((child) => child.getBoundingClientRect().left);
+    };
+    expect(projectStarts("working")).toEqual(projectStarts("active"));
     const toggleMac = page.elementLocator(work[0]!);
     await userEvent.click(toggleMac);
     expect(

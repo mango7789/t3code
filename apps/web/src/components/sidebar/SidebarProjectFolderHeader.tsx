@@ -6,12 +6,11 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { SidebarTreeHeader } from "./SidebarTreeHeader";
+import { SidebarProjectLabel, SidebarTreeHeader } from "./SidebarTreeHeader";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useThreadsWithLocalVisits } from "../../uiStateStore";
 import { resolveSidebarFolderDot } from "../Sidebar.logic";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -124,14 +123,18 @@ export const SidebarProjectFolderHeader = memo(function SidebarProjectFolderHead
           );
         }}
         currentColor={props.currentColor}
-        label={group.displayName}
         count={collapsed && hiddenThreads.length > 0 ? hiddenThreads.length : undefined}
-        icon={
-          <ProjectFavicon
-            project={group}
-            fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
-            className="pointer-events-none ms-1.5 size-4 shrink-0"
-          />
+        label={
+          <SharedTooltipTrigger
+            label={group.displayName}
+            render={<span className="flex min-w-0" />}
+          >
+            <SidebarProjectLabel
+              project={group}
+              fallbackProjects={groupIconFallbacks(group.memberProjects, group)}
+              label={group.displayName}
+            />
+          </SharedTooltipTrigger>
         }
         badge={
           group.pinned && (
