@@ -155,7 +155,7 @@ export default function NotebookPreview(props: {
               <section
                 key={index}
                 aria-label={gt`Cell ${{ number: String(index + 1) }}`}
-                className="min-w-0 overflow-hidden rounded-md border border-border/60"
+                className="min-w-0 overflow-clip rounded-md border border-border/60"
               >
                 <div className="flex items-center justify-between border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
                   <SharedTooltipTrigger
