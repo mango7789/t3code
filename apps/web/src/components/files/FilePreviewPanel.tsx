@@ -1,3 +1,11 @@
+import { FileEditorGroups } from "./FileEditorGroups";
+import {
+  useFileNavigation,
+  fileHistoryDirection,
+  RecordLineJump,
+  type FileLocation,
+} from "./fileNavigation";
+import { takeThumbButtonNavigation } from "../preview/thumbButtons";
 import { FILE_EXPLORER_ROW_CLASS, FilePanelLayoutContext } from "./filePanelLayout";
 import { includeLanguage } from "./sourceDecorations";
 import { SourceTools } from "./SourceTools";
@@ -9,15 +17,11 @@ import { DownloadIcon, Code2Icon, EyeIcon, QuoteIcon, Table2Icon } from "lucide-
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useFilePreviewReveal } from "~/fileContextMenu";
-import { readLocalApi } from "~/localApi";
-import { contextMenuSourceOf } from "~/contextMenuSource";
 import { FileComparison } from "./FileComparison";
 import { joinHostPath } from "./filePath";
 import { ProjectContentSearch } from "../search/ProjectContentSearchDialog";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
-import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { Spinner } from "~/components/ui/spinner";
 import {
   type AssetResource,
@@ -64,6 +68,7 @@ import {
   Suspense,
   useContext,
   useImperativeHandle,
+  useLayoutEffect,
   useEffect,
   useEffectEvent,
   useRef,
@@ -147,16 +152,17 @@ import {
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
 import {
   type FileLineSelectionRange,
-  FileSelectionToolbar,
-  hasNonCollapsedEditorSelection,
-  type ResolvedFileSelection,
+  useSourceSelectionMenu,
   resolveEditorSelectedLineRange,
-  resolveMountedLineSelectionPlacement,
-  resolveVisibleSelectionPlacement,
 } from "./FileSelectionToolbar";
 import LargeFilePreview from "./LargeFilePreview";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
-import { useFileLineReveal, resolveRevealLine, type FilePostRender } from "./useFileLineReveal";
+import {
+  WordHighlights,
+  useFileLineReveal,
+  resolveRevealLine,
+  type FilePostRender,
+} from "./useFileLineReveal";
 import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
@@ -180,6 +186,9 @@ import {
 const NO_FILE_REVISION_ATOM = Atom.make(null);
 
 interface FilePreviewPanelProps {
+  secondary?: boolean;
+  mirror?: boolean;
+  other?: React.ReactNode;
   environmentId: EnvironmentId;
   cwd: string;
   projectName: string;
@@ -731,8 +740,6 @@ function EditableFileSurface({
     setSelectionOverride({ revealRequestId, range });
   };
   const surfaceRef = useRef<HTMLDivElement | null>(null);
-  const toolbarElementRef = useRef<HTMLDivElement | null>(null);
-  const [selectionDismissRevision, setSelectionDismissRevision] = useState(0);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const setSurfaceElement = (node: HTMLDivElement | null) => {
     surfaceRef.current = node;
@@ -759,17 +766,34 @@ function EditableFileSurface({
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
+  const [words] = useState(() => new WordHighlights());
+  const highlightSelection = (redraw = false) => {
+    const editor = editorRef.current;
+    const selections = editor?.getViewState().selections;
+    const range = selections?.length === 1 ? selections[0] : undefined;
+    const word =
+      range &&
+      range.start.line === range.end.line &&
+      Math.abs(range.end.character - range.start.character) <= 256
+        ? editor?.getEditState()?.document?.getText(range)
+        : "";
+    words.update(surfaceRef.current?.querySelector("diffs-container")?.shadowRoot, word, redraw);
+  };
   const editorOptions: EditorOptions<"file", FileCommentAnnotationGroup, undefined> = {
     onFocus: () => {
       cursorMotion.current?.disconnect();
-      cursorMotion.current = observeCursorMotion(surfaceRef.current);
+      cursorMotion.current = observeCursorMotion(surfaceRef.current, highlightSelection);
     },
-    onBlur: () => cursorMotion.current?.disconnect(),
+    onBlur: () => {
+      cursorMotion.current?.disconnect();
+      words.clear();
+    },
     onAttach: (editor) => {
       editorRef.current = editor;
       onEditorChange(editor);
     },
     onComplete: () => {
+      words.clear();
       cursorMotion.current?.disconnect();
       editorRef.current = null;
       onEditorChange(null);
@@ -908,41 +932,10 @@ function EditableFileSurface({
       root,
       editor: { setSelections: (selections) => editorRef.current?.setSelections(selections) },
       isBlocked: () => hasOpenCommentForm,
-      isIgnoredTarget: (event) =>
-        toolbarElementRef.current !== null &&
-        event.composedPath().includes(toolbarElementRef.current),
-      onDismiss: () => {
-        setSelectedRange(null);
-        if (
-          toolbarElementRef.current !== null ||
-          hasNonCollapsedEditorSelection(editorRef.current?.getViewState().selections)
-        ) {
-          setSelectionDismissRevision((value) => value + 1);
-        }
-      },
+      onDismiss: () => setSelectedRange(null),
     });
   }, [hasOpenCommentForm, setSelectedRange]);
-  const resolveEditorSelection = (): ResolvedFileSelection | null => {
-    const editor = editorRef.current;
-    if (!editor || !scrollContainer) return null;
-    const selections = editor.getViewState().selections;
-    if (!hasNonCollapsedEditorSelection(selections)) return null;
-    const range = resolveEditorSelectedLineRange(
-      selections,
-      editor.getEditState()?.document?.lineCount ?? 0,
-    );
-    if (!range) return null;
-    const shadowRoot = scrollContainer.querySelector("diffs-container")?.shadowRoot;
-    if (!shadowRoot) return null;
-    const bounds = scrollContainer.getBoundingClientRect();
-    const overlayRects = Array.from(
-      shadowRoot.querySelectorAll<HTMLElement>("[data-selection-range]"),
-    ).map((element) => element.getBoundingClientRect());
-    const placement =
-      resolveVisibleSelectionPlacement(bounds, overlayRects) ??
-      resolveMountedLineSelectionPlacement(shadowRoot, bounds, range);
-    return placement ? { range, placement } : null;
-  };
+  const openSelectionMenu = useSourceSelectionMenu();
   const quoteSelectedRange = ({ startLine, endLine }: FileLineSelectionRange) => {
     addReviewComment(
       composerDraftTarget,
@@ -967,50 +960,23 @@ function EditableFileSurface({
   const { folding, renderFolds } = useFileFolding(draftLine);
   const showSelectionMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     if (hasOpenCommentForm) return;
-    const row = event.nativeEvent
-      .composedPath()
-      .find(
-        (node) => isElementOfAnyWindow(node) && node.matches("[data-line],[data-column-number]"),
-      );
-    if (!row || !isElementOfAnyWindow(row)) return;
-    const line = Number(row.getAttribute("data-line") ?? row.getAttribute("data-column-number"));
     const editor = editorRef.current;
     const selections = editor?.getViewState().selections;
     const textDocument = editor?.getEditState()?.document;
     const range = selectedRange
       ? normalizeFileCommentRange(selectedRange)
       : resolveEditorSelectedLineRange(selections, textDocument?.lineCount ?? 0);
-    if (!range || line < range.startLine || line > range.endLine) return;
-    const api = readLocalApi();
-    if (!api) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const position = { x: event.clientX, y: event.clientY };
-    const source = contextMenuSourceOf(event);
+    if (!range) return;
     const copy = selectedRange
       ? folding.source.lines.slice(range.startLine - 1, range.endLine).join("\n")
       : selections?.map((selection) => textDocument?.getText(selection)).join("\n");
-    void settlePromise(async () => {
-      const action = await api.contextMenu.show(
-        [
-          {
-            id: "quote",
-            label: gt({ context: "verb, quotes selected code into the prompt" })`Quote`,
-          },
-          {
-            id: "comment",
-            label: gt({ context: "verb, adds a comment on selected code" })`Comment`,
-          },
-          { id: "copy", label: gt`Copy` },
-        ],
-        position,
-        source,
-      );
-      if (!surfaceRef.current?.isConnected) return;
-      if (action === "comment") commentSelectedRange(range);
-      if (action === "quote") quoteSelectedRange(range);
-      if (action === "copy" && copy) await writeTextToClipboard(copy);
-    });
+    openSelectionMenu(
+      event,
+      range,
+      copy,
+      () => quoteSelectedRange(range),
+      () => commentSelectedRange(range),
+    );
   };
   const { opened, decorate, blocks } = useGitGutter(
     environmentId,
@@ -1027,6 +993,7 @@ function EditableFileSurface({
     onPostRender(fileContainer, instance, phase);
     onEditablePostRender(instance.file, phase);
     if (phase === "unmount") return;
+    highlightSelection(true);
     decorate(fileContainer);
     renderFolds(fileContainer, instance);
   };
@@ -1136,16 +1103,6 @@ function EditableFileSurface({
             })
           }
         />
-        <FileSelectionToolbar
-          container={scrollContainer}
-          disabled={hasOpenCommentForm}
-          resetKey={`${externalFile.cacheKey}:${selectionDismissRevision}`}
-          watchKeyboard
-          toolbarElementRef={toolbarElementRef}
-          resolveSelection={resolveEditorSelection}
-          onQuote={quoteSelectedRange}
-          onComment={commentSelectedRange}
-        />
       </div>
     </EditProvider>
   );
@@ -1223,13 +1180,45 @@ function initialExplorerOpen(): boolean {
 }
 
 export default function FilePreviewPanel(props: FilePreviewPanelProps) {
+  const layout = useContext(FilePanelLayoutContext);
+  const split = layout?.groups.split;
+  if (!split) return <FileView {...props} />;
+  const { primary, secondary } = split;
+  return (
+    <FileView
+      {...props}
+      relativePath={primary.relativePath}
+      revealLine={primary.revealLine}
+      revealRequestId={primary.revealRequestId}
+      selectedFilePending={split.primaryPending}
+      openInShortcutEnabled={props.openInShortcutEnabled && !split.secondaryActive}
+      other={
+        <FilePanelLayoutContext value={null}>
+          <FileView
+            {...props}
+            secondary
+            mirror={secondary.id === primary.id}
+            relativePath={secondary.relativePath}
+            revealLine={secondary.revealLine}
+            revealRequestId={secondary.revealRequestId}
+            selectedFilePending={split.secondaryPending}
+            openInShortcutEnabled={props.openInShortcutEnabled && split.secondaryActive}
+          />
+        </FilePanelLayoutContext>
+      }
+    />
+  );
+}
+
+function FileView(props: FilePreviewPanelProps) {
   const relativePath =
     props.attachment === undefined
       ? resolveFilePreviewPath(props.relativePath, props.cwd)
       : props.relativePath;
   const positionKey =
     props.attachment === undefined && relativePath !== null
-      ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath)
+      ? previewPositionKey(props.environmentId, props.threadRef.threadId, props.cwd, relativePath) +
+        (props.secondary ? ":split" : "")
       : null;
   return (
     <PreviewPositionKey value={positionKey}>
@@ -1247,13 +1236,16 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
             : null
         }
       >
-        <FilePreviewPanelContent {...props} />
+        <FilePreviewPanelContent key={props.threadRef.threadId} {...props} />
       </FileCommentTarget>
     </PreviewPositionKey>
   );
 }
 
 function FilePreviewPanelContent({
+  secondary,
+  mirror,
+  other,
   environmentId,
   cwd,
   projectName,
@@ -1337,7 +1329,7 @@ function FilePreviewPanelContent({
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
   const fileAccess = useFilesystemReadAccess(environmentId, m);
   const { canReadFiles } = fileAccess;
-  const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope) && !mirror;
   const file = useProjectFileQuery(
     environmentId,
     cwd,
@@ -1360,13 +1352,16 @@ function FilePreviewPanelContent({
   const projectDirectory = !folder && folderPath && !isHostPath(folderPath) ? directory : undefined;
   const comparison = layout?.state.comparison;
   const browserRoot = folder ?? cwd;
+  const activeTab = layout?.groups.split?.secondaryActive ? layout.groups.split.secondary : null;
+  const treeFile = activeTab?.relativePath ?? relativePath;
+  const hostTreeFile = treeFile && isHostPath(treeFile);
   const treePath =
-    relativePath && (isHostFile || folder)
+    treeFile && (hostTreeFile || folder)
       ? workspaceRelativeFilePath(
-          isHostFile ? relativePath : joinHostPath(cwd, relativePath),
+          hostTreeFile ? treeFile : joinHostPath(cwd, treeFile),
           browserRoot,
         )
-      : relativePath;
+      : treeFile;
   const hostFolderPath = isFolder && isHostFile && !treePath ? relativePath : null;
   const fileManagerAction = fileManagerActionForPath({
     isFolder: relativePath === null || isFolder,
@@ -1392,7 +1387,7 @@ function FilePreviewPanelContent({
   const treeVisible = comparison
     ? !compact && explorerOpen
     : showExplorer && !(canHideEmptyTree && emptyTreeHidden);
-  const showSidebar = showSearch || treeVisible;
+  const showSidebar = !secondary && (showSearch || treeVisible);
   const [hasBrowsed, setHasBrowsed] = useState(false);
   if (showSidebar && !hasBrowsed) setHasBrowsed(true);
   const [matches, setMatches] = useState<readonly ProjectContentMatch[]>([]);
@@ -1490,6 +1485,54 @@ function FilePreviewPanelContent({
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+  const navigation = useFileNavigation();
+  const definitionHost = useRef<HTMLDivElement | null>(null);
+  const caret = useStableCallback(
+    () => fileEditorRef.current?.getViewState().selections?.[0]?.start,
+  );
+  const currentLocation = (): FileLocation => {
+    const position = caret();
+    const host = definitionHost.current;
+    const top = host?.getBoundingClientRect().top ?? 0;
+    const visible =
+      !position &&
+      host
+        ?.querySelector("diffs-container")
+        ?.shadowRoot?.querySelectorAll<HTMLElement>("[data-line]");
+    const first =
+      visible && Array.from(visible).find((row) => row.getBoundingClientRect().top >= top);
+    return {
+      path: relativePath ?? "",
+      line: position ? position.line + 1 : Number(first && first.dataset.line) || revealLine || 1,
+      character: position?.character ?? 0,
+    };
+  };
+  const openLocation = (target: FileLocation) => {
+    definitionHost.current?.focus({ preventScroll: true });
+    navigation.open(threadRef, target);
+  };
+  const moveInHistory = (direction: "back" | "forward") => {
+    if (!relativePath) return;
+    const target = navigation.move(direction, currentLocation());
+    if (target) openLocation(target);
+  };
+  const restoreCaret = useStableCallback(() => {
+    const editor = fileEditorRef.current;
+    const host = definitionHost.current;
+    if (!host || !file.data || (mayOpenEditor && !editor)) return;
+    if (mirror) return;
+    const target = navigation.takePending(relativePath, revealLine);
+    if (!target) return;
+    const focus = host.ownerDocument.activeElement;
+    if (focus === host || focus === host.ownerDocument.body || focus?.closest("[data-file-view]")) {
+      host.focus({ preventScroll: true });
+      editor?.focus({ preventScroll: true, lineNumber: target.line, character: target.character });
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a same-file jump keeps Pierre attached so restore its caret after the new reveal commits
+  useLayoutEffect(() => {
+    restoreCaret();
+  });
   const canRunTools = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const findDefinition = useAtomCommand(projectDefinition, { reportFailure: false });
   const navigateToDefinition = useStableCallback(
@@ -1512,7 +1555,12 @@ function FilePreviewPanelContent({
         });
         return;
       }
-      useRightPanelStore.getState().openFile(threadRef, target.relativePath, target.line);
+      const destination = { path: target.relativePath, line: target.line, character: 0 };
+      navigation.jump(
+        { path: relativePath, line: position.line + 1, character: position.character },
+        destination,
+      );
+      openLocation(destination);
     },
   );
   const language =
@@ -1520,7 +1568,6 @@ function FilePreviewPanelContent({
       ? definitionLanguage(relativePath)
       : null;
   const local = useAtomValue(clientHostEnvironmentAtom(environmentId));
-  const definitionHost = useRef<HTMLDivElement | null>(null);
   const prepareDefinition = useEffectEvent(findDefinition);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds shadow-DOM events and cancels pending navigation when the preview changes
   useEffect(() => {
@@ -1536,13 +1583,14 @@ function FilePreviewPanelContent({
             });
           }
         : undefined;
-    return bindDefinitionLinks(host, navigateToDefinition, prepare);
+    return bindDefinitionLinks(host, navigateToDefinition, caret, prepare);
   }, [
     cwd,
     environmentId,
     language,
     local,
     navigateToDefinition,
+    caret,
     relativePath,
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new reveal or thread invalidates pending clicks at the same path.
     revealRequestId,
@@ -1563,6 +1611,7 @@ function FilePreviewPanelContent({
   };
   const handleEditorChange = (editor: FileEditor | null) => {
     fileEditorRef.current = editor;
+    if (editor) restoreCaret();
     focusEditorFromContent();
   };
   const handleEditorChangeStable = useStableCallback(handleEditorChange);
@@ -1703,7 +1752,7 @@ function FilePreviewPanelContent({
     () => ({ visible: explorerVisible, toggle: toggleExplorer }),
     [explorerVisible, toggleExplorer],
   );
-  const openFromExplorer = (path: string, tabMode: FileTabMode = "preview") => {
+  const openFromExplorer = (path: string, tabMode: FileTabMode = "kept") => {
     setBrowseRequest(null);
     if (comparison) layout?.update({ comparison: null });
     if (!compact && !previewPath) setExplorerOpen(true);
@@ -1754,7 +1803,7 @@ function FilePreviewPanelContent({
   }
 
   const stacked = compact || hostFolderPath !== null;
-  const splitFiles = !!layout && !stacked;
+  const splitFiles = secondary || (!!layout && !stacked);
   const showsHeader = breadcrumbPath !== null;
   const fileContent = (
     <div className={comparison ? "hidden" : "contents"}>
@@ -1839,7 +1888,7 @@ function FilePreviewPanelContent({
               <Globe2 className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {!layout && !isHostFile && previewPath !== null ? (
+          {!layout && !secondary && !isHostFile && previewPath !== null ? (
             <FileSurfaceAction
               label={showExplorer ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={showExplorer}
@@ -1852,7 +1901,12 @@ function FilePreviewPanelContent({
           <div ref={setDocumentActionsSlot} className="contents" />
         </div>
       ) : null}
-      {relativePath && !attachment && !isHostFile && !canWriteFiles && !fileAccess.isPending ? (
+      {relativePath &&
+      !attachment &&
+      !isHostFile &&
+      !mirror &&
+      !canWriteFiles &&
+      !fileAccess.isPending ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
@@ -1884,6 +1938,7 @@ function FilePreviewPanelContent({
         ) : null}
         <div
           ref={definitionHost}
+          tabIndex={-1}
           onKeyDownCapture={(event) => {
             if (
               !showsRawText ||
@@ -2138,11 +2193,36 @@ function FilePreviewPanelContent({
           onSwap={() => layout.update({ comparison: [comparison[1], comparison[0]] })}
         />
       ) : null}
-      {fileContent}
+      <RecordLineJump
+        value={(line) => {
+          if (relativePath)
+            navigation.jump(currentLocation(), { path: relativePath, line, character: 0 });
+        }}
+      >
+        {fileContent}
+      </RecordLineJump>
     </div>
   );
   return (
     <div
+      data-file-view=""
+      onMouseUp={(event) => takeThumbButtonNavigation(event, moveInHistory)}
+      onKeyDownCapture={(event) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (
+          isElementOfAnyWindow(event.target) &&
+          event.target.closest("[data-file-view]") !== event.currentTarget
+        )
+          return;
+        const direction = fileHistoryDirection(
+          event.nativeEvent,
+          event.currentTarget.ownerDocument.defaultView!.navigator.platform,
+        );
+        if (!direction) return;
+        event.preventDefault();
+        event.stopPropagation();
+        moveInHistory(direction);
+      }}
       className={cn(
         "flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
         stacked && "flex-col",
@@ -2156,7 +2236,17 @@ function FilePreviewPanelContent({
         return observeResize(host, measure);
       }}
     >
-      {editor}
+      {layout && previewPath && !attachment ? (
+        <FileEditorGroups
+          groups={layout.groups}
+          other={other}
+          open={(path) => openFromExplorer(path, "kept")}
+        >
+          {editor}
+        </FileEditorGroups>
+      ) : (
+        editor
+      )}
       {showSidebar || (hasBrowsed && supportsExplorer) ? (
         <FileExplorerPane hidden={!showSidebar} side="left" resizable={!stacked}>
           {layout && showSearch ? (
@@ -2175,16 +2265,14 @@ function FilePreviewPanelContent({
                 setMatches([]);
               }}
               onDismiss={() => layout.update({ search: false })}
-              onSelect={(match, results, keep) => {
+              onSelect={(match, results) => {
                 const path = panelPath(match.path);
                 setMatches(
                   results.filter((row) => row.path === match.path).map((row) => ({ ...row, path })),
                 );
                 if (compact) setBrowseRequest(null);
                 layout.update({ comparison: null, search: !compact });
-                useRightPanelStore
-                  .getState()
-                  .openFile(threadRef, path, match.lineNumber, keep ? "kept" : "preview");
+                useRightPanelStore.getState().openFile(threadRef, path, match.lineNumber, "kept");
               }}
             />
           ) : null}
@@ -2204,7 +2292,9 @@ function FilePreviewPanelContent({
               cwd={hostFolderPath ?? browserRoot}
               projectName={hostFolderPath ?? folder ?? projectName}
               hostFolder={hostFolderPath !== null}
-              selectedPath={treePath}
+              visible={explorerVisible}
+              selectedPath={previewPath ? treePath : null}
+              revealRequestId={activeTab?.revealRequestId ?? revealRequestId}
               onOpenFile={(path, mode) =>
                 openFromExplorer(hostFolderPath ? path : panelPath(path), mode)
               }

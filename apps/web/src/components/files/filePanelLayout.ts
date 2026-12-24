@@ -1,3 +1,4 @@
+import type { FileGroups, FileSplit } from "./FileEditorGroups";
 import { createContext, type ReactNode, type Ref } from "react";
 
 export const PANEL_TAB_ROW_CLASS =
@@ -7,6 +8,8 @@ export const FILE_EXPLORER_ROW_CLASS =
   "flex h-7 min-h-7 min-w-0 shrink-0 items-center bg-background";
 
 export interface FilePanelState {
+  split: FileSplit | null;
+  focusTree: number;
   folder: string | null;
   search: boolean;
   query: string;
@@ -15,6 +18,8 @@ export interface FilePanelState {
 }
 
 export const initialFilePanelState: FilePanelState = {
+  split: null,
+  focusTree: 0,
   folder: null,
   search: false,
   query: "",
@@ -28,6 +33,7 @@ export interface FileExplorerControl {
 }
 
 export const FilePanelLayoutContext = createContext<{
+  groups: FileGroups;
   tabs: ReactNode;
   directory: { folderPath?: string } | undefined;
   state: FilePanelState;

@@ -89,12 +89,20 @@ const FILE_BROWSER_CSS =
     width: 12px;
     transform: translateX(2px);
   }
-  /* Keep Pierre's two label segments together. Only the outer row may clip the name. */
-  [data-item-section="content"] > [data-truncate-group-container="middle"] {
-    width: max-content;
+  [data-file-tree-virtualized-scroll] {
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
   }
-  [data-item-section="content"] {
-    mask-image: linear-gradient(to right, black calc(100% - 10px), transparent);
+  [data-type="item"][data-item-path] {
+    width: max-content;
+    min-width: calc(100% - 2 * var(--trees-item-margin-x));
+  }
+  [data-item-section="content"],
+  [data-item-section="content"] > [data-truncate-group-container="middle"] {
+    flex-shrink: 0;
+    width: max-content;
+    max-width: none;
   }
   /* The drag clone inherits the narrow column width inline and passes over editor text. */
   [data-file-tree-drag-preview] {
@@ -104,7 +112,7 @@ const FILE_BROWSER_CSS =
     color: var(--popover-foreground);
   }
   [data-file-tree-drag-preview] > [data-item-section="content"] {
-    mask-image: none;
+    flex-shrink: 1;
   }
   [data-item-type="folder"] > [data-item-section="content"] {
     font-weight: 600;
@@ -139,6 +147,8 @@ interface FileBrowserPanelProps {
   cwd: string;
   projectName: string;
   selectedPath: string | null;
+  revealRequestId?: number;
+  visible?: boolean;
   showTreeHeader?: boolean;
   directoryRequest?: { folderPath?: string } | undefined;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
@@ -275,6 +285,8 @@ export default function FileBrowserPanel({
   cwd,
   projectName,
   selectedPath,
+  revealRequestId = 0,
+  visible = true,
   showTreeHeader,
   directoryRequest,
   onOpenFile,
@@ -358,21 +370,27 @@ export default function FileBrowserPanel({
   const entriesRef = useRef(byPath);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
   const [rootCollapsed, setRootCollapsed] = useState(false);
-  const [navigation, setNavigation] = useState<{
-    directory: typeof directoryRequest;
-    file?: string;
-  }>({ directory: directoryRequest });
-  if (navigation.directory !== directoryRequest) {
-    setNavigation({ directory: directoryRequest });
+  const focusTree = layout?.state.focusTree ?? 0;
+  const request = { directory: directoryRequest, selectedPath, revealRequestId, focusTree };
+  const [navigation, setNavigation] = useState({
+    ...request,
+    file: selectedPath,
+  });
+  const newDirectory = navigation.directory !== directoryRequest;
+  if (
+    newDirectory ||
+    navigation.focusTree !== focusTree ||
+    navigation.selectedPath !== selectedPath ||
+    navigation.revealRequestId !== revealRequestId
+  ) {
+    setNavigation({
+      ...request,
+      file: newDirectory && directoryRequest?.folderPath ? null : selectedPath,
+    });
     setRootCollapsed(false);
   }
   const handledNavigation = useRef<typeof navigation | null>(null);
-  const navigationPath =
-    navigation.file === undefined
-      ? navigation.directory?.folderPath
-      : navigation.file === selectedPath
-        ? navigation.file
-        : null;
+  const navigationPath = navigation.file ?? navigation.directory?.folderPath;
 
   // Shadow-DOM row rects are unreliable; capture the composed contextmenu event's viewport position.
   const contextMenuPointerRef = useRef<{
@@ -646,13 +664,13 @@ export default function FileBrowserPanel({
   useEffect(() => {
     model.setGitStatus(fileTreeGitStatus(entries, changes));
   }, [entries, changes, model]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load ancestors only for explicit folder navigation
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- load just the selected file or requested folder’s ancestors
   useEffect(() => {
-    if (!navigationPath) return;
+    if (!navigationPath || !visible) return;
     const controller = new AbortController();
     void loadFileAncestors(navigationPath, load, { signal: controller.signal });
     return () => controller.abort();
-  }, [navigationPath, load]);
+  }, [navigationPath, load, visible]);
   const handleSearchValueChange = (value: string) => {
     if (value.trim().length === 0) search.close();
     else search.setValue(value);
@@ -724,9 +742,23 @@ export default function FileBrowserPanel({
   }, [expandableDirectoryPaths, expandAll, model, query]);
 
   const destination = navigationPath && byPath.get(navigationPath);
+  const handledFocus = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expand and scroll Pierre only for explicit folder navigation or a reveal request
   useEffect(() => {
-    if (!destination || handledNavigation.current === navigation) return;
+    if (!visible || !ready || handledNavigation.current === navigation) return;
+    const focus = handledFocus.current !== focusTree;
+    if (focus && searchOpen) {
+      handledFocus.current = focusTree;
+      searchInputRef.current?.focus();
+      return;
+    }
+    if (!destination || query.trim()) {
+      if (focus && !navigationPath) {
+        handledFocus.current = focusTree;
+        model.focusFirstItem();
+      }
+      return;
+    }
     if (!navigation.file && destination.kind !== "directory") return;
     const path = treePath(destination);
     const target = model.getItem(path);
@@ -743,8 +775,34 @@ export default function FileBrowserPanel({
       clearTreeSelection(model);
       target.select();
     }
-    model.scrollToPath(path, { focus: false, offset: "nearest" });
-  }, [navigation, destination, model]);
+    handledFocus.current = focusTree;
+    model.scrollToPath(path, { focus, offset: "nearest" });
+    const viewport = model
+      .getFileTreeContainer()
+      ?.shadowRoot?.querySelector<HTMLElement>("[data-file-tree-virtualized-scroll]");
+    if (!viewport) return;
+    viewport.scrollLeft = 0;
+    if (focus) {
+      // Pierre updates its keyboard index but leaves DOM focus in the editor.
+      const frame = view.requestAnimationFrame(() => {
+        viewport
+          .querySelector<HTMLElement>(`[data-item-path="${CSS.escape(path)}"][tabindex="0"]`)
+          ?.focus({ preventScroll: true });
+      });
+      return () => view.cancelAnimationFrame(frame);
+    }
+  }, [
+    navigation,
+    destination,
+    model,
+    query,
+    focusTree,
+    navigationPath,
+    ready,
+    visible,
+    view,
+    searchOpen,
+  ]);
 
   const listedSelection = selectedPath && byPath.has(selectedPath) ? selectedPath : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reflect tab changes without moving the tree's focus, scroll position or expansion
@@ -807,8 +865,25 @@ export default function FileBrowserPanel({
         };
       }}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.
-      onDragStartCapture={(event) => dragMention.handleDragStart(event.nativeEvent)}
-      onDragEnd={() => dragMention.handleDragEnd((path) => model.getItem(path)?.deselect())}
+      onDragStartCapture={(event) => {
+        dragMention.handleDragStart(event.nativeEvent);
+        const row = event.nativeEvent
+          .composedPath()
+          .find(
+            (node): node is Element =>
+              node instanceof Element && node.hasAttribute("data-item-path"),
+          );
+        const path = row?.getAttribute("data-item-path");
+        if (path && entriesRef.current.get(path)?.kind === "file") {
+          layout?.groups.drop.current?.begin(comparisonPath(panelPath(path)));
+        }
+      }}
+      onDragEnd={() => {
+        layout?.groups.drop.current?.finish(true);
+        dragMention.handleDragEnd((path) => {
+          if (path !== selectedPath) model.getItem(path)?.deselect();
+        });
+      }}
       onKeyDown={(event) => {
         const isModPressed = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
         if (!isModPressed || event.altKey || event.shiftKey || event.key.toLowerCase() !== "f")
@@ -836,8 +911,7 @@ export default function FileBrowserPanel({
                 disabled={!selectedPath}
                 onClick={() => {
                   setRootCollapsed(false);
-                  if (selectedPath)
-                    setNavigation({ directory: directoryRequest, file: selectedPath });
+                  if (selectedPath) setNavigation({ ...request, file: selectedPath });
                 }}
               />
             </>
@@ -955,7 +1029,7 @@ export default function FileBrowserPanel({
               if (event.repeat) return;
               clearTreeSelection(model);
               model.getItem(path)?.select();
-              onOpenFile(panelPath(path), event.key === "Enter" ? "kept" : "preview");
+              onOpenFile(panelPath(path), "kept");
             }}
             onClickCapture={(event) => {
               if (
@@ -977,7 +1051,7 @@ export default function FileBrowserPanel({
                 );
               const path = row?.getAttribute("data-item-path");
               if (!path || entriesRef.current.get(path)?.kind !== "file") return;
-              onOpenFile(panelPath(path), event.detail >= 2 ? "kept" : "preview");
+              onOpenFile(panelPath(path), "kept");
             }}
             style={pierreTreeStyle(resolvedTheme)}
             onPointerOver={titleClippedPierreTreeRow}

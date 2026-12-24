@@ -121,8 +121,8 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledTimes(2));
     row.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, detail: 2 }));
     expect(onOpenFile.mock.calls).toEqual([
-      ["README.md", "preview"],
-      ["README.md", "preview"],
+      ["README.md", "kept"],
+      ["README.md", "kept"],
       ["README.md", "kept"],
     ]);
   });

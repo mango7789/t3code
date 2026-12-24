@@ -1,3 +1,5 @@
+import { fileHistoryDirection, useFileNavigation, RecordLineJump } from "../files/fileNavigation";
+import { takeThumbButtonNavigation } from "../preview/thumbButtons";
 import {
   AuthOrchestrationOperateScope,
   type DesktopSshDirectory,
@@ -123,7 +125,7 @@ function SshEntries(props: {
               disabled={loading}
               aria-expanded={entry.directory ? !!child : undefined}
               aria-current={path === current ? "page" : undefined}
-              className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-info/10 aria-expanded:bg-muted/50"
+              className="flex h-7 w-max min-w-full cursor-pointer items-center gap-1.5 rounded-md px-1 text-left text-xs hover:bg-muted focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-info/10 aria-expanded:bg-muted/50"
               onClick={() => (entry.directory ? onFolder(path) : onFile(path))}
             >
               {entry.directory ? (
@@ -143,7 +145,7 @@ function SshEntries(props: {
                 render={
                   <span
                     className={cn(
-                      "truncate",
+                      "shrink-0 whitespace-nowrap",
                       entry.directory && "font-medium",
                       entry.name.startsWith(".") && "text-muted-foreground",
                     )}
@@ -320,6 +322,22 @@ export default function SshFilePanel({
   );
   const read = window.desktopBridge?.previewSshFile;
   const definitionHost = useRef<HTMLDivElement>(null);
+  const navigation = useFileNavigation();
+  const location = { path: surface.relativePath, line: surface.revealLine ?? 1, character: 0 };
+  const moveInHistory = (direction: "back" | "forward") => {
+    const target = navigation.move(direction, location);
+    if (target) navigation.open(threadRef, target);
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- SSH tabs remount on navigation, so restore the file shortcut target
+  useEffect(() => {
+    if (
+      visible &&
+      definitionHost.current &&
+      navigation.takePending(surface.relativePath, surface.revealLine)
+    ) {
+      definitionHost.current.focus({ preventScroll: true });
+    }
+  }, [navigation, surface, visible]);
   const navigate = useStableCallback(
     async (
       { line, character }: DefinitionPosition,
@@ -340,9 +358,9 @@ export default function SshFilePanel({
       if (!isCurrent()) return;
       if (typeof lookup === "number") {
         toastManager.close("ssh-definition-missing");
-        useRightPanelStore
-          .getState()
-          .openFile(threadRef, surface.relativePath, lookup, "kept", surface.sshText);
+        const destination = { ...location, line: lookup };
+        navigation.jump({ ...location, line: line + 1, character }, destination);
+        navigation.open(threadRef, destination, surface.sshText);
         return;
       }
       const result = await read(
@@ -352,7 +370,6 @@ export default function SshFilePanel({
         undefined,
         lookup ?? symbol,
       ).catch(() => null);
-      const store = useRightPanelStore.getState();
       if (!isCurrent()) return;
       if (result?.kind !== "file" || !result.line || result.host !== meta.sshHost) {
         toastManager.add({
@@ -365,7 +382,13 @@ export default function SshFilePanel({
       }
       toastManager.close("ssh-definition-missing");
       const target = result.path.split("/").map(encodeURIComponent).join("/");
-      store.openFile(threadRef, `ssh://${result.host}${target}`, result.line, "kept", result.text);
+      const destination = {
+        path: `ssh://${result.host}${target}`,
+        line: result.line,
+        character: 0,
+      };
+      navigation.jump({ ...location, line: line + 1, character }, destination);
+      navigation.open(threadRef, destination, result.text);
     },
   );
   const canNavigate =
@@ -609,16 +632,33 @@ export default function SshFilePanel({
           className="px-3 py-2 text-xs text-destructive"
         >{gt`Unable to open file`}</div>
       ) : null}
-      <div ref={definitionHost} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div
+        ref={definitionHost}
+        tabIndex={-1}
+        onMouseUp={(event) => takeThumbButtonNavigation(event, moveInHistory)}
+        onKeyDownCapture={(event) => {
+          const direction = fileHistoryDirection(
+            event.nativeEvent,
+            event.currentTarget.ownerDocument.defaultView!.navigator.platform,
+          );
+          if (!direction) return;
+          event.preventDefault();
+          event.stopPropagation();
+          moveInHistory(direction);
+        }}
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
         {surface.sshText !== undefined ? (
-          <ReadOnlySourcePreview
-            key={surface.revealRequestId}
-            name={meta.basename}
-            text={surface.sshText}
-            pointerEventsOnScroll={canNavigate}
-            wordWrap={wrap}
-            onPostRender={reveal("codeView")}
-          />
+          <RecordLineJump value={(line) => navigation.jump(location, { ...location, line })}>
+            <ReadOnlySourcePreview
+              key={surface.revealRequestId}
+              name={meta.basename}
+              text={surface.sshText}
+              pointerEventsOnScroll={canNavigate}
+              wordWrap={wrap}
+              onPostRender={reveal("codeView")}
+            />
+          </RecordLineJump>
         ) : !folder ? (
           <div className="flex flex-1 items-center justify-center">
             {failed ? (

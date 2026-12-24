@@ -302,6 +302,13 @@ export class SourceSelection {
     this.#draw(root, mounted);
   }
 
+  selectedWord() {
+    if (!this.#ends) return "";
+    const { anchor, focus } = this.#ends;
+    if (Math.abs(anchor - focus) > 256) return "";
+    return this.#text.slice(Math.min(anchor, focus), Math.max(anchor, focus));
+  }
+
   /** The 1-based inclusive line range of the current non-collapsed selection, or `null`. */
   selectedLineRange(
     root: ShadowRoot,

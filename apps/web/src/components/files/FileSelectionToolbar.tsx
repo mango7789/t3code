@@ -1,17 +1,15 @@
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { readLocalApi } from "~/localApi";
+import { contextMenuSourceOf } from "~/contextMenuSource";
+import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { useAtomValue } from "@effect/atom-react";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { resolveShortcutCommand } from "~/keybindings";
 import type { EditorSelection } from "@pierre/diffs/edit";
 import { useGT } from "gt-react";
 import { MessageCircleIcon, QuoteIcon } from "lucide-react";
-import {
-  useEffect,
-  useEffectEvent,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -36,19 +34,6 @@ export interface ResolvedFileSelection<Range = FileLineSelectionRange> {
   readonly range: Range;
   readonly placement: FileSelectionPlacement;
   readonly tooLong?: boolean;
-}
-
-/** Whether any Pierre editor selection covers a non-empty character span. */
-export function hasNonCollapsedEditorSelection(
-  selections: ReadonlyArray<Pick<EditorSelection, "start" | "end">> | undefined,
-): boolean {
-  return (
-    selections?.some(
-      (selection) =>
-        selection.start.line !== selection.end.line ||
-        selection.start.character !== selection.end.character,
-    ) ?? false
-  );
 }
 
 /** Converts non-collapsed Pierre editor selections into a 1-based inclusive line span. */
@@ -99,19 +84,56 @@ export function resolveVisibleSelectionPlacement(
   return left === Infinity ? null : { bounds, selection: { left, top, right, bottom } };
 }
 
-export function resolveMountedLineSelectionPlacement(
-  shadowRoot: ShadowRoot,
-  bounds: DOMRect,
-  range: FileLineSelectionRange,
-): FileSelectionPlacement | null {
-  const lineRects: DOMRect[] = [];
-  for (const row of shadowRoot.querySelectorAll<HTMLElement>("[data-line]")) {
-    const lineNumber = Number(row.dataset.line);
-    if (lineNumber >= range.startLine && lineNumber <= range.endLine) {
-      lineRects.push(row.getBoundingClientRect());
-    }
-  }
-  return resolveVisibleSelectionPlacement(bounds, lineRects);
+export function useSourceSelectionMenu() {
+  const gt = useGT();
+  return (
+    event: React.MouseEvent<HTMLDivElement>,
+    range: FileLineSelectionRange,
+    copy: string | undefined,
+    quote: () => void,
+    comment?: () => void,
+  ) => {
+    const row = event.nativeEvent
+      .composedPath()
+      .find(
+        (node) => isElementOfAnyWindow(node) && node.matches("[data-line],[data-column-number]"),
+      );
+    if (!row || !isElementOfAnyWindow(row)) return;
+    const line = Number(row.getAttribute("data-line") ?? row.getAttribute("data-column-number"));
+    if (line < range.startLine || line > range.endLine) return;
+    const api = readLocalApi();
+    if (!api) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const surface = event.currentTarget;
+    const position = { x: event.clientX, y: event.clientY };
+    const source = contextMenuSourceOf(event);
+    void settlePromise(async () => {
+      const action = await api.contextMenu.show(
+        [
+          {
+            id: "quote",
+            label: gt({ context: "verb, quotes selected code into the prompt" })`Quote`,
+          },
+          ...(comment
+            ? [
+                {
+                  id: "comment",
+                  label: gt({ context: "verb, adds a comment on selected code" })`Comment`,
+                },
+              ]
+            : []),
+          { id: "copy", label: gt`Copy` },
+        ],
+        position,
+        source,
+      );
+      if (!surface.isConnected) return;
+      if (action === "comment") comment?.();
+      if (action === "quote") quote();
+      if (action === "copy" && copy) await writeTextToClipboard(copy);
+    });
+  };
 }
 
 interface ActiveFileSelection<Range> {
@@ -122,19 +144,13 @@ interface ActiveFileSelection<Range> {
 
 export function FileSelectionToolbar<Range = FileLineSelectionRange>({
   container,
-  disabled = false,
   resetKey,
-  watchKeyboard = false,
-  toolbarElementRef,
   resolveSelection,
   onQuote,
   onComment,
 }: {
   readonly container: HTMLElement | null;
-  readonly disabled?: boolean;
   readonly resetKey?: string | number;
-  readonly watchKeyboard?: boolean;
-  readonly toolbarElementRef?: RefObject<HTMLDivElement | null>;
   readonly resolveSelection: () => ResolvedFileSelection<Range> | null;
   readonly onQuote: (range: Range) => void;
   readonly onComment?: (range: Range) => void;
@@ -180,8 +196,7 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
 
   const isStale =
     activeSelection !== null &&
-    (disabled ||
-      container === null ||
+    (container === null ||
       activeSelection.container !== container ||
       activeSelection.resetKey !== resetKey);
   if (isStale) {
@@ -200,7 +215,7 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- observes pointer, scroll, keyboard, and selection events on the file surface DOM
   useEffect(() => {
-    if (!container || disabled) return;
+    if (!container) return;
     const clear = () => setActiveSelection(null);
     const update = () => {
       // Find lives in the editor's shadow root, or beside the file in read-only previews.
@@ -225,43 +240,19 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
     });
     actionsRef.current = actions;
 
-    // Pierre's editable surface handles Shift+Arrow, Select All, and Escape internally without firing selectionchange.
-    const onKeySelection = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (toolbarRef.current?.contains(event.target as Node)) return;
-      if (event.key === "Escape") {
-        actions.cancel();
-        clear();
-        return;
-      }
-      actions.selectionChanged();
-    };
-    if (watchKeyboard) {
-      container.addEventListener("keydown", onKeySelection);
-      container.addEventListener("keyup", onKeySelection);
-    }
     view.document.addEventListener("keydown", onShortcut, true);
     return () => {
       view.document.removeEventListener("keydown", onShortcut, true);
-      if (watchKeyboard) {
-        container.removeEventListener("keydown", onKeySelection);
-        container.removeEventListener("keyup", onKeySelection);
-      }
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [container, disabled, resetKey, view, watchKeyboard]);
+  }, [container, resetKey, view]);
 
-  if (!selection || disabled) return null;
+  if (!selection) return null;
 
   const dismiss = () => {
     actionsRef.current?.cancel();
     setActiveSelection(null);
-  };
-
-  const setToolbarRef = (node: HTMLDivElement | null) => {
-    toolbarRef.current = node;
-    if (toolbarElementRef) toolbarElementRef.current = node;
   };
 
   const applySelection = (action: (range: Range) => void) => {
@@ -274,7 +265,7 @@ export function FileSelectionToolbar<Range = FileLineSelectionRange>({
 
   return createPortal(
     <div
-      ref={setToolbarRef}
+      ref={toolbarRef}
       role="toolbar"
       aria-label={gt`Selection actions`}
       data-file-selection-toolbar=""

@@ -1,6 +1,7 @@
+import { RecordLineJump } from "./fileNavigation";
 import { getFiletypeFromFileName } from "@pierre/diffs";
 import { useGT } from "gt-react";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useContext, useEffect, useRef, useState } from "react";
 import { Input } from "~/components/ui/input";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -213,7 +214,9 @@ export function SourceTools({
     };
   }, [container, folding, changes, theme]);
 
+  const recordJump = useContext(RecordLineJump);
   const navigate = (line?: number) => {
+    if (line !== undefined) recordJump?.(line);
     setJump(null);
     if (line !== undefined && container) folding.scrollTo?.(line, container);
     if (focusEditor) focusEditor(line);

@@ -1,3 +1,6 @@
+import { FileNavigation, FileNavigationContext } from "./files/fileNavigation";
+import { canSplitFile, type FileDropTarget, type FileGroups } from "./files/FileEditorGroups";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { PageFindContext, SubagentFilterContext, type PageFindControl } from "./panelSearch";
 import { InputGroup, InputGroupInput } from "./ui/input-group";
@@ -89,7 +92,7 @@ import {
   type FileExplorerControl,
 } from "./files/filePanelLayout";
 import { isPreviewFileSurface, rightPanelGroup, type RightPanelSurface } from "~/rightPanelStore";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
 import {
@@ -965,6 +968,7 @@ function tabSortingStrategy(selectionStart: number, selectionLength: number): So
 }
 
 function SortableTabList(props: {
+  drop?: RefObject<FileDropTarget | null> | undefined;
   surfaces: readonly RightPanelSurface[];
   selectedIds: readonly string[];
   onClearSelection: () => void;
@@ -972,11 +976,13 @@ function SortableTabList(props: {
   children: ReactNode;
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const stopTracking = useRef<(() => void) | undefined>(undefined);
   const mounted = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the document-level pointer sensor can finish after this list unmounts
   useLayoutEffect(() => {
     mounted.current = true;
     return () => {
+      stopTracking.current?.();
       mounted.current = false;
     };
   }, []);
@@ -987,6 +993,11 @@ function SortableTabList(props: {
     selectedIds.length,
   );
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    if (stopTracking.current) {
+      const dropped = props.drop?.current?.finish();
+      stopTracking.current();
+      if (dropped) return;
+    }
     if (!mounted.current || !over) return;
     const activeId = String(active.id);
     const targetId = String(over.id);
@@ -998,7 +1009,21 @@ function SortableTabList(props: {
       sensors={sensors}
       collisionDetection={closestCenter}
       modifiers={TAB_DRAG_MODIFIERS}
-      onDragStart={({ active }) => {
+      onDragCancel={() => stopTracking.current?.()}
+      onDragStart={({ active, activatorEvent }) => {
+        const tab = props.surfaces.find((item) => item.id === active.id);
+        const drop = props.drop?.current;
+        const doc = (activatorEvent.target as Element | null)?.ownerDocument;
+        if (drop && canSplitFile(tab) && doc) {
+          drop.begin(tab.relativePath);
+          const track = (event: PointerEvent) => drop.move(event.clientX, event.clientY);
+          doc.addEventListener("pointermove", track, true);
+          stopTracking.current = () => {
+            stopTracking.current = undefined;
+            doc.removeEventListener("pointermove", track, true);
+            drop.finish(true);
+          };
+        }
         if (mounted.current && !selectedIds.includes(String(active.id))) props.onClearSelection();
       }}
       onDragEnd={handleDragEnd}
@@ -1041,6 +1066,7 @@ function RightPanelTab(
     surface: RightPanelSurface;
     dragDisabled: boolean;
     active: boolean;
+    inactiveGroup?: boolean;
     selected: boolean;
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
@@ -1252,6 +1278,9 @@ function RightPanelTab(
         props.active
           ? "bg-primary/[0.065] font-medium text-foreground after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0 after:z-1 after:h-0.5 after:rounded-full after:bg-primary"
           : INACTIVE_TAB_CLASS,
+        props.inactiveGroup &&
+          props.active &&
+          "bg-muted/60 text-foreground/80 after:bg-foreground/25",
         props.selected &&
           "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",
         props.selected &&
@@ -1276,8 +1305,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const messages = useMessages();
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const scope = JSON.stringify([props.environmentId, props.workspaceRoot, props.selectionScope]);
-  const [files, setFiles] = useState({ scope, ...initialFilePanelState });
-  if (scope !== files.scope) setFiles({ scope, ...initialFilePanelState });
+  const [files, setFiles] = useState(() => ({
+    scope,
+    navigation: new FileNavigation(),
+    ...initialFilePanelState,
+  }));
+  if (scope !== files.scope)
+    setFiles({ scope, navigation: new FileNavigation(), ...initialFilePanelState });
   const updateFiles = (patch: Partial<FilePanelState>) =>
     setFiles((current) => (current.scope === scope ? { ...current, ...patch } : current));
   const bar = useRef<HTMLDivElement>(null);
@@ -1343,6 +1377,44 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     (surface) =>
       surface.kind !== "files" && surface.kind !== "diff" && panelGroup(surface) === activeGroup,
   );
+  const drop = useRef<FileDropTarget | null>(null);
+  const secondaryList = useRef<HTMLDivElement>(null);
+  const split = files.split;
+  const secondary = split ? props.surfaces.find((tab) => tab.id === split.secondary) : undefined;
+  const secondaryActive = secondary !== undefined && focusedSurface?.id === secondary.id;
+  const primary = split
+    ? !secondaryActive && canSplitFile(focusedSurface)
+      ? focusedSurface
+      : props.surfaces.find((tab) => tab.id === split.primary)
+    : undefined;
+  const divided =
+    split &&
+    !files.comparison &&
+    canSplitFile(focusedSurface) &&
+    canSplitFile(primary) &&
+    canSplitFile(secondary);
+  if (split && (!primary || !secondary || (primary.id !== split.primary && !secondaryActive))) {
+    updateFiles({ split: primary && secondary ? { ...split, primary: primary.id } : null });
+  }
+  const mainTabs =
+    divided && secondary?.id !== primary?.id
+      ? visibleTabs.filter((tab) => tab.id !== secondary?.id)
+      : visibleTabs;
+  const arrange: FileGroups["arrange"] = (path, zone) => {
+    if (!canSplitFile(focusedSurface)) return;
+    const id = "file:" + path;
+    if (zone === "center") {
+      if (split?.secondary === id) updateFiles({ split: null });
+      return;
+    }
+    const base = [primary, focusedSurface, ...visibleTabs].find(
+      (tab) => tab && canSplitFile(tab) && tab.id !== id,
+    );
+    updateFiles({
+      comparison: null,
+      split: { edge: zone, primary: base?.id ?? focusedSurface.id, secondary: id },
+    });
+  };
   const agentTabs = props.surfaces.filter(
     (surface) =>
       surface.kind === "preview" &&
@@ -1456,8 +1528,17 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     : [];
   const selectedIds = selectedSurfaces.map((surface) => surface.id);
   const clearSelection = useStableCallback(() => setSelection(null));
+  const mirrorId = divided && secondary.id === primary.id ? secondary.id : null;
+  const onCloseTab = useStableCallback((surface: RightPanelSurface) => {
+    if (surface.id === mirrorId) updateFiles({ split: null });
+    else props.onCloseSurface(surface);
+  });
   useImperativeHandle(ref, () => ({
     closeSelectedTabs: () => {
+      if (!hasSelection && mirrorId) {
+        updateFiles({ split: null });
+        return true;
+      }
       if (!hasSelection) return false;
       props.onCloseSelectedSurfaces(selectedSurfaces);
       return true;
@@ -1813,7 +1894,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         break;
       }
       case "close":
-        props.onCloseSurface(surface);
+        onCloseTab(surface);
         break;
       case "close-selected":
         props.onCloseSelectedSurfaces(selectedSurfaces);
@@ -1835,7 +1916,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (event.button !== 1) return;
     event.preventDefault();
     event.stopPropagation();
-    props.onCloseSurface(surface);
+    onCloseTab(surface);
   };
   const onActivateTab = useStableCallback(
     (surface: RightPanelSurface, extendSelection: boolean) => {
@@ -1857,7 +1938,91 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       props.onActivate(surface);
     },
   );
-  const onCloseTab = useStableCallback(props.onCloseSurface);
+  const handleFileKey = useEffectEvent((event: KeyboardEvent) => {
+    const panel = bar.current?.closest("[data-preview-panel-mode]");
+    if (
+      !panel ||
+      !event.composedPath().includes(panel) ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229 ||
+      event.altKey
+    )
+      return false;
+    const mac = isMacPlatform(view.navigator.platform);
+    const mod = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    const tab = event.ctrlKey && !event.metaKey && event.key === "Tab";
+    const page =
+      event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      (event.key === "PageUp" || event.key === "PageDown");
+    const bracket =
+      mod && event.shiftKey && (event.code === "BracketLeft" || event.code === "BracketRight");
+    const focusGroup = (side: boolean) => {
+      const group = panel.querySelector<HTMLElement>(
+        side ? '[data-file-group="secondary"]' : '[data-file-group="primary"]',
+      );
+      const content = group?.querySelector<HTMLElement>(
+        "[data-file-content-focus], .file-preview-virtualizer",
+      );
+      (content ?? group?.querySelector<HTMLElement>("[data-file-text-host]"))?.focus({
+        preventScroll: true,
+      });
+    };
+    if (tab || page || bracket) {
+      if (visibleTabs.length < 2) return false;
+      const previous = tab
+        ? event.shiftKey
+        : event.key === "PageUp" || event.code === "BracketLeft";
+      const index = visibleTabs.findIndex((surface) => surface.id === props.activeSurfaceId);
+      const target =
+        visibleTabs[(index + (previous ? -1 : 1) + visibleTabs.length) % visibleTabs.length];
+      if (!target) return false;
+      panel
+        .querySelector<HTMLElement>(
+          divided && target.id === secondary.id
+            ? '[data-file-group="secondary"] [data-file-text-host]'
+            : '[data-file-group="primary"] [data-file-text-host]',
+        )
+        ?.focus({ preventScroll: true });
+      onActivateTab(target, false);
+    } else if (
+      mod &&
+      !event.shiftKey &&
+      event.code === "Backslash" &&
+      canSplitFile(focusedSurface)
+    ) {
+      if (!event.repeat)
+        updateFiles({
+          split: { edge: "right", primary: focusedSurface.id, secondary: focusedSurface.id },
+        });
+    } else if (
+      mod &&
+      !event.shiftKey &&
+      divided &&
+      (event.code === "Digit1" || event.code === "Digit2")
+    ) {
+      const reversed = split.edge === "left" || split.edge === "top";
+      const second = (event.code === "Digit2") !== reversed;
+      const tab = second ? secondary : primary;
+      if (tab) onActivateTab(tab, false);
+      focusGroup(second);
+    } else if (mod && event.shiftKey && event.code === "KeyE" && explorer) {
+      if (!explorer.visible) explorer.toggle();
+      updateFiles({ focusTree: files.focusTree + 1 });
+    } else if (mod && !event.shiftKey && event.code === "KeyB" && explorer) {
+      if (!event.repeat) explorer.toggle();
+    } else return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- file shortcuts precede thread switching only while focus is inside this window's file panel
+  useEffect(() => {
+    if (!filePanelActive || props.open === false) return;
+    return registerCommands({}, { view, capture: true, onKeyDown: handleFileKey });
+  }, [view, filePanelActive, props.open]);
   const onKeepFileTab = useStableCallback((relativePath: string) => {
     props.onKeepFile?.(relativePath);
   });
@@ -2066,6 +2231,88 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         </MenuPopup>
       </Menu>
     ) : null;
+  const renderTabs = (tabs: readonly RightPanelSurface[], side: boolean) => (
+    <SortableTabList
+      key={props.selectionScope}
+      surfaces={tabs}
+      drop={filePanelActive ? drop : undefined}
+      selectedIds={selectedIds}
+      onClearSelection={clearSelection}
+      onMove={props.onMoveSurfaces}
+    >
+      {tabs.map((surface) => {
+        const previewTabId = previewTabIdOf(surface, props.previewSessions);
+        const favicon = previewFaviconOf(surface, props.previewSessions, props.desktopByTabId);
+        return (
+          <RightPanelTab
+            key={surface.id}
+            surface={surface}
+            dragDisabled={!props.onMoveSurfaces}
+            inactiveGroup={!!divided && side !== secondaryActive}
+            active={
+              surface.id === (side ? secondary?.id : divided ? primary?.id : props.activeSurfaceId)
+            }
+            selected={selectedIds.includes(surface.id)}
+            tabListRef={side ? secondaryList : tabListRef}
+            pending={props.pendingSurfaceIds.has(surface.id)}
+            agentBrowser={agentTabs.includes(surface)}
+            badge={
+              surface.kind === "file" && changes && cwd
+                ? fileTabBadge(surface.relativePath, cwd, changes)
+                : undefined
+            }
+            title={surfaceTitle(surface, props.previewSessions, props.terminalLabelsById, messages)}
+            audio={tabAudioState(
+              previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
+            )}
+            audioRuntimeTabId={
+              previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
+            }
+            previewUrl={favicon.url}
+            previewCapturedUrl={favicon.capturedUrl}
+            theme={resolvedTheme}
+            environmentId={props.environmentId}
+            pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
+            subagentsStatus={props.subagentsStatus}
+            ownsDesktopTitleBar={ownsDesktopTitleBar}
+            onActivate={onActivateTab}
+            onKeepFile={onKeepFileTab}
+            onClose={onCloseTab}
+            onAuxClick={onTabAuxClick}
+            onContextMenu={onTabContextMenu}
+          />
+        );
+      })}
+    </SortableTabList>
+  );
+  const groupsLayout: FileGroups = {
+    drop,
+    arrange,
+    split: divided
+      ? {
+          edge: split.edge,
+          primary,
+          secondary,
+          secondaryActive,
+          primaryPending: props.pendingSurfaceIds.has(primary.id),
+          secondaryPending: props.pendingSurfaceIds.has(secondary.id),
+          activate: (side) => {
+            const tab = side ? secondary : primary;
+            if (tab.id !== focusedSurface?.id) props.onActivate(tab);
+          },
+          secondaryTabs: (
+            <div className={PANEL_TAB_ROW_CLASS} data-panel-tab-row>
+              <div
+                ref={secondaryList}
+                className="flex h-full min-w-0 overflow-x-auto [scrollbar-width:none]"
+              >
+                {renderTabs([secondary], true)}
+              </div>
+            </div>
+          ),
+        }
+      : null,
+  };
   const tabStrip = (
     <div ref={attachTabStrip} className="flex h-full min-w-0 flex-initial items-center gap-1">
       <ScrollArea
@@ -2088,63 +2335,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             "flex h-full w-full items-center in-data-dragging-selection:overflow-x-clip",
           )}
         >
-          <SortableTabList
-            key={props.selectionScope}
-            surfaces={visibleTabs}
-            selectedIds={selectedIds}
-            onClearSelection={clearSelection}
-            onMove={props.onMoveSurfaces}
-          >
-            {visibleTabs.map((surface) => {
-              const previewTabId = previewTabIdOf(surface, props.previewSessions);
-              const favicon = previewFaviconOf(
-                surface,
-                props.previewSessions,
-                props.desktopByTabId,
-              );
-              return (
-                <RightPanelTab
-                  key={surface.id}
-                  surface={surface}
-                  dragDisabled={!props.onMoveSurfaces}
-                  active={surface.id === props.activeSurfaceId}
-                  selected={selectedIds.includes(surface.id)}
-                  tabListRef={tabListRef}
-                  pending={props.pendingSurfaceIds.has(surface.id)}
-                  agentBrowser={agentTabs.includes(surface)}
-                  badge={
-                    surface.kind === "file" && changes && cwd
-                      ? fileTabBadge(surface.relativePath, cwd, changes)
-                      : undefined
-                  }
-                  title={surfaceTitle(
-                    surface,
-                    props.previewSessions,
-                    props.terminalLabelsById,
-                    messages,
-                  )}
-                  audio={tabAudioState(
-                    previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
-                  )}
-                  audioRuntimeTabId={
-                    previewTabId ? (props.previewRuntimeTabId?.(previewTabId) ?? null) : null
-                  }
-                  previewUrl={favicon.url}
-                  previewCapturedUrl={favicon.capturedUrl}
-                  theme={resolvedTheme}
-                  environmentId={props.environmentId}
-                  pullRequestStatusSeed={props.pullRequestStatusSeeds?.[surface.id]}
-                  subagentsStatus={props.subagentsStatus}
-                  ownsDesktopTitleBar={ownsDesktopTitleBar}
-                  onActivate={onActivateTab}
-                  onKeepFile={onKeepFileTab}
-                  onClose={onCloseTab}
-                  onAuxClick={onTabAuxClick}
-                  onContextMenu={onTabContextMenu}
-                />
-              );
-            })}
-          </SortableTabList>
+          {renderTabs(mainTabs, false)}
         </div>
       </ScrollArea>
       {tabScrollState.hasOverflow ? (
@@ -2396,6 +2587,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               filePanelActive
                 ? {
                     tabs: tabRow,
+                    groups: groupsLayout,
                     directory: props.surfaces.find((surface) => surface.kind === "files"),
                     explorerRef: setExplorer,
                     state: files,
@@ -2409,7 +2601,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               <SubagentFilterContext
                 value={agentsActive && agentSearch.open ? agentSearch.query : ""}
               >
-                {props.children}
+                <FileNavigationContext value={files.navigation}>
+                  {props.children}
+                </FileNavigationContext>
               </SubagentFilterContext>
             </PageFindContext>
           </FilePanelLayoutContext>

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { render } from "../../../test/render";
@@ -176,7 +176,7 @@ describe("ReadOnlySourcePreview", () => {
     expect(copiedText(rows()[0]!)).toBeNull();
   });
 
-  it("shows a floating Quote button for highlighted lines and emits the exact line range", async () => {
+  it("quotes highlighted lines only on request and emits the exact line range", async () => {
     const source = "line 1\nline 2\nline 3\nline 4\n";
     const onQuoteSelection = vi.fn();
     await getSyntaxHighlighterPromise("text");
@@ -207,15 +207,11 @@ describe("ReadOnlySourcePreview", () => {
     );
     window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
 
-    const quoteButton = await vi.waitFor(() => {
-      const button = document.querySelector<HTMLButtonElement>(
-        '[data-file-selection-toolbar] button[aria-label="Quote selection in composer"]',
-      );
-      expect(button).not.toBeNull();
-      return button!;
-    });
-
-    await userEvent.click(quoteButton);
+    expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
+    rows()[1]!.dispatchEvent(
+      new MouseEvent("contextmenu", { button: 2, bubbles: true, composed: true, cancelable: true }),
+    );
+    await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
     expect(onQuoteSelection).toHaveBeenCalledWith({
       startLine: 2,
       endLine: 4,
@@ -285,14 +281,11 @@ describe("ReadOnlySourcePreview", () => {
     );
     popoutWin.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, button: 0 }));
 
-    const quoteButton = await vi.waitFor(() => {
-      const button = popoutDoc.querySelector<HTMLButtonElement>(
-        '[data-file-selection-toolbar] button[aria-label="Quote selection in composer"]',
-      );
-      expect(button).not.toBeNull();
-      return button!;
-    });
-    quoteButton.click();
+    expect(popoutDoc.querySelector("[data-file-selection-toolbar]")).toBeNull();
+    rows()[1]!.dispatchEvent(
+      new MouseEvent("contextmenu", { button: 2, bubbles: true, composed: true, cancelable: true }),
+    );
+    await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
     expect(onQuoteSelection).toHaveBeenCalledWith({
       startLine: 2,
       endLine: 4,

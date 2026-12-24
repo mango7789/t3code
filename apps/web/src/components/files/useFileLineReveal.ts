@@ -46,6 +46,73 @@ function updateFileLinkReveal(fileContainer: HTMLElement, line: number | null): 
     ?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
 }
 
+function registerTextMatches(
+  row: HTMLElement,
+  hits: readonly { start: number; end: number }[],
+  highlight: Highlight,
+  registered: [Highlight, StaticRange][],
+) {
+  const view = row.ownerDocument.defaultView!;
+  // Highlight individual text runs so a match can cross syntax tokens without changing the editor DOM.
+  const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+  let offset = 0;
+  let index = 0;
+  for (let node = walker.nextNode(); node && index < hits.length; node = walker.nextNode()) {
+    const end = offset + (node.nodeValue?.length ?? 0);
+    while (index < hits.length) {
+      const hit = hits[index]!;
+      if (hit.start >= end) break;
+      const startOffset = Math.max(0, hit.start - offset);
+      const endOffset = Math.min(end, hit.end) - offset;
+      if (endOffset > startOffset) {
+        const range = new view.StaticRange({
+          startContainer: node,
+          startOffset,
+          endContainer: node,
+          endOffset,
+        });
+        highlight.add(range);
+        registered.push([highlight, range]);
+      }
+      if (hit.end > end) break;
+      index++;
+    }
+    offset = end;
+  }
+}
+
+export class WordHighlights {
+  #registered: [Highlight, StaticRange][] = [];
+  #word = "";
+
+  clear() {
+    for (const [highlight, range] of this.#registered) highlight.delete(range);
+    this.#registered.length = 0;
+    this.#word = "";
+  }
+
+  update(root: ShadowRoot | null | undefined, text = "", redraw = false) {
+    const word = text.length <= 256 && /^[\p{L}\p{N}\p{M}_$]+$/u.test(text) ? text : "";
+    if (!redraw && word === this.#word) return;
+    this.clear();
+    const view = root?.ownerDocument.defaultView;
+    if (!root || !word || !view?.CSS.highlights || !view.Highlight) return;
+    this.#word = word;
+    const key = "t3-selected-word";
+    const highlight = view.CSS.highlights.get(key) ?? new view.Highlight();
+    if (!view.CSS.highlights.has(key)) view.CSS.highlights.set(key, highlight);
+    for (const row of root.querySelectorAll<HTMLElement>("[data-line]")) {
+      const line = row.textContent;
+      if (!line?.includes(word)) continue;
+      const hits = [];
+      for (const match of line.matchAll(/[\p{L}\p{N}\p{M}_$]+/gu)) {
+        if (match[0] === word) hits.push({ start: match.index, end: match.index + word.length });
+      }
+      registerTextMatches(row, hits, highlight, this.#registered);
+    }
+  }
+}
+
 function highlightResults(
   container: HTMLElement,
   matches: readonly ProjectContentMatch[],
@@ -65,36 +132,7 @@ function highlightResults(
       highlight.priority = 1;
       view.CSS.highlights.set(key, highlight);
     }
-    // Highlight individual text runs so a match can cross syntax tokens without changing the editor DOM.
-    const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-    let offset = 0;
-    let index = 0;
-    for (
-      let node = walker.nextNode();
-      node && index < match.matchRanges.length;
-      node = walker.nextNode()
-    ) {
-      const end = offset + (node.nodeValue?.length ?? 0);
-      while (index < match.matchRanges.length) {
-        const hit = match.matchRanges[index]!;
-        if (hit.start >= end) break;
-        const startOffset = Math.max(0, hit.start - offset);
-        const endOffset = Math.min(end, hit.end) - offset;
-        if (endOffset > startOffset) {
-          const range = new view.StaticRange({
-            startContainer: node,
-            startOffset,
-            endContainer: node,
-            endOffset,
-          });
-          highlight.add(range);
-          registered.push([highlight, range]);
-        }
-        if (hit.end > end) break;
-        index++;
-      }
-      offset = end;
-    }
+    registerTextMatches(row, match.matchRanges, highlight, registered);
   }
   return () => {
     for (const [highlight, range] of registered) highlight.delete(range);

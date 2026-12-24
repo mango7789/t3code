@@ -68,13 +68,14 @@ export function editorCursorCSS(style: ClientSettings["codeCursorStyle"]) {
 }
 
 // Each move replaces the caret node. Only animate single-caret moves in the focused overlay.
-export function observeCursorMotion(surface: HTMLElement | null) {
+export function observeCursorMotion(surface: HTMLElement | null, onSelectionChange: () => void) {
   const root = surface?.querySelector("diffs-container")?.shadowRoot;
   const overlay = root?.querySelector("[data-editor-overlay]");
   const view = surface?.ownerDocument.defaultView;
   if (!overlay || !view) return;
   const reduced = view.matchMedia("(prefers-reduced-motion: reduce)");
   const observer = new view.MutationObserver((changes) => {
+    onSelectionChange();
     if (reduced.matches || !overlay.matches("[data-content]:not([data-composing]):focus ~ *"))
       return;
     let previous: HTMLElement | undefined;
@@ -141,6 +142,7 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     background-origin: content-box;
   }
   [data-definition-link] { cursor: pointer; }
+  ::highlight(t3-selected-word) { background-color: light-dark(#477bd737, #80baff45); }
   ::highlight(t3-project-match) { background-color: var(--app-theme-search-match-background, #fef08a); color: var(--app-theme-search-match-foreground, #171717); }
   ::highlight(t3-project-active) { background-color: var(--app-theme-search-match-active-background, #fb923c); color: var(--app-theme-search-match-active-foreground, #171717); }
   ::highlight(t3-definition) { color: light-dark(#064ab5, #69baff); text-decoration: underline; }

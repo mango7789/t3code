@@ -299,7 +299,7 @@ describe("source file focus", () => {
       document.head.append(style);
       using _style = { [Symbol.dispose]: () => style.remove() };
       await getSyntaxHighlighterPromise("typescript");
-      const contents = "\n\n\nconst server = 1;\nconst client = 2;\n";
+      const contents = "\n\n\nconst server = 1;\nconst client = server;\nconst serverName = 2;\n";
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
       await using screen = await render(
         <div className="flex h-96 w-96 flex-col">{filePreview(relativePath)}</div>,
@@ -312,6 +312,7 @@ describe("source file focus", () => {
       };
       await vi.waitFor(() => expect(word("server")).toBeDefined());
       await userEvent.dblClick(word("server")!);
+      await vi.waitFor(() => expect(CSS.highlights.get("t3-selected-word")?.size).toBe(2));
       await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
       const input = deepActiveElement() as HTMLInputElement;
       expect(input.value).toBe("server");
@@ -1174,7 +1175,7 @@ describe("rendered Markdown relative images", () => {
 });
 
 describe("source file highlight quoting", () => {
-  it("quotes a multi-line highlighted selection into the composer and opens comment form from the floating toolbar", async () => {
+  it("quotes a multi-line highlighted selection into the composer and opens comment form from the context menu", async () => {
     using _settings = setup();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -1217,17 +1218,10 @@ describe("source file highlight quoting", () => {
     });
 
     await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{ArrowRight}{/Shift}");
-    const quoteButton = await vi.waitFor(() => {
-      const toolbar = document.querySelector("[data-file-selection-toolbar]");
-      expect(toolbar).not.toBeNull();
-      const button = toolbar!.querySelector<HTMLButtonElement>(
-        'button[aria-label="Quote selection in composer"]',
-      );
-      expect(button).not.toBeNull();
-      return button!;
-    });
+    expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
+    await userEvent.click(firstLine, { button: "right" });
+    await page.getByRole("menuitem", { name: "Quote", exact: true }).click();
 
-    await userEvent.click(quoteButton);
     await vi.waitFor(() => {
       const comments =
         useComposerDraftStore.getState().getComposerDraft(quoteThread)?.reviewComments ?? [];
@@ -1253,14 +1247,10 @@ describe("source file highlight quoting", () => {
       expect(root.querySelector("[data-caret]")).not.toBeNull();
     });
     await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
-    const commentButton = await vi.waitFor(() => {
-      const button = document.querySelector<HTMLButtonElement>(
-        '[data-file-selection-toolbar] button[aria-label="Comment on selection"]',
-      );
-      expect(button).not.toBeNull();
-      return button!;
-    });
-    await userEvent.click(commentButton);
+    expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
+    await userEvent.click(firstLine, { button: "right" });
+    await page.getByRole("menuitem", { name: "Comment", exact: true }).click();
+
     const inlineQuoteButton = await vi.waitFor(() => {
       const annotation = screen.container.querySelector("[data-diff-comment-annotation]");
       expect(annotation).not.toBeNull();
@@ -1284,7 +1274,7 @@ describe("source file highlight quoting", () => {
     });
   });
 
-  it("dismisses the floating toolbar on Escape and when the file reloads from disk", async () => {
+  it("clears the selection on Escape and when the file reloads from disk", async () => {
     using _settings = setup();
     const style = document.createElement("style");
     style.textContent = appCss;
@@ -1323,14 +1313,10 @@ describe("source file highlight quoting", () => {
     });
 
     await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
-    );
+    await vi.waitFor(() => expect(root.querySelector("[data-selection-range]")).not.toBeNull());
 
     await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
-    );
+    await vi.waitFor(() => expect(root.querySelector("[data-selection-range]")).toBeNull());
 
     await userEvent.click(firstLine);
     await vi.waitFor(() => {
@@ -1338,13 +1324,9 @@ describe("source file highlight quoting", () => {
       expect(root.querySelector("[data-caret]")).not.toBeNull();
     });
     await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowRight}{/Shift}");
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).not.toBeNull(),
-    );
+    await vi.waitFor(() => expect(root.querySelector("[data-selection-range]")).not.toBeNull());
 
     await screen.rerender(renderFile("const one = 10;\nconst two = 20;\n"));
-    await vi.waitFor(() =>
-      expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull(),
-    );
+    await vi.waitFor(() => expect(root.querySelector("[data-selection-range]")).toBeNull());
   });
 });

@@ -1,3 +1,4 @@
+import { WordHighlights } from "./useFileLineReveal";
 import { includeLanguage } from "./sourceDecorations";
 import { ReadingCaret } from "./ReadingCaret";
 import { SourceTools } from "./SourceTools";
@@ -14,13 +15,7 @@ import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
 import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
-import {
-  type FileSelectionPlacement,
-  FileSelectionToolbar,
-  type ResolvedFileSelection,
-  resolveMountedLineSelectionPlacement,
-  resolveVisibleSelectionPlacement,
-} from "./FileSelectionToolbar";
+import { useSourceSelectionMenu } from "./FileSelectionToolbar";
 import { SourceSelection } from "./sourceSelection";
 
 export interface ReadOnlySourceQuoteSelection {
@@ -80,6 +75,7 @@ export default function ReadOnlySourcePreview(props: {
   const { text, onPostRender, onQuoteSelection } = props;
   const wrapper = useRef<HTMLDivElement>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
+  const [words] = useState(() => new WordHighlights());
   const [selection] = useState(() => new SourceSelection());
   // CodeView only re-renders a reused item when its version changes; bump it as streaming or
   // refreshed files update text without remounting and losing scroll position.
@@ -101,11 +97,13 @@ export default function ReadOnlySourcePreview(props: {
     const sync = () => {
       const shadowRoot = root();
       if (shadowRoot) selection.sync(shadowRoot, text);
+      words.update(shadowRoot, selection.selectedWord());
     };
     // A drag that autoscrolls is usually released outside the preview.
     const release = () => {
       const shadowRoot = root();
       if (shadowRoot) selection.release(shadowRoot, text);
+      words.update(shadowRoot, selection.selectedWord());
     };
     // The preview's own document: a thread pop-out is another one.
     const doc = wrapper.current?.ownerDocument ?? document;
@@ -114,11 +112,12 @@ export default function ReadOnlySourcePreview(props: {
     view.addEventListener("pointerup", release, true);
     view.addEventListener("pointercancel", release, true);
     return () => {
+      words.clear();
       doc.removeEventListener("selectionchange", sync);
       view.removeEventListener("pointerup", release, true);
       view.removeEventListener("pointercancel", release, true);
     };
-  }, [selection, text]);
+  }, [selection, text, words]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =
@@ -146,6 +145,8 @@ export default function ReadOnlySourcePreview(props: {
     phase: PostRenderPhase,
   ) => {
     if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, text);
+    if (phase === "unmount") words.clear();
+    else words.update(node.shadowRoot, selection.selectedWord(), true);
     if ("file" in instance) {
       if (phase !== "unmount") renderFolds(node, instance);
       return onPostRender?.(node, instance, phase);
@@ -164,44 +165,25 @@ export default function ReadOnlySourcePreview(props: {
       },
     },
   ];
-  const resolveQuoteSelection = (): ResolvedFileSelection | null => {
-    if (!scrollContainer) return null;
-    const shadowRoot = scrollContainer.querySelector("diffs-container")?.shadowRoot;
-    if (!shadowRoot) return null;
-    const range = selection.selectedLineRange(shadowRoot, text);
-    if (!range) return null;
-    const bounds = scrollContainer.getBoundingClientRect();
-    let placement: FileSelectionPlacement | null = null;
-    const browserSelection = scrollContainer.ownerDocument.defaultView?.getSelection();
-    let composedRange: StaticRange | undefined;
-    try {
-      composedRange = browserSelection?.getComposedRanges({ shadowRoots: [shadowRoot] })[0];
-    } catch {
-      composedRange = undefined;
-    }
-    if (
-      composedRange &&
-      shadowRoot.contains(composedRange.startContainer) &&
-      shadowRoot.contains(composedRange.endContainer)
-    ) {
-      const domRange = scrollContainer.ownerDocument.createRange();
-      try {
-        domRange.setStart(composedRange.startContainer, composedRange.startOffset);
-        domRange.setEnd(composedRange.endContainer, composedRange.endOffset);
-        placement = resolveVisibleSelectionPlacement(bounds, Array.from(domRange.getClientRects()));
-      } catch {
-        placement = null;
-      }
-    }
-    const resolvedPlacement =
-      placement ?? resolveMountedLineSelectionPlacement(shadowRoot, bounds, range);
-    return resolvedPlacement ? { range, placement: resolvedPlacement } : null;
+  const openSelectionMenu = useSourceSelectionMenu();
+  const showSelectionMenu = (event: React.MouseEvent<HTMLDivElement>) => {
+    const root = scrollContainer?.querySelector("diffs-container")?.shadowRoot;
+    if (!root || !onQuoteSelection) return;
+    const range = selection.selectedLineRange(root, text);
+    if (!range) return;
+    const copy = selection.copy(root, text) ?? root.ownerDocument.getSelection()?.toString();
+    openSelectionMenu(event, range, copy, () => {
+      onQuoteSelection({ ...range, contents: text });
+      selection.clear();
+      root.ownerDocument.getSelection()?.removeAllRanges();
+    });
   };
   return (
     <div
       ref={wrapper}
       className="contents"
       aria-keyshortcuts="Space Shift+Space"
+      onContextMenuCapture={showSelectionMenu}
       onCopy={copySelection}
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {
@@ -248,18 +230,6 @@ export default function ReadOnlySourcePreview(props: {
           container={scrollContainer}
         />
       </div>
-      {onQuoteSelection ? (
-        <FileSelectionToolbar
-          container={scrollContainer}
-          resetKey={`${props.name}:${resolvedTheme}:${sourceRevision.version}`}
-          resolveSelection={resolveQuoteSelection}
-          onQuote={(range) => {
-            onQuoteSelection({ ...range, contents: text });
-            selection.clear();
-            scrollContainer?.ownerDocument.defaultView?.getSelection()?.removeAllRanges();
-          }}
-        />
-      ) : null}
     </div>
   );
 }

@@ -37,9 +37,24 @@ function symbolAt(event: MouseEvent) {
   }
 }
 
+function nativeCaret(element: HTMLElement) {
+  const root = element.querySelector("diffs-container")?.shadowRoot;
+  const selection = element.ownerDocument.getSelection();
+  if (!root || !selection?.getComposedRanges) return;
+  const point = selection.getComposedRanges({ shadowRoots: [root] })[0];
+  if (!point || !root.contains(point.startContainer)) return;
+  const row = point.startContainer.parentElement?.closest("[data-line]");
+  if (!row) return;
+  const prefix = element.ownerDocument.createRange();
+  prefix.setStart(row, 0);
+  prefix.setEnd(point.startContainer, point.startOffset);
+  return { line: Number(row.getAttribute("data-line")) - 1, character: prefix.toString().length };
+}
+
 export function bindDefinitionLinks(
   element: HTMLElement,
   navigate: (position: DefinitionPosition, signal: AbortSignal) => Promise<void>,
+  caret?: () => DefinitionPosition | undefined,
   prepare?: () => void,
 ) {
   const view = element.ownerDocument.defaultView!;
@@ -81,18 +96,35 @@ export function bindDefinitionLinks(
     event.stopPropagation();
     if (event.type !== "click") return;
     clear();
-    onIntent = undefined;
-    pending?.abort();
-    pending = new AbortController();
     const { row, range } = symbol;
     const prefix = row.ownerDocument.createRange();
     prefix.setStart(row, 0);
     prefix.setEnd(range.startContainer, range.startOffset);
-    void navigate(
-      { line: Number(row.getAttribute("data-line")) - 1, character: prefix.toString().length },
-      pending.signal,
-    );
+    jump({ line: Number(row.getAttribute("data-line")) - 1, character: prefix.toString().length });
   };
+  const jump = (position: DefinitionPosition) => {
+    onIntent = undefined;
+    pending?.abort();
+    pending = new AbortController();
+    void navigate(position, pending.signal);
+  };
+  const keydown = (event: KeyboardEvent) => {
+    if (
+      event.key !== "F12" ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.metaKey
+    )
+      return;
+    const position = caret?.() ?? nativeCaret(element);
+    if (!position) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) jump(position);
+  };
+  element.addEventListener("keydown", keydown, true);
   element.addEventListener("mousemove", hover);
   element.addEventListener("mouseleave", clear);
   element.addEventListener("pointerdown", follow, true);
@@ -102,6 +134,7 @@ export function bindDefinitionLinks(
   return () => {
     pending?.abort();
     clear();
+    element.removeEventListener("keydown", keydown, true);
     element.removeEventListener("mousemove", hover);
     element.removeEventListener("mouseleave", clear);
     element.removeEventListener("pointerdown", follow, true);
