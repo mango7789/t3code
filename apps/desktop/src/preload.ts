@@ -305,6 +305,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   startFileDrag: (input) => ipcRenderer.invoke(IpcChannels.START_FILE_DRAG_CHANNEL, input),
   openExternal: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_EXTERNAL_CHANNEL, url),
   ...(clientPlatform === "darwin" && {
+    openInChrome: (url: string) => ipcRenderer.invoke(IpcChannels.OPEN_IN_CHROME_CHANNEL, url),
     previewLegacyOffice: (input) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_LEGACY_OFFICE_CHANNEL, input),
   }),

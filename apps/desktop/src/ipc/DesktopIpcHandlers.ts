@@ -56,6 +56,7 @@ import {
   getPrimaryPasteEnabled,
   getWindowFullscreenState,
   openExternal,
+  openInChrome,
   readLinkMetadata,
   readMedia,
   writeClipboardPng,
@@ -178,6 +179,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setTheme);
   yield* ipc.handle(showContextMenu);
   yield* ipc.handle(openExternal);
+  yield* ipc.handle(openInChrome);
   yield* ipc.handle(previewLegacyOffice);
   yield* ipc.handle(readLinkMetadata);
   yield* ipc.handle(readMedia);

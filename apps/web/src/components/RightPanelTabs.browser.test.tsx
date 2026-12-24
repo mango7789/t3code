@@ -7,7 +7,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import type { RightPanelSurface } from "~/rightPanelStore";
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 import { RightPanelTabs, type RightPanelTabsProps } from "./RightPanelTabs";
 import { subscribePreviewAction } from "./preview/previewActionBus";
 
@@ -228,6 +228,41 @@ describe("add surface launcher", () => {
     });
     await expect.element(menu).not.toBeInTheDocument();
   });
+});
+
+it("opens the clicked background browser tab in Chrome without activating it", async () => {
+  const openInChrome = vi.fn(async () => true);
+  using _bridge = stubGlobal("desktopBridge", { openInChrome, onMenuAction: () => () => {} });
+  const onActivate = vi.fn();
+  const other: RightPanelSurface = { id: "browser:tab-2", kind: "preview", resourceId: "tab-2" };
+  const url = "https://example.com/path?foo=1&bar=2#section";
+  const snapshot = {
+    threadId: "thread-1",
+    tabId: "tab-1",
+    navStatus: { _tag: "Loading", url, title: "Other page" },
+    canGoBack: false,
+    canGoForward: false,
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    runtime: "server",
+    reveal: false,
+  } as const;
+  await using screen = await render(
+    panel(other, [BROWSER_SURFACE, other], {
+      onActivate,
+      previewSessions: {
+        "tab-1": snapshot,
+        "tab-2": {
+          ...snapshot,
+          tabId: "tab-2",
+          navStatus: { _tag: "Loading", url: "https://example.org/", title: "Active page" },
+        },
+      },
+    }),
+  );
+  showContextMenu.mockResolvedValueOnce("open-in-chrome");
+  await userEvent.click(screen.getByText("Other page"), { button: "right" });
+  expect(openInChrome).toHaveBeenCalledExactlyOnceWith(url);
+  expect(onActivate).not.toHaveBeenCalled();
 });
 
 describe("preview file tab context menu", () => {

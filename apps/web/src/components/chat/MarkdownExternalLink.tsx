@@ -35,7 +35,23 @@ export function ComposerLinkIcon({
   const { environmentId, projectId } = use(ComposerContextActionsContext);
   const title = useLinkTitle(url);
   return (
-    <>
+    <SharedTooltipTrigger
+      label={url.href}
+      render={
+        <a
+          href={url.href}
+          data-composer-link-widget=""
+          aria-label={compact ? undefined : url.href}
+          className="cursor-pointer text-primary hover:underline"
+          draggable={false}
+          onMouseDown={(event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            if (event.altKey) edit();
+          }}
+        />
+      }
+    >
       <LinkIcon
         origin={url.origin}
         environmentId={environmentId}
@@ -43,25 +59,8 @@ export function ComposerLinkIcon({
         draft
         titleUrl={compact ? url.href : undefined}
       />
-      {compact && (
-        <SharedTooltipTrigger
-          label={url.href}
-          render={
-            <span
-              data-composer-link-title=""
-              className="cursor-text text-primary"
-              onMouseDown={(event) => {
-                if (event.button !== 0) return;
-                event.preventDefault();
-                edit();
-              }}
-            />
-          }
-        >
-          {title}
-        </SharedTooltipTrigger>
-      )}
-    </>
+      {compact && <span data-composer-link-title="">{title}</span>}
+    </SharedTooltipTrigger>
   );
 }
 

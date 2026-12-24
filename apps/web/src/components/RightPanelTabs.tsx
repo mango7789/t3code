@@ -135,6 +135,9 @@ import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "~/workspaceTitlebar";
 import { PreviewPanelShell, type PreviewPanelMode } from "./preview/PreviewPanelShell";
 import { FaviconImage } from "./preview/PreviewFaviconIcon";
 import { previewBridge } from "./preview/previewBridge";
+import { resolveReachableExternalServerUrl } from "~/browser/browserTargetResolver";
+import { isWebUrl } from "~/browser/webUrl";
+import { toastManager } from "./ui/toast";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { preventThumbButtonFocus, takeThumbButtonNavigation } from "./preview/thumbButtons";
 import { MaterialEntryIcon } from "~/components/files/MaterialEntryIcon";
@@ -270,6 +273,7 @@ type TabContextMenuAction =
   | "copy-path"
   | "select-compare"
   | "compare"
+  | "open-in-chrome"
   | "duplicate"
   | "toggle-mute"
   | "close"
@@ -1707,7 +1711,16 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const menuPreviewTabId = previewTabIdOf(surface, props.previewSessions);
     const menuOverlay = menuPreviewTabId ? (props.desktopByTabId[menuPreviewTabId] ?? null) : null;
     const menuMuted = menuOverlay?.audioMuted ?? false;
+    const openInChrome = window.desktopBridge?.openInChrome;
+    const { url } = previewFaviconOf(surface, props.previewSessions, props.desktopByTabId);
     if (surface.kind === "preview") {
+      if (openInChrome) {
+        items.push({
+          id: "open-in-chrome",
+          label: gt`Open in Chrome`,
+          disabled: !url || !isWebUrl(url),
+        });
+      }
       items.push({
         id: "duplicate",
         label: gt`Duplicate`,
@@ -1773,6 +1786,19 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           props.onCopyFilePath(surface.relativePath);
         }
         break;
+      case "open-in-chrome": {
+        if (!openInChrome || !url || !isWebUrl(url)) break;
+        try {
+          const external = props.environmentId
+            ? resolveReachableExternalServerUrl(props.environmentId, url)
+            : url;
+          if (await openInChrome(external)) break;
+        } catch {
+          // A remote loopback may have no route from this desktop.
+        }
+        toastManager.add({ type: "error", title: gt`Unable to open in Chrome` });
+        break;
+      }
       case "duplicate":
         props.onDuplicateBrowser?.(surface);
         break;

@@ -11,6 +11,7 @@ export interface ComposerContextActions {
   retryFileUpload?: (fileId: string) => void;
   editReviewComment?: (id: string, text: string) => void;
   openMention: (path: string) => void;
+  openWebLink?: (url: string, event: globalThis.MouseEvent) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
 }
 

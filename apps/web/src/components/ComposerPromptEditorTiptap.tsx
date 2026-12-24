@@ -1076,7 +1076,7 @@ const ComposerWebLinks = Extension.create({
                           .run();
                     },
                   },
-                  className: compact ? "select-none" : "pointer-events-none select-none",
+                  className: "select-none",
                 });
                 return icon.element;
               },
@@ -1091,7 +1091,13 @@ const ComposerWebLinks = Extension.create({
               start,
               end,
               {
-                class: compact ? "hidden" : "text-primary",
+                ...(compact
+                  ? { class: "hidden" }
+                  : {
+                      nodeName: "a",
+                      href: url.href,
+                      class: "cursor-pointer text-primary hover:underline",
+                    }),
                 "data-composer-link": url.hostname,
               },
               { webLink: true },
@@ -1478,6 +1484,7 @@ function ComposerPromptEditorTiptapInner(
   const latestValueRef = useRef(value);
   // The editor config is built once, so its handlers reach the current callbacks through here.
   const lastKeydownCodeRef = useRef("");
+  const { environmentId, openWebLink } = use(ComposerContextActionsContext);
   const readCallbacks = useStableCallback(() => ({
     onChange,
     onVisibleSelectionChange,
@@ -1486,9 +1493,9 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollRelease,
     isPathQueryActive,
     importContextFragment,
+    openWebLink,
   }));
 
-  const { environmentId } = use(ComposerContextActionsContext);
   const modelKeys = useAtomValue(modelMentionKeysAtom(environmentId ?? ""));
   // Stable so a skills or models refresh does not rerun the controlled-value effect.
   const skillLabelFor = useStableCallback((name: string) => composerSkillMeta(skills, name));
@@ -1823,6 +1830,18 @@ function ComposerPromptEditorTiptapInner(
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {
+          click: (view, event) => {
+            if (event.button !== 0 || !isElementOfAnyWindow(event.target)) return false;
+            const link = event.target.closest<HTMLAnchorElement>(
+              "a[data-composer-link], a[data-composer-link-widget]",
+            );
+            if (!link) return false;
+            event.preventDefault();
+            if (!event.altKey && !event.shiftKey && view.state.selection.empty) {
+              readCallbacks().openWebLink?.(link.href, event);
+            }
+            return true;
+          },
           // Chromium shares one document undo stack across inputs, so undoing past another field's
           // edits can fire historyUndo/historyRedo on an unfocused composer.
           beforeinput: (view, event) => {

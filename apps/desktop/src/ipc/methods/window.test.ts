@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
@@ -36,6 +37,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
+  openInChrome,
   pickFolder,
   probeRemoteEditors,
   readMedia,
@@ -342,6 +344,37 @@ describe("installRelayTelemetryEnabled", () => {
     }),
   );
 });
+
+it.effect("opens a web URL in Chrome as a single argument and rejects non-web targets", () =>
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const exitCode = vi.fn<typeof spawner.exitCode>(() =>
+      Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    );
+    const open = (url: string) =>
+      openInChrome
+        .handler(url)
+        .pipe(
+          Effect.provideService(HostProcess.Platform, "darwin"),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, { ...spawner, exitCode }),
+        );
+    for (const url of [
+      "file:///tmp/document",
+      "https://user:pass@example.com",
+      "javascript:void(0)",
+      "about:blank",
+    ]) {
+      assert.isFalse(yield* open(url));
+    }
+    const url = "https://example.com/page?q=one%20two&x=3#section";
+    assert.isTrue(yield* open(url));
+    assert.strictEqual(exitCode.mock.calls.length, 1);
+    assert.deepInclude(exitCode.mock.calls[0]?.[0], {
+      command: "/usr/bin/open",
+      args: ["-b", "com.google.Chrome", url],
+    });
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 describe("readMedia", () => {
   it.effect("reads http(s) media only for the main window", () =>

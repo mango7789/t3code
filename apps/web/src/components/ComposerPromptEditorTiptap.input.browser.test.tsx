@@ -25,6 +25,7 @@ import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
+import { ComposerContextActionsContext } from "./composerContextActions";
 import { serializeEditorDoc } from "~/composer-rich-text-doc";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";
@@ -468,8 +469,23 @@ it.each([["a **bold** and *soft* word", "a bold and soft word"]])(
 it.each([true, false])(
   "shows a pasted page title without changing the outgoing text (rich=%s)",
   async (rich) => {
-    await using screen = await mountEditor("", rich);
-    const { editor } = screen;
+    const openWebLink = vi.fn();
+    await using screen = await render(
+      <ComposerContextActionsContext
+        value={{
+          environmentId: null,
+          expandImage: vi.fn(),
+          expandVideo: vi.fn(),
+          openFile: vi.fn(),
+          openMention: vi.fn(),
+          openPullRequest: vi.fn(),
+          openWebLink,
+        }}
+      >
+        {composer("", rich)}
+      </ComposerContextActionsContext>,
+    );
+    const editor = editorIn(screen.container);
     const url = "https://github.com/example/" + (rich ? "docs" : "guide");
     const title = "T3 Code · Getting started";
     const pending = Promise.withResolvers<string>();
@@ -499,11 +515,23 @@ it.each([true, false])(
     await vi.waitFor(() => expect(root.innerText).toContain(title + " 看看这个"));
     expect(root.innerText).not.toContain(url);
     expect(serializeEditorDoc(editor.state.doc).value).toBe(url + " 看看这个");
-    await userEvent.click(root.querySelector<HTMLElement>("[data-composer-link-title]")!);
+    const link = root.querySelector<HTMLElement>("[data-composer-link-title]")!;
+    await userEvent.click(link);
+    expect(openWebLink).toHaveBeenCalledExactlyOnceWith(url, expect.any(MouseEvent));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(url + " 看看这个");
+    await userEvent.keyboard("{Alt>}");
+    await userEvent.click(link);
+    await userEvent.keyboard("{/Alt}");
+    expect(openWebLink).toHaveBeenCalledTimes(1);
     expect(root.innerText).toContain(url);
     expect(
       editor.state.doc.textBetween(editor.state.selection.from, editor.state.selection.to),
     ).toBe(url);
+    await userEvent.keyboard("{ArrowRight}");
+    await userEvent.click(root.querySelector<HTMLElement>("a[data-composer-link]")!);
+    expect(openWebLink).toHaveBeenCalledTimes(2);
+    expect(openWebLink).toHaveBeenLastCalledWith(url, expect.any(MouseEvent));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(url + " 看看这个");
   },
 );
 

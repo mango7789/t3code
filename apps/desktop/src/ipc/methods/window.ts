@@ -23,6 +23,7 @@ import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isRelayTracingEnabled } from "@t3tools/shared/otelEnvironment";
 import * as FileSystem from "effect/FileSystem";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -449,6 +450,30 @@ export const openExternal = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.openExternal")(function* (url) {
     const shell = yield* ElectronShell.ElectronShell;
     return yield* shell.openExternal(url);
+  }),
+});
+
+export const openInChrome = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.OPEN_IN_CHROME_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.openInChrome")(function* (rawUrl) {
+    if ((yield* HostProcess.Platform) !== "darwin") return false;
+    const url = Option.getOrNull(ElectronShell.parseWebExternalUrl(rawUrl));
+    if (!url) return false;
+    const { username, password } = new URL(url);
+    if (username || password) return false;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const command = ChildProcess.make("/usr/bin/open", ["-b", "com.google.Chrome", url], {
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    return yield* spawner.exitCode(command).pipe(
+      Effect.map((code) => code === 0),
+      Effect.timeout("10 seconds"),
+      Effect.orElseSucceed(() => false),
+    );
   }),
 });
 

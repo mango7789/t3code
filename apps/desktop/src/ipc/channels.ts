@@ -6,6 +6,7 @@ export const PICK_THEME_FILES_CHANNEL = "desktop:pick-theme-files";
 export const SET_THEME_CHANNEL = "desktop:set-theme";
 export const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
 export const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
+export const OPEN_IN_CHROME_CHANNEL = "desktop:open-in-chrome";
 export const PREVIEW_LEGACY_OFFICE_CHANNEL = "desktop:preview-legacy-office";
 export const READ_LINK_METADATA_CHANNEL = "desktop:read-link-metadata";
 export const READ_MEDIA_CHANNEL = "desktop:read-media";
