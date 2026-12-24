@@ -510,6 +510,7 @@ export default function LargeTextViewer(props: {
           columns={meta.columns}
           header={header}
           source={!props.delimiter}
+          singleLineCells={!!props.delimiter && !props.sheet}
           wrap={wordWrap}
           revealLine={meta.complete && !active ? (props.revealLine ?? null) : null}
           revealRequestId={props.revealRequestId ?? 0}

@@ -5,10 +5,13 @@ import { ReadingCaret } from "./ReadingCaret";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
+
+const MAX_AUTO_COLUMN_WIDTH = 320;
 
 const savedRowPositions = createPositionMemory<{
   position: number | "end";
@@ -30,6 +33,7 @@ export default function VirtualTablePreview(props: {
   readonly getRowId?: (index: number) => number;
   readonly columnIndexes?: readonly number[] | undefined;
   readonly source?: boolean;
+  readonly singleLineCells?: boolean;
   readonly wrap?: boolean;
   readonly revealLine?: number | null;
   readonly revealRequestId?: number;
@@ -70,7 +74,7 @@ export default function VirtualTablePreview(props: {
   }, [remeasure, available, width, props.header]);
   const columnWidth = props.source
     ? 0
-    : Math.max(128, Math.min(320, available / Math.min(props.columns, 6)));
+    : Math.max(128, Math.min(MAX_AUTO_COLUMN_WIDTH, available / Math.min(props.columns, 6)));
   const { controls } = props;
   const order = controls?.layout.order;
   const sourceColumn = (position: number) => order?.[position] ?? position;
@@ -90,10 +94,13 @@ export default function VirtualTablePreview(props: {
     next.splice(to, 0, moved);
     controls.setLayout((current) => ({ ...current, order: next }));
   };
-  const sourceWidths = Array.from(
-    { length: props.columns },
-    (_, column) => controls?.layout.widths[column] ?? measured?.[column] ?? columnWidth,
-  );
+  const sourceWidths = Array.from({ length: props.columns }, (_, column) => {
+    const auto = measured?.[column] ?? columnWidth;
+    return (
+      controls?.layout.widths[column] ??
+      (props.singleLineCells ? Math.min(auto, MAX_AUTO_COLUMN_WIDTH) : auto)
+    );
+  });
   const pinned = controls?.pinned && available >= 180;
   if (pinned) {
     const first = sourceColumn(0);
@@ -119,7 +126,8 @@ export default function VirtualTablePreview(props: {
   const gap = pinned && firstColumn > 0 ? offsets[firstColumn]! - sizes[0]! : 0;
   const offset = (column: number) => offsets[column]!;
   const tableWidth = props.source ? "100%" : Math.max(width, offset(props.columns) + rowHeader);
-  const hasHorizontalOverflow = !props.source && offset(props.columns) + rowHeader > width;
+  const measureWrappedRows =
+    !props.source && !props.singleLineCells && offset(props.columns) + rowHeader > width;
   return (
     <div
       ref={ref}
@@ -160,7 +168,7 @@ export default function VirtualTablePreview(props: {
                   {row.map((cell, j) => (
                     <td
                       key={j}
-                      className="max-w-80 border-b px-3 py-1.5 whitespace-pre-wrap break-words tabular-nums"
+                      className={`max-w-80 border-b px-3 py-1.5 tabular-nums ${props.singleLineCells ? "whitespace-nowrap" : "whitespace-pre-wrap break-words"}`}
                     >
                       {cell}
                     </td>
@@ -292,7 +300,7 @@ export default function VirtualTablePreview(props: {
             columnsVisible={columns}
             sizes={sizes}
             sourceWidths={sourceWidths}
-            hasHorizontalOverflow={hasHorizontalOverflow}
+            measureWrappedRows={measureWrappedRows}
             rowHeader={rowHeader}
             firstColumn={firstColumn}
             viewportHeight={size.height - (props.source ? 0 : 29)}
@@ -318,6 +326,9 @@ function RowPage(
   },
 ) {
   const rows = props.getRows(props.page);
+  const cellOverflow = props.singleLineCells
+    ? "overflow-x-auto overflow-y-hidden whitespace-nowrap [&::-webkit-scrollbar]:h-1 [&:not(:hover)::-webkit-scrollbar-thumb]:bg-transparent!"
+    : "overflow-hidden whitespace-pre-wrap break-words";
   // A page stays mounted while the worker fills it, preserving the scroll position.
   const { loadPage, page } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Request this page's rows from the indexing worker when they are missing or incomplete.
@@ -334,7 +345,9 @@ function RowPage(
         const index = start + local;
         if (props.header && index === 0) return null;
         const rowId = props.getRowId?.(index) ?? index;
-        const height = props.controls?.layout.heights[rowId];
+        const height =
+          props.controls?.layout.heights[rowId] ??
+          (props.singleLineCells ? BASE_ROW_HEIGHT : undefined);
         const rowMinHeight = !props.source && row ? props.rowHeights?.get(index) : undefined;
         return (
           <div
@@ -387,14 +400,14 @@ function RowPage(
             ) : null}
             {props.columnsVisible.map((column) => (
               <div
-                key={column}
+                key={props.controls?.layout.order?.[column] ?? column}
                 data-source-cell={props.source ? "" : undefined}
                 role={props.source ? undefined : "cell"}
                 aria-colindex={props.source ? undefined : column + 1}
                 className={
                   props.source
                     ? `min-w-0 flex-1 px-3 py-1 ${props.wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre"}`
-                    : `shrink-0 overflow-hidden border-r border-border/40 px-3 py-1.5 whitespace-pre-wrap break-words tabular-nums ${props.pinned && column === 0 ? "relative z-1 bg-background font-medium shadow-sm" : ""}`
+                    : `shrink-0 border-r border-border/40 px-3 py-1.5 tabular-nums ${cellOverflow} ${props.pinned && column === 0 ? "relative z-1 bg-background font-medium shadow-sm" : ""}`
                 }
                 style={
                   props.source
@@ -468,7 +481,7 @@ const MODIFIED_SCROLL_KEYS = new Set([
 
 function ScaledRows(
   props: Omit<Parameters<typeof RowPage>[0], "page" | "rowHeights"> & {
-    hasHorizontalOverflow: boolean;
+    measureWrappedRows: boolean;
   },
 ) {
   const ref = useRef<HTMLDivElement>(null);
@@ -580,6 +593,14 @@ function ScaledRows(
     const delta =
       event.deltaY * (event.deltaMode === 1 ? 29 : event.deltaMode === 2 ? node.clientHeight : 1);
     if (!delta) return;
+    if (props.singleLineCells && event.shiftKey) {
+      const cell = isElementOfAnyWindow(event.target) && event.target.closest('[role="cell"]');
+      if (!event.deltaX && cell && cell.scrollWidth > cell.clientWidth) {
+        event.preventDefault();
+        cell.scrollLeft += delta;
+      }
+      return;
+    }
     event.preventDefault();
     pendingEnd.current = null;
     if (pendingReveal.current?.expectedTop !== undefined) pendingReveal.current = null;
@@ -605,7 +626,7 @@ function ScaledRows(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure mounted rows across all columns before paint so horizontal column virtualization keeps row heights and vertical scroll position stable.
   useLayoutEffect(() => {
     const probe = rowProbeRef.current;
-    if (!props.hasHorizontalOverflow || !probe) return;
+    if (!props.measureWrappedRows || !probe) return;
     const probeStyle = getComputedStyle(probe);
     const cacheKey = `${sizesKey}|${probeStyle.font}`;
     if (rowHeightCacheRef.current.key !== cacheKey) {
@@ -675,14 +696,14 @@ function ScaledRows(
     return undefined;
   });
   const activeRowHeights =
-    props.hasHorizontalOverflow && rowHeights.key.startsWith(`${sizesKey}|`)
+    props.measureWrappedRows && rowHeights.key.startsWith(`${sizesKey}|`)
       ? rowHeights.heights
       : undefined;
   function tailRowsReady(last: number) {
     for (let index = first; index <= last; index++) {
       if (!props.getRows(Math.floor(index / PREVIEW_PAGE_ROWS))?.[index % PREVIEW_PAGE_ROWS])
         return false;
-      if (props.hasHorizontalOverflow) {
+      if (props.measureWrappedRows) {
         const measured = rowHeightCacheRef.current.entries.get(index);
         if (!measured || (activeRowHeights?.get(index) ?? BASE_ROW_HEIGHT) !== measured.height)
           return false;
@@ -850,7 +871,7 @@ function ScaledRows(
     >
       <div className="relative" style={{ height: scrollHeight }}>
         {props.source && <ReadingCaret container={ref} plain />}
-        {!props.source ? (
+        {props.measureWrappedRows ? (
           <div
             ref={rowProbeRef}
             aria-hidden="true"
