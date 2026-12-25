@@ -1,3 +1,4 @@
+import { FileIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react";
 import { cn } from "~/lib/utils";
@@ -16,7 +17,7 @@ export interface FileSplit {
   secondary: string;
 }
 export interface FileDropTarget {
-  begin: (path: string) => void;
+  begin: (path: string, source: "tree" | "tab") => void;
   move: (x: number, y: number) => void;
   finish: (cancel?: boolean) => boolean;
 }
@@ -35,15 +36,33 @@ export interface FileGroups {
   arrange: (path: string, zone: Zone) => void;
 }
 
-function dropZone(rect: DOMRect, x: number, y: number): Zone | null {
-  if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return null;
+function dropZone(rect: DOMRect, x: number, y: number, previous: Zone | null): Zone | null {
+  if (
+    !rect.width ||
+    !rect.height ||
+    x < rect.left ||
+    x > rect.right ||
+    y < rect.top ||
+    y > rect.bottom
+  )
+    return null;
   const dx = (x - rect.left) / rect.width;
   const dy = (y - rect.top) / rect.height;
-  const near = Math.min(dx, dy, 1 - dx, 1 - dy);
-  if (near > 0.28) return "center";
-  if (near === dx) return "left";
-  if (near === 1 - dx) return "right";
-  return near === dy ? "top" : "bottom";
+  const distances = { left: dx, right: 1 - dx, top: dy, bottom: 1 - dy };
+  const closest = Math.min(dx, dy, 1 - dx, 1 - dy);
+  // Keep a small dead band around diagonal and center boundaries so a steady hand doesn't flip the split.
+  const margin = Math.min(0.04, 6 / Math.min(rect.width, rect.height));
+  if (previous && previous !== "center" && distances[previous] <= Math.min(closest, 0.25) + margin)
+    return previous;
+  if (closest > (previous === "center" ? 0.25 - margin : 0.25)) return "center";
+  if (closest === dx) return "left";
+  if (closest === 1 - dx) return "right";
+  return closest === dy ? "top" : "bottom";
+}
+
+function dropClip(zone: Zone, ratio: number) {
+  const inset = 100 - ratio;
+  return `inset(${zone === "bottom" ? inset : 0}% ${zone === "left" ? inset : 0}% ${zone === "top" ? inset : 0}% ${zone === "right" ? inset : 0}%)`;
 }
 
 export function FileEditorGroups({
@@ -60,6 +79,8 @@ export function FileEditorGroups({
   const gt = useGT();
   const host = useRef<HTMLDivElement>(null);
   const drag = useRef<{ path: string; zone: Zone | null } | null>(null);
+  const badge = useRef<HTMLDivElement>(null);
+  const [tabName, setTabName] = useState<string | null>(null);
   const [zone, setZone] = useState<Zone | null>(null);
   const [ratio, setRatio] = useState(50);
   const { split, arrange } = groups;
@@ -67,10 +88,18 @@ export function FileEditorGroups({
   const reversed = split?.edge === "left" || split?.edge === "top";
   const move = (x: number, y: number) => {
     if (!drag.current || !host.current) return;
-    const target = host.current.ownerDocument.elementFromPoint(x, y);
-    const next = target?.closest("[data-panel-tab-row]")
-      ? null
-      : dropZone(host.current.getBoundingClientRect(), x, y);
+    const rect = host.current.getBoundingClientRect();
+    const hit = dropZone(rect, x, y, drag.current.zone);
+    const next =
+      hit && !host.current.ownerDocument.elementFromPoint(x, y)?.closest("[data-panel-tab-row]")
+        ? hit
+        : null;
+    const label = badge.current;
+    if (label && next) {
+      const left = Math.max(0, Math.min(x - rect.left + 12, rect.width - label.offsetWidth - 4));
+      const top = y + 40 < rect.bottom ? y - rect.top + 12 : y - rect.top - 32;
+      label.style.transform = `translate3d(${left}px, ${top}px, 0)`;
+    }
     if (next !== drag.current.zone) {
       drag.current.zone = next;
       setZone(next);
@@ -80,13 +109,15 @@ export function FileEditorGroups({
     const item = drag.current;
     drag.current = null;
     setZone(null);
+    setTabName(null);
     if (!item?.zone || cancel) return false;
     arrange(item.path, item.zone);
     open(item.path);
     return true;
   };
   useImperativeHandle(groups.drop, () => ({
-    begin(path) {
+    begin(path, source) {
+      setTabName(source === "tab" ? (path.split(/[\\/]/).at(-1) ?? path) : null);
       drag.current = { path, zone: null };
     },
     move,
@@ -109,7 +140,16 @@ export function FileEditorGroups({
         move(event.clientX, event.clientY);
       }}
       onDragLeave={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) move(-1, -1);
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        if (
+          !event.relatedTarget &&
+          event.target !== event.currentTarget &&
+          (event.clientX || event.clientY)
+        ) {
+          move(event.clientX, event.clientY);
+          return;
+        }
+        move(-1, -1);
       }}
       onDropCapture={(event) => {
         if (!drag.current) return;
@@ -121,7 +161,7 @@ export function FileEditorGroups({
     >
       <div
         data-file-group="primary"
-        className="flex min-h-0 min-w-0 flex-1 flex-col"
+        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         onPointerDownCapture={() => split?.activate(false)}
       >
         {children}
@@ -181,16 +221,26 @@ export function FileEditorGroups({
       )}
       {zone && (
         <div
+          aria-hidden="true"
           data-file-drop={zone}
-          className={cn(
-            "pointer-events-none absolute z-40 rounded-sm border border-primary/50 bg-primary/15",
-            zone === "center" && "inset-0",
-            zone === "left" && "inset-y-0 left-0 w-1/2",
-            zone === "right" && "inset-y-0 right-0 w-1/2",
-            zone === "top" && "inset-x-0 top-0 h-1/2",
-            zone === "bottom" && "inset-x-0 bottom-0 h-1/2",
-          )}
+          className="pointer-events-none absolute inset-0 z-40 bg-primary/15 motion-safe:transition-[clip-path,opacity] motion-safe:duration-150 motion-safe:ease-out starting:opacity-0"
+          style={{ clipPath: dropClip(zone, ratio) }}
         />
+      )}
+      {tabName && (
+        <div
+          ref={badge}
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute top-0 left-0 z-50 max-w-[min(14rem,90%)] rounded-md border bg-popover px-2 py-1 text-xs text-popover-foreground shadow-md",
+            !zone && "invisible",
+          )}
+        >
+          <span className="flex items-center gap-1.5">
+            <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
+            <span className="truncate">{tabName}</span>
+          </span>
+        </div>
       )}
     </div>
   );

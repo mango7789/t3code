@@ -33,6 +33,7 @@ import {
   closestCenter,
   DndContext,
   type DragEndEvent,
+  type Modifier,
   PointerSensor,
   useSensor,
   useSensors,
@@ -287,6 +288,14 @@ type TabContextMenuAction =
 
 const TAB_SCROLL_EDGE_TOLERANCE = 1;
 const TAB_DRAG_MODIFIERS = [restrictToHorizontalAxis, restrictToFirstScrollableAncestor];
+const keepTabInStrip: Modifier = ({ activatorEvent, transform, activeNodeRect }) => {
+  if (activeNodeRect && activatorEvent && "clientY" in activatorEvent) {
+    const y = Number(activatorEvent.clientY) + transform.y;
+    if (y < activeNodeRect.top || y > activeNodeRect.bottom) return { ...transform, x: 0, y: 0 };
+  }
+  return transform;
+};
+const FILE_TAB_DRAG_MODIFIERS = [keepTabInStrip, ...TAB_DRAG_MODIFIERS];
 
 function tabScrollViewport(root: HTMLDivElement | null): HTMLDivElement | null {
   return root?.querySelector<HTMLDivElement>('[data-slot="scroll-area-viewport"]') ?? null;
@@ -1008,19 +1017,21 @@ function SortableTabList(props: {
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
-      modifiers={TAB_DRAG_MODIFIERS}
+      modifiers={props.drop ? FILE_TAB_DRAG_MODIFIERS : TAB_DRAG_MODIFIERS}
       onDragCancel={() => stopTracking.current?.()}
       onDragStart={({ active, activatorEvent }) => {
         const tab = props.surfaces.find((item) => item.id === active.id);
         const drop = props.drop?.current;
         const doc = (activatorEvent.target as Element | null)?.ownerDocument;
         if (drop && canSplitFile(tab) && doc) {
-          drop.begin(tab.relativePath);
+          drop.begin(tab.relativePath, "tab");
           const track = (event: PointerEvent) => drop.move(event.clientX, event.clientY);
           doc.addEventListener("pointermove", track, true);
+          doc.addEventListener("pointerup", track, true);
           stopTracking.current = () => {
             stopTracking.current = undefined;
             doc.removeEventListener("pointermove", track, true);
+            doc.removeEventListener("pointerup", track, true);
             drop.finish(true);
           };
         }

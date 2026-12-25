@@ -875,7 +875,7 @@ export default function FileBrowserPanel({
           );
         const path = row?.getAttribute("data-item-path");
         if (path && entriesRef.current.get(path)?.kind === "file") {
-          layout?.groups.drop.current?.begin(comparisonPath(panelPath(path)));
+          layout?.groups.drop.current?.begin(comparisonPath(panelPath(path)), "tree");
         }
       }}
       onDragEnd={() => {
