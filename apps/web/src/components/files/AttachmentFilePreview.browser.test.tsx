@@ -82,7 +82,11 @@ import { MermaidFilePreview } from "./MermaidFilePreview";
 import JSZip from "jszip";
 import BinaryViewer from "./BinaryViewer";
 import demoDmgUrl from "../../../test/fixtures/disk-images/demo.dmg?url";
-import type { TextPreviewResult } from "./largeTextProtocol";
+import {
+  FULL_TEXT_MAX_BYTES,
+  LARGE_TEXT_MAX_BYTES,
+  type TextPreviewResult,
+} from "./largeTextProtocol";
 import type { ReactElement } from "react";
 import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
 import { ToastProvider } from "~/components/ui/toast";
@@ -451,7 +455,7 @@ describe("large text preview recovery", () => {
         }
       },
     );
-    const preview = (mutation: string, key = 0) => (
+    const preview = (mutation: string, key = 0, sizeBytes = FULL_TEXT_MAX_BYTES + 1) => (
       <div style={{ display: "flex", flexDirection: "column", height: 400, width: 600 }}>
         <WorkspaceLargeTextPreview
           key={key}
@@ -465,7 +469,7 @@ describe("large text preview recovery", () => {
           copyContents={{ current: null }}
           preview=""
           // Past the highlighted-source cap, so the worker-backed viewer under test renders.
-          sizeBytes={128 * 1024 * 1024}
+          sizeBytes={sizeBytes}
           workspaceMutationId={mutation}
           revealLine={null}
           revealRequestId={0}
@@ -483,7 +487,10 @@ describe("large text preview recovery", () => {
     refresh.mockResolvedValue(`${original}#renewed`);
     try {
       state(`${original}#initial`, "one");
-      await using screen = await render(preview("first"));
+      await using screen = await render(preview("oversized", 0, LARGE_TEXT_MAX_BYTES + 1));
+      await expect.element(screen.getByText("File too large to preview")).toBeVisible();
+      expect(workers).toHaveLength(0);
+      await screen.rerender(preview("first"));
       await vi.waitFor(() => expect(workers).toHaveLength(1));
       await vi.waitFor(() => expect(screen.container.textContent).toContain("original"));
       // A cold worker can take longer than waitFor allows to load and index on CI.

@@ -20,6 +20,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import {
   FILE_PREVIEW_TOOLBAR_CLASS,
   FileSurfaceAction,
+  FileSizeNotice,
   FileSurfaceFailure,
   FileSurfaceLoading,
   FileSurfaceNotice,
@@ -102,7 +103,6 @@ export default function LargeTextViewer(props: {
   readonly text?: string;
   readonly truncated?: boolean;
   readonly sizeBytes?: number;
-  readonly isLocalFile?: boolean;
   readonly onRetry?: () => void;
   readonly copyContents?: RefObject<(() => Promise<string>) | null>;
   readonly delimiter: "," | "\t" | null;
@@ -130,8 +130,6 @@ export default function LargeTextViewer(props: {
   const revision = useRef(0);
   const [pages, setPages] = useState(initial?.pages ?? new Map<number, TablePage>());
   const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | null>(null);
-  const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile === true || loadAnyway;
   const worker = useRef<Worker | null>(null);
   const workerReady = useRef(false);
   const clipboardSession = useRef<{ writing: boolean; staged?: string }>({ writing: false });
@@ -155,6 +153,7 @@ export default function LargeTextViewer(props: {
     setPinned(false);
     setLayout(emptyTableLayout);
     setPages(new Map());
+    if ((props.sizeBytes ?? 0) > LARGE_TEXT_MAX_BYTES) return;
     const controller = new AbortController();
     let indexed = false;
     let prefetched = false;
@@ -251,7 +250,6 @@ export default function LargeTextViewer(props: {
           text: props.text,
           truncated: props.truncated,
           sizeBytes: props.sizeBytes,
-          allowLargeFile,
           delimiter: props.delimiter,
         },
         [],
@@ -264,10 +262,7 @@ export default function LargeTextViewer(props: {
     // Only this bounded prefix is parsed on the main thread. Indexing the full
     // file and fetching later pages remain in the worker.
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
-    if (
-      props.sizeBytes === 0 ||
-      (!allowLargeFile && (props.sizeBytes ?? 0) > LARGE_TEXT_MAX_BYTES)
-    ) {
+    if (props.sizeBytes === 0) {
       startWorker();
     } else if (cached) {
       paintFirstScreen(cached.text, cached.complete);
@@ -322,7 +317,7 @@ export default function LargeTextViewer(props: {
       clipboardSession.current = { writing: false };
       pending.current.clear();
     };
-  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes, allowLargeFile]);
+  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes]);
   const loadValues: TableControls["loadValues"] = useStableCallback(
     (column: number, search: string, receive: (result: ColumnValues | null) => void) => {
       const engine = worker.current;
@@ -409,18 +404,13 @@ export default function LargeTextViewer(props: {
     }
     session.writing = false;
   };
+  if (props.sizeBytes !== undefined && props.sizeBytes > LARGE_TEXT_MAX_BYTES)
+    return <FileSizeNotice bytes={props.sizeBytes} limit={LARGE_TEXT_MAX_BYTES} />;
+  if (error?.code === "document-too-large")
+    return <FileSizeNotice bytes={error.sizeBytes} limit={LARGE_TEXT_MAX_BYTES} />;
   if (error)
     return (
-      <FileSurfaceFailure
-        message={previewFailureText(error, messages)}
-        onRetry={error.code === "document-too-large" ? undefined : props.onRetry}
-        downloadSize={{ src: props.src, sizeBytes: error.sizeBytes }}
-        onLoadAnyway={
-          error.code === "document-too-large" && !allowLargeFile
-            ? () => setLoadAnyway(true)
-            : undefined
-        }
-      />
+      <FileSurfaceFailure message={previewFailureText(error, messages)} onRetry={props.onRetry} />
     );
   if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
   const header = props.delimiter ? pages.get(0)?.rows[0] : undefined;

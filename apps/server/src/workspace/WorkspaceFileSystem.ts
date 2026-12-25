@@ -492,6 +492,15 @@ export const make = Effect.gen(function* () {
             });
           }
 
+          if (input.previewMaxBytes !== undefined && stat.size > input.previewMaxBytes) {
+            return {
+              relativePath: target.relativePath,
+              contents: "",
+              byteLength: stat.size,
+              truncated: true,
+              readOnly: true,
+            };
+          }
           const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
           const buffer = Buffer.alloc(bytesToRead);
           let offset = 0;

@@ -14,9 +14,8 @@ import { useGitGutter, withChangeBlock, InlineChange } from "./useGitGutter";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import { DownloadIcon, Code2Icon, EyeIcon, QuoteIcon, Table2Icon } from "lucide-react";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
-import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useFilePreviewReveal } from "~/fileContextMenu";
 import { FileComparison } from "./FileComparison";
 import { joinHostPath } from "./filePath";
@@ -42,6 +41,7 @@ import {
   isWorkspaceVideoPreviewPath,
   officePreviewKind,
   binaryPreviewKind,
+  filePreviewKind,
 } from "@t3tools/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
@@ -142,9 +142,9 @@ import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fi
 import {
   editorCursorCSS,
   FILE_LINK_REVEAL_UNSAFE_CSS,
-  FileSurfaceNotice,
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,
+  FileSizeNotice,
   FileSurfaceFailure,
   FileSurfaceLoading,
   observeCursorMotion,
@@ -156,7 +156,7 @@ import {
   resolveEditorSelectedLineRange,
 } from "./FileSelectionToolbar";
 import LargeFilePreview from "./LargeFilePreview";
-import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
+import { FULL_TEXT_MAX_BYTES, previewLimitBytes } from "./largeTextProtocol";
 import {
   WordHighlights,
   useFileLineReveal,
@@ -1289,7 +1289,6 @@ function FilePreviewPanelContent({
     );
   };
   const gt = useGT();
-  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
   const m = useMessages();
   const { resolvedTheme } = useTheme();
   const [wrappedFiles, setWrappedFiles] = useState<ReadonlySet<string>>(() => new Set());
@@ -1337,6 +1336,11 @@ function FilePreviewPanelContent({
     attachment === undefined && relativePath !== null,
     m,
   );
+  const previewLimit = previewLimitBytes(filePreviewKind({ name: relativePath ?? "" }));
+  const blockedSize =
+    attachment === undefined && file.data?.truncated && file.data.byteLength > previewLimit
+      ? file.data.byteLength
+      : undefined;
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   const breadcrumbPath = attachment !== undefined ? null : (relativePath ?? (explorer ? "" : null));
@@ -1430,7 +1434,8 @@ function FilePreviewPanelContent({
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
   const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
-  const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
+  const renderMermaid =
+    isMermaid && !file.data?.truncated && renderMermaidPreferred && revealHandled;
   const renderBrowserFile = isPdf || (isHtml && renderBrowserFilePreferred && revealHandled);
   const renderTable = tableDelimiter !== null && renderTablePreferred && revealHandled;
   const renderedMode = isMermaid
@@ -1448,11 +1453,14 @@ function FilePreviewPanelContent({
   const canToggleRendered =
     previewPath !== null &&
     attachment === undefined &&
+    blockedSize === undefined &&
+    !(isMermaid && file.data?.truncated) &&
     renderedMode !== null &&
     // HTML keeps it: it swaps in the browser preview, which the document preview cannot.
     (isHtml || !rendersDocumentPreview) &&
     (!isMarkdown || markdownRenderable);
   const showsRawText =
+    blockedSize === undefined &&
     previewPath !== null &&
     !isMedia &&
     file.data !== null &&
@@ -1651,6 +1659,7 @@ function FilePreviewPanelContent({
         ? setRenderTablePreferred
         : setRenderBrowserFilePreferred;
   const canOpenInBrowser =
+    blockedSize === undefined &&
     canOperatePreview &&
     previewPath !== null &&
     attachment === undefined &&
@@ -1674,12 +1683,7 @@ function FilePreviewPanelContent({
   );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
-    canReadFiles &&
-      attachment === undefined &&
-      relativePath !== null &&
-      // Skip mutation reads for media and documents; folders still detect conversion to files.
-      (isFolder || (!isMedia && !isPdf && !isDocument)) &&
-      !selectedFilePending
+    canReadFiles && attachment === undefined && relativePath !== null && !selectedFilePending
       ? revisionedQuery(
           getProjectFileQueryAtom(environmentId, cwd, relativePath),
           workspaceMutationId,
@@ -1911,22 +1915,7 @@ function FilePreviewPanelContent({
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
       ) : null}
-      {previewPath &&
-      attachment === undefined &&
-      !isMedia &&
-      !renderBrowserFile &&
-      file.data?.truncated &&
-      renderMermaid ? (
-        <FileSurfaceNotice>
-          {gt`${plural(
-            { count: file.data.byteLength },
-            {
-              one: part`Preview limited to the first 1 MB of a ${{ formatted: sizeFormat.format(file.data.byteLength) }} byte file.`,
-              other: part`Preview limited to the first 1 MB of a ${{ formatted: sizeFormat.format(file.data.byteLength) }} byte file.`,
-            },
-          )}`}
-        </FileSurfaceNotice>
-      ) : null}
+
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {!previewPath && !stacked && layout?.onOpenFile ? (
           <div className="flex flex-1 items-center justify-center">
@@ -1977,7 +1966,11 @@ function FilePreviewPanelContent({
               onFocus={() => queueMicrotask(focusEditorFromContent)}
             />
           ) : null}
-          {isFolder ? null : relativePath && attachment ? (
+          {isFolder ? null : blockedSize !== undefined ? (
+            <FileSizeNotice bytes={blockedSize} limit={previewLimit} onRefresh={file.refresh} />
+          ) : relativePath && !attachment && !file.data && !file.error && !file.isFile ? (
+            <FileSurfaceLoading />
+          ) : relativePath && attachment ? (
             <AttachmentFilePreview
               key={`${environmentId}:${attachment.id}`}
               name={attachment.name}
@@ -2307,7 +2300,7 @@ function FilePreviewPanelContent({
               {...(previewPath
                 ? {
                     onRefreshSelectedFile: () => {
-                      if (!isDocument && !isPdf && !isMedia) file.refresh();
+                      file.refresh();
                       setFileRefreshRevision((value) => value + 1);
                     },
                   }
@@ -2364,7 +2357,6 @@ export function WorkspaceLargeTextPreview(props: {
   onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
 }) {
   const m = useMessages();
-  const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   const resource = largeFileResource(props.threadRef, props.absolutePath, props.draftCwd);
   const gt = useGT();
   const [revision, setRevision] = useState(0);
@@ -2417,7 +2409,6 @@ export function WorkspaceLargeTextPreview(props: {
       delimiter={props.delimiter}
       markdownCwd={props.markdownCwd}
       threadRef={props.threadRef}
-      isLocalFile={isLocalFile}
       workspaceMutationId={assetRevision}
       copyContents={props.copyContents}
       onRetry={retry}

@@ -1,3 +1,5 @@
+import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { previewLimitBytes } from "./largeTextProtocol";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
@@ -78,7 +80,9 @@ export function getProjectFileQueryAtom(
     input: {
       cwd,
       relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH,
-      ...(relativePath === T3_PROJECT_FILE_NAME ? { allowMissing: true } : {}),
+      ...(relativePath === T3_PROJECT_FILE_NAME
+        ? { allowMissing: true }
+        : { previewMaxBytes: previewLimitBytes(filePreviewKind({ name: relativePath ?? "" })) }),
     },
   });
 }

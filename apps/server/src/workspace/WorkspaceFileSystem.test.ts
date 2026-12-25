@@ -407,6 +407,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         expect(result.truncated).toBe(true);
         expect(result.byteLength).toBe(bytes.length);
         expect(result.contents).toBe("a".repeat(limit - 1));
+        const preview = (previewMaxBytes: number) =>
+          workspaceFileSystem.readFile({ cwd, relativePath: "large.txt", previewMaxBytes });
+        expect(yield* preview(bytes.length)).toEqual(result);
+        expect(yield* preview(bytes.length - 1)).toMatchObject({
+          byteLength: bytes.length,
+          contents: "",
+          truncated: true,
+          readOnly: true,
+        });
       }),
     );
 

@@ -107,7 +107,7 @@ function makeFileCache(idleMs: number) {
       .pipe(Atom.setIdleTTL(idleMs), Atom.withLabel(`full-file-text:${src}`)),
   );
 
-  /** The finished text's Markdown pieces, kept as long as its text; splitting 12 MB takes 0.5 s. */
+  /** Keep the finished Markdown pieces for as long as their source text. */
   const makeFullFileMarkdownAtom = (math: boolean) =>
     Atom.family((src: string) =>
       Atom.make((get) => {
@@ -125,17 +125,10 @@ function makeFileCache(idleMs: number) {
   return { textAtom, markdown };
 }
 
-const recentFiles = makeFileCache(60_000);
-const largeLocalFiles = makeFileCache(30_000);
+const fileCache = makeFileCache(60_000);
 
 interface FileSource {
   readonly src: string;
-  readonly sizeBytes: number;
-  readonly isLocalFile?: boolean;
-}
-
-function fileCache(file: FileSource) {
-  return file.isLocalFile && file.sizeBytes >= 8 * 1024 * 1024 ? largeLocalFiles : recentFiles;
 }
 
 export type FullFileText =
@@ -145,7 +138,7 @@ export type FullFileText =
 
 /** A file past the 1 MB read: the preview at once, then the full file as it downloads. */
 export function useFullFileText(file: FileSource, preview: string): FullFileText {
-  const result = useAtomValue(fileCache(file).textAtom(file.src));
+  const result = useAtomValue(fileCache.textAtom(file.src));
   if (AsyncResult.isFailure(result)) return "failed";
   if (!AsyncResult.isSuccess(result)) return { text: preview, done: false };
   if (tooLarge(result.value)) return "too-large";
@@ -160,6 +153,6 @@ export function useFullFileText(file: FileSource, preview: string): FullFileText
 /** Markdown pieces of the text so far; a finished file's are split once and kept. */
 export function useFullFileMarkdown(file: FileSource, text: string): SplitMarkdown {
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
-  const atom = fileCache(file).markdown[math ? "math" : "text"](file.src);
+  const atom = fileCache.markdown[math ? "math" : "text"](file.src);
   return useAtomValue(atom) ?? splitMarkdown(text, undefined, { math, mathHtmlBlocks: true });
 }

@@ -239,7 +239,7 @@ async function copyView(rows: Uint32Array) {
 }
 async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   delimiter = input.delimiter;
-  const limit = input.allowLargeFile ? Infinity : LARGE_TEXT_MAX_BYTES;
+  const limit = LARGE_TEXT_MAX_BYTES;
   if (input.sizeBytes !== undefined && input.sizeBytes > limit)
     throw new PreviewError({ code: "document-too-large", sizeBytes: input.sizeBytes });
   let response =
@@ -248,7 +248,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       : input.text !== undefined
         ? new Response(new Blob([input.text]))
         : await fetch(input.src!, {
-            headers: input.allowLargeFile ? {} : { Range: `bytes=0-${limit}` },
+            headers: { Range: `bytes=0-${limit}` },
             cache: "no-store",
           });
   if (!response.ok) void response.body?.cancel().catch(() => undefined);

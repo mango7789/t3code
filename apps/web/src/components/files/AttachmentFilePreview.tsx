@@ -1,3 +1,4 @@
+import { previewLimitBytes } from "./largeTextProtocol";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -53,6 +54,7 @@ import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,
+  FileSizeNotice,
   FileSurfaceFailure,
   FileSurfaceLoading,
   FileSurfaceNotice,
@@ -148,6 +150,9 @@ export function AttachmentFilePreview(props: {
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
+  const size = props.file?.size ?? props.sizeBytes;
+  const limit = previewLimitBytes(kind);
+  const oversized = size > limit;
   const officeKind =
     (kind === "doc" || kind === "xls" || kind === "ppt") &&
     !window.desktopBridge?.previewLegacyOffice
@@ -227,7 +232,7 @@ export function AttachmentFilePreview(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
   useEffect(() => {
     const file = props.file;
-    if (!file) return;
+    if (!file || oversized) return;
     // oxlint-disable-next-line react/set-state-in-effect -- A new local file clears a failed read of the previous one.
     setError(null);
     let revoke: (() => void) | undefined;
@@ -248,10 +253,10 @@ export function AttachmentFilePreview(props: {
       setLocalUrl(null);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
-  }, [props.file, props.name, revision]);
+  }, [props.file, props.name, revision, oversized]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- authorizes a remote attachment URL from the server and ignores the result after cleanup
   useEffect(() => {
-    if (props.file) return;
+    if (props.file || oversized) return;
     let cancelled = false;
     // oxlint-disable-next-line react/set-state-in-effect -- A new preview request clears its previous URL and error.
     setRemoteUrl(null);
@@ -275,8 +280,14 @@ export function AttachmentFilePreview(props: {
       cancelled = true;
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
-  }, [props.file, refresh, revision]);
-  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
+  }, [props.file, refresh, revision, oversized]);
+  const url = oversized
+    ? null
+    : props.file
+      ? localUrl?.file === props.file
+        ? localUrl.url
+        : null
+      : remoteUrl;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
@@ -372,7 +383,9 @@ export function AttachmentFilePreview(props: {
   const extension =
     dotIndex > 0 && dotIndex < basename.length - 1 ? basename.slice(dotIndex + 1) : null;
 
-  const body = failure ? (
+  const body = oversized ? (
+    <FileSizeNotice bytes={size} limit={limit} />
+  ) : failure ? (
     <FileSurfaceFailure
       message={failure}
       onRetry={() => {
@@ -387,7 +400,6 @@ export function AttachmentFilePreview(props: {
         name={props.name}
         src={url}
         sizeBytes={props.sizeBytes}
-        isLocalFile={isLocalFile}
         onRetry={() => setRevision((value) => value + 1)}
         delimiter={rendered ? delimiter : null}
         copyContents={copyContents}
@@ -530,7 +542,7 @@ export function AttachmentFilePreview(props: {
   );
   const actions = (
     <>
-      {!embedded && showsRawText ? (
+      {!oversized && !embedded && showsRawText ? (
         <FileSurfaceAction
           label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
           pressed={wordWrap}
@@ -539,7 +551,7 @@ export function AttachmentFilePreview(props: {
           <WrapTextIcon className="size-3.5" />
         </FileSurfaceAction>
       ) : null}
-      {renderedMode ? (
+      {!oversized && renderedMode ? (
         <FileSurfaceAction
           label={renderedToggleLabel(renderedMode, rendered, messages)}
           pressed={rendered}
@@ -554,7 +566,7 @@ export function AttachmentFilePreview(props: {
           )}
         </FileSurfaceAction>
       ) : null}
-      {!embedded && failure === null && (visibleContent || streamsText) ? (
+      {!oversized && !embedded && failure === null && (visibleContent || streamsText) ? (
         <FileSurfaceAction
           label={
             isCopied ? gt`Copied` : visibleContent?.truncated ? gt`Copy preview` : gt`Copy contents`

@@ -11879,16 +11879,6 @@
   "9fff0b93f46f5dc7": "Open file in preview browser",
   "66d2a0e6e11d4d16": "Hide file explorer",
   "7d27e8133c7cd702": "Show file explorer",
-  "9e2ee18abaf3ec2a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Preview limited to the first 1 MB of a ", ["formatted"], " byte file."],
-        "other": ["Preview limited to the first 1 MB of a ", ["formatted"], " byte file."]
-      }
-    ]
-  ],
   "ae286e68c57057fb": "Could not read file",
   "ef170ae189520528": "Unable to load file preview.",
   "bc03e11dd5872fd5": "Unable to load workspace image.",
@@ -12009,6 +11999,9 @@
   "afb2d6c9004a4265": "Could not search this PDF.",
   "e99021f5aa4465bb": "Page number",
   "59656897cf3c414e": "Go to page",
+  "6bfe9b572f455ab5": "File too large to preview",
+  "6b8c61a3fd0819b1": [["size"], " · Preview limit ", ["limit"]],
+  "bea2525b53364366": ["Preview limit ", ["limit"]],
   "8b66f7a0e87bdd36": "Fit width",
   "7a7a8dede71dc0db": "Find in PDF",
   "00599d4c3d46849e": "Find in file",

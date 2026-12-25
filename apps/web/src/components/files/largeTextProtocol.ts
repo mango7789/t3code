@@ -1,5 +1,19 @@
 import type { PreviewFailure } from "./previewFailure";
-export const LARGE_TEXT_MAX_BYTES = 256 * 1024 * 1024;
+import type { FilePreviewKind } from "@t3tools/shared/filePreview";
+export const LARGE_TEXT_MAX_BYTES = 10 * 1024 * 1024;
+export function previewLimitBytes(kind: FilePreviewKind) {
+  switch (kind) {
+    case "text":
+    case "unsupported":
+    case "markdown":
+    case "html":
+    case "mermaid":
+    case "ipynb":
+      return LARGE_TEXT_MAX_BYTES;
+    default:
+      return 50 * 1024 * 1024;
+  }
+}
 export const LARGE_TEXT_MAX_ROWS = 5_000_000;
 export const LARGE_TEXT_MAX_COLUMNS = 1024;
 export const PREVIEW_PAGE_ROWS = 32;
@@ -8,7 +22,7 @@ export const PREVIEW_PAGE_ROWS = 32;
 export const RENDERED_MAX_LINES = 1_200_000;
 // Rendered Markdown and highlighted source hold the whole file on the main thread; larger files
 // use the worker-backed plain viewer.
-export const FULL_TEXT_MAX_BYTES = 64 * 1024 * 1024;
+export const FULL_TEXT_MAX_BYTES = 2 * 1024 * 1024;
 export type TableQuery = {
   sort: { column: number; direction: "ascending" | "descending" } | null;
   filters: Record<number, string | readonly string[]>;
@@ -25,7 +39,6 @@ export type TextPreviewRequest =
       text?: string;
       truncated?: boolean;
       sizeBytes?: number;
-      allowLargeFile?: boolean;
       delimiter: "," | "\t" | null;
     }
   | { type: "page"; index: number }

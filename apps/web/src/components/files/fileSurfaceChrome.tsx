@@ -4,6 +4,8 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
+import { formatBytes } from "~/lib/formatBytes";
+import { FileWarningIcon } from "lucide-react";
 import { readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
 import type { ClientSettings } from "@t3tools/contracts/settings";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -317,6 +319,36 @@ export function FileSurfaceNotice(props: { readonly children: ReactNode }) {
   return (
     <div role="status" className="shrink-0 px-3 py-1 text-2xs text-muted-foreground">
       {props.children}
+    </div>
+  );
+}
+
+export function FileSizeNotice({
+  bytes,
+  limit,
+  onRefresh,
+}: {
+  bytes: number | undefined;
+  limit: number;
+  onRefresh?: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <div
+      role="status"
+      data-file-size-notice=""
+      className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col items-center justify-center-safe gap-2 overflow-auto px-4 py-3 text-center text-sm"
+    >
+      <FileWarningIcon className="size-7 shrink-0 text-muted-foreground" aria-hidden="true" />
+      <p className="font-medium">{gt`File too large to preview`}</p>
+      <p className="text-xs text-muted-foreground">
+        {bytes !== undefined
+          ? gt`${{ size: formatBytes(bytes) }} · Preview limit ${{ limit: formatBytes(limit) }}`
+          : gt`Preview limit ${{ limit: formatBytes(limit) }}`}
+      </p>
+      {onRefresh ? (
+        <Button type="button" size="xs" variant="outline" onClick={onRefresh}>{gt`Refresh`}</Button>
+      ) : null}
     </div>
   );
 }
