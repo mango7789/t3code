@@ -1400,6 +1400,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
       {importSession ? (
         <BrowserImportWizard
           source={importSession.source}
+          destinationEnvironmentId={importSession.environmentId}
           destinationEnvironmentName={importSession.environmentName}
           targetProfiles={listedProfiles.map((profile) => ({ id: profile.id, name: profile.name }))}
           canCreateProfile={settingsHydrated && !atProfileLimit}

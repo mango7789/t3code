@@ -15506,6 +15506,7 @@
   "a7d90441942c4c42": ["Read ", ["browser"], "'s cookies for this import."],
   "77251d338cdf52b3": "Access is still required. Quit and reopen T3 Code if you just allowed it, then retry the import.",
   "21e392c4f60f319d": "If access doesn't update after you allow it, quit and reopen T3 Code, then retry the import.",
+  "26f9d2f1ec4a0020": "Choose a browser profile to import from.",
   "e4955b221bd7c8ed": "You've reached the profile limit. Choose an existing profile to import into.",
   "85ad4f28189b521f": "From",
   "d61bde17529b8cf1": "Into",

@@ -26,6 +26,8 @@ import { Spinner } from "../ui/spinner";
 import {
   initialWizardStep,
   initialTargetSelection,
+  readImportSelection,
+  saveImportSelection,
   canCloseWizard,
   isRetryableReason,
   formatSkippedDomains,
@@ -46,6 +48,7 @@ export type { WizardTarget } from "./browserImportWizard.logic";
 interface BrowserImportWizardProps {
   readonly source: BrowserImportSource;
   readonly destinationEnvironmentName: string;
+  readonly destinationEnvironmentId: string;
   readonly targetProfiles: ReadonlyArray<WizardTargetProfile>;
   readonly canCreateProfile: boolean;
   readonly onImport: (input: {
@@ -60,6 +63,7 @@ interface BrowserImportWizardProps {
 
 export function BrowserImportWizard({
   source: initialSource,
+  destinationEnvironmentId,
   destinationEnvironmentName,
   targetProfiles,
   canCreateProfile,
@@ -72,11 +76,17 @@ export function BrowserImportWizard({
   const gt = useGT();
   const [source, setSource] = useState(initialSource);
   const [step, setStep] = useState<WizardStep>(() => initialWizardStep(initialSource));
-  const [sourceProfileDirectory, setSourceProfileDirectory] = useState(
-    () => initialSource.profiles[0]?.directory ?? "",
+  const selectionKey = `t3:browser-import:${destinationEnvironmentId}:${initialSource.id}`;
+  const [previous] = useState(() =>
+    initialSource.id === "chrome" ? readImportSelection(selectionKey) : undefined,
+  );
+  const [sourceProfileDirectory, setSourceProfileDirectory] = useState(() =>
+    previous ? previous.sourceDirectory : (initialSource.profiles[0]?.directory ?? ""),
   );
   const [target, setTarget] = useState<WizardTargetSelection>(() =>
-    initialTargetSelection(canCreateProfile, targetProfiles),
+    previous
+      ? { kind: "existing", profileId: previous.targetId }
+      : initialTargetSelection(canCreateProfile, targetProfiles),
   );
   const [targetError, setTargetError] = useState<string>();
   const newProfileId = useRef(`profile-${randomUUID()}`);
@@ -84,7 +94,11 @@ export function BrowserImportWizard({
   const importInFlight = useRef(false);
 
   const runImport = () => {
-    if (importInFlight.current) return;
+    if (
+      importInFlight.current ||
+      !source.profiles.some((profile) => profile.directory === sourceProfileDirectory)
+    )
+      return;
     const chosen = resolveWizardTarget(target, newProfileId.current, targetProfiles);
     if (chosen === undefined) {
       setTargetError(
@@ -97,7 +111,15 @@ export function BrowserImportWizard({
     importInFlight.current = true;
     setStep({ step: "importing" });
     void onImport({ sourceProfileDirectory, target: chosen })
-      .then((outcome) => setStep(outcomeToStep(outcome)))
+      .then((outcome) => {
+        if (initialSource.id === "chrome" && outcome.kind === "imported" && outcome.imported > 0) {
+          saveImportSelection(selectionKey, {
+            sourceDirectory: sourceProfileDirectory,
+            targetId: chosen.profileId,
+          });
+        }
+        setStep(outcomeToStep(outcome));
+      })
       .catch(() => setStep({ step: "blocked", reason: "readFailed" }))
       .finally(() => {
         importInFlight.current = false;
@@ -114,7 +136,7 @@ export function BrowserImportWizard({
         if (refreshed) {
           setSource(refreshed);
           setSourceProfileDirectory((current) =>
-            refreshedSourceProfileDirectory(current, refreshed),
+            previous && current ? current : refreshedSourceProfileDirectory(current, refreshed),
           );
         }
         setStep(nextStep(refreshed));
@@ -364,17 +386,22 @@ function ConfigureStep({
   const gt = useGT();
   const m = useMessages();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
+  const sourceMissing = !source.profiles.some(
+    (profile) => profile.directory === sourceProfileDirectory,
+  );
   const targetMissing =
     target.kind === "existing" &&
     !targetProfiles.some((profile) => profile.id === target.profileId);
   const targetUncreatable = target.kind === "new" && !canCreateProfile;
   const targetFeedback =
     targetError ??
-    (targetMissing
-      ? gt`That profile is no longer available. Choose where to import these cookies.`
-      : targetUncreatable
-        ? gt`You've reached the profile limit. Choose an existing profile to import into.`
-        : undefined);
+    (sourceMissing
+      ? gt`Choose a browser profile to import from.`
+      : targetMissing
+        ? gt`That profile is no longer available. Choose where to import these cookies.`
+        : targetUncreatable
+          ? gt`You've reached the profile limit. Choose an existing profile to import into.`
+          : undefined);
   return (
     <>
       <DialogHeader>
@@ -390,7 +417,7 @@ function ConfigureStep({
         </DialogDescription>
       </DialogHeader>
       <DialogPanel>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-4">
           <section className="flex-1 space-y-2">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
               {gt({ context: "source browser profile" })`From`}
@@ -405,7 +432,7 @@ function ConfigureStep({
               />
             ))}
           </section>
-          <div className="flex shrink-0 items-center justify-center text-muted-foreground">
+          <div className="flex shrink-0 items-center justify-center self-center text-muted-foreground">
             <ArrowDownIcon className="size-4 sm:hidden" />
             <ArrowRightIcon className="hidden size-4 sm:block" />
           </div>
@@ -442,10 +469,7 @@ function ConfigureStep({
         <Button variant="outline" onClick={onCancel}>
           <T>Cancel</T>
         </Button>
-        <Button
-          disabled={sourceProfileDirectory === "" || targetMissing || targetUncreatable}
-          onClick={onImport}
-        >
+        <Button disabled={sourceMissing || targetMissing || targetUncreatable} onClick={onImport}>
           {gt({ context: "verb" })`Import`}
         </Button>
       </DialogFooter>

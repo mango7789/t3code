@@ -16,6 +16,38 @@ export type WizardTargetSelection =
   | { readonly kind: "new" }
   | { readonly kind: "existing"; readonly profileId: string };
 
+interface ImportSelection {
+  readonly sourceDirectory: string;
+  readonly targetId: string;
+}
+
+export function readImportSelection(key: string): ImportSelection | undefined {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (
+      value &&
+      typeof value === "object" &&
+      "sourceDirectory" in value &&
+      typeof value.sourceDirectory === "string" &&
+      "targetId" in value &&
+      typeof value.targetId === "string"
+    ) {
+      return { sourceDirectory: value.sourceDirectory, targetId: value.targetId };
+    }
+  } catch {
+    // Storage may be disabled.
+  }
+  return undefined;
+}
+
+export function saveImportSelection(key: string, selection: ImportSelection) {
+  try {
+    localStorage.setItem(key, JSON.stringify(selection));
+  } catch {
+    // Remembering the selection is optional even after a successful import.
+  }
+}
+
 export function initialTargetSelection(
   canCreateProfile: boolean,
   targetProfiles: ReadonlyArray<WizardTargetProfile>,
