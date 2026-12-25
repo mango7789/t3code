@@ -247,7 +247,7 @@ export const EnvironmentContextRecord = Schema.Struct({
 export type EnvironmentContextRecord = typeof EnvironmentContextRecord.Type;
 
 /**
- * An earlier assistant response the user is replying to. Only its identity and opening travel:
+ * An earlier message the user is replying to. Only its identity and opening travel:
  * the agent rereads the rest by item id, so a reply costs the same however long the response is.
  */
 export const ResponseContextRecord = Schema.Struct({

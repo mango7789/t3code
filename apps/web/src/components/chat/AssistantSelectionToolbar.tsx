@@ -183,6 +183,9 @@ export function AssistantSelectionToolbar({
           version: 1,
           ...threadRef,
           messageId: MessageId.make(messageId),
+          ...(captured.source.closest('[data-message-role="user"]')
+            ? { role: "user" as const }
+            : {}),
           ...captured.selector,
         },
         placement: { bounds: viewportRect, selection: rect },

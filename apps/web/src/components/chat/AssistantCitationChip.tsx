@@ -104,7 +104,11 @@ export function AssistantCitationEmbed({
         {...linkProps}
         data-markdown-copy={serializeAssistantCitation(quoted)}
         data-thread-find-ignore
-        aria-label={gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`}
+        aria-label={
+          citation.role === "user"
+            ? gt`Go to your message: ${{ label: assistantCitationLabel(quoted) }}`
+            : gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`
+        }
         className={excerptLinkClassName}
       >
         <CitationExcerpt text={citation.text} />
@@ -139,7 +143,11 @@ export function ResponseReplyCard({
         {...linkProps}
         data-markdown-copy={copyMarkdown}
         data-thread-find-ignore
-        aria-label={gt`Go to the response this replies to: ${{ label: record.label }}`}
+        aria-label={
+          record.citation.role === "user"
+            ? gt`Go to your message: ${{ label: record.label }}`
+            : gt`Go to the response this replies to: ${{ label: record.label }}`
+        }
         className={citationCardClassName}
       >
         {title ? <CitationCardTitle>{title}</CitationCardTitle> : null}
@@ -229,7 +237,11 @@ export function AssistantCitationChip({
           ? cn(excerptLinkClassName, "col-span-2")
           : "inline-flex min-w-0 items-center gap-[0.2em] self-baseline text-inherit no-underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current rounded-sm"
       }
-      aria-label={gt`View cited assistant text: ${{ label }}`}
+      aria-label={
+        citation.role === "user"
+          ? gt`Go to your message: ${{ label }}`
+          : gt`View cited assistant text: ${{ label }}`
+      }
     >
       {comment ? (
         <CitationExcerpt text={citation.text} />

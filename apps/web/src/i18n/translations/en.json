@@ -9213,6 +9213,7 @@
   ],
   "011b1ef726fa9928": "Scroll each part to read all of it.",
   "6c6e16b9488f8b91": "Scroll to read all of it.",
+  "33ed510fbe195c1a": ["Go to your message: ", ["label"]],
   "66d7c8b47243bc61": ["Go to quoted response: ", ["label"]],
   "68022c0f55362724": ["Go to the response this replies to: ", ["label"]],
   "f0dee97ffafeeb7d": ["View cited assistant text: ", ["label"]],
@@ -9914,6 +9915,7 @@
   ],
   "9bbecec926c3b695": "Retry",
   "de5331276861cb54": "Copy message",
+  "936c4ae43772d524": "Reply to this message",
   "4e61e6a74e395adc": [
     [
       "count",
@@ -10675,7 +10677,6 @@
   "afe99176d9110617": "Fork from this response",
   "11fc20f20336b19a": "Reply to this response",
   "f6958f38dc87c712": "Fork from this response",
-  "72f8e14b1246d224": "Reply to this response",
   "b4d65967585aebbc": ["Jump to message: ", ["text"]],
   "2e428efbedf8ca48": "Previous turn",
   "97997b64983b4f64": "Next turn",
@@ -11059,8 +11060,6 @@
   "cc6576da11011395": "Load earlier turns, then click the citation to try again. Your saved quote is unchanged.",
   "19eaab0f8c742cb5": "The cited response is unavailable",
   "908cb49cd4195300": "It may have been removed. The selected text is still saved in your citation.",
-  "93df0db4a795b0c2": "The citation does not refer to an assistant response",
-  "8b12cec191057d09": "The selected text is still saved in your citation.",
   "599230b637e5b1a8": "Waiting for the server before file attachments can send",
   "68c7c2b2ff49a6a3": "This server does not accept file attachments right now. Remove the files to send.",
   "4de003568e8815a2": "Checking machine resources",

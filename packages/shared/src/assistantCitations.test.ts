@@ -51,6 +51,23 @@ describe("assistant citation references", () => {
     expect(serializeAssistantCitation(legacyCitation)).toBe(`[Assistant quote](${legacyHref})`);
   });
 
+  it("preserves who wrote each selection when a draft quotes both sides", () => {
+    const own = { ...legacyCitation, role: "user" as const };
+    const marker = serializeAssistantCitation(own);
+    expect(collectAssistantCitations(marker)[0]?.citation).toStrictEqual(own);
+    expect(assistantCitationsToPlainText(marker)).toBe(own.text);
+    expect(renderAssistantCitationsAsText(marker)).toContain("> User quote:");
+    const expanded = expandAssistantCitationsForProvider(
+      marker + serializeAssistantCitation(citation),
+    );
+    expect(readProviderContext(expanded)).toEqual([
+      { id: "user-quote-1", citation: own },
+      { id: "assistant-quote-2", citation },
+    ]);
+    expect(parseAssistantCitationHref(legacyHref + "&role=system")).toBeNull();
+    expect(parseAssistantCitationHref(legacyHref + "&role=user&role=user")).toBeNull();
+  });
+
   it("round-trips complete quote data without a server origin", () => {
     const href = formatAssistantCitationHref(citation);
     expect(parseAssistantCitationHref(href)).toEqual(citation);

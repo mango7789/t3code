@@ -67,6 +67,8 @@ import {
   SnapShotAttachmentDetails,
 } from "./SnapShotAttachmentDetails";
 import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
+import { MessageReplyButton } from "./MessageReplyButton";
+import { AssistantCitationSource } from "./AssistantCitationSource";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { promptLinkFor } from "../promptLinks/copyPromptLink";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -990,6 +992,8 @@ function UserTimelineRow({
 
   // Touch shows actions all the time, and narrow lanes have no room beside the
   // bubble, so both keep the actions on their own line.
+  const canQuote =
+    userMessage.attribution === null && body.text.trim() !== "" && !fileCardsOnly && !audioOnly;
   const floatActions = row.groupedWithNext === true && !coarsePointer;
   const messageActions = (
     <div
@@ -1019,6 +1023,9 @@ function UserTimelineRow({
         )}
       </SharedTooltipTrigger>
       <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+        {canQuote && row.projectedItem?.item.type === "user_message" ? (
+          <MessageReplyButton message={row.message} itemId={row.projectedItem.sourceItemId} />
+        ) : null}
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
@@ -1284,6 +1291,7 @@ function UserTimelineRow({
                   skills={ctx.skills}
                   markdownCwd={ctx.markdownCwd}
                   collapsible={!folded}
+                  citationRow={canQuote ? row : undefined}
                 />
               </div>
             )}
@@ -1393,6 +1401,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   skills: ReadonlyArray<ServerProviderSkill>;
   markdownCwd: string | undefined;
   collapsible?: boolean;
+  citationRow: Extract<TimelineRow, { kind: "message" }> | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const revealForFind = () => setExpanded(true);
@@ -1403,45 +1412,62 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   );
   const isCollapsed = canCollapse && !expanded;
   const showCollapseControl = canCollapse;
+  const ctx = use(TimelineRowCtx);
+  const { citationRow } = props;
+  const content = (
+    <div
+      ref={revealRef}
+      className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
+      data-user-message-body="true"
+      data-thread-find-text="true"
+      data-thread-find-fold={isCollapsed ? "" : undefined}
+      data-user-message-collapsed={isCollapsed ? "true" : "false"}
+      data-user-message-collapsible={canCollapse ? "true" : "false"}
+      data-user-message-fade={isCollapsed ? "true" : "false"}
+      style={
+        isCollapsed
+          ? {
+              WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+              maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
+            }
+          : undefined
+      }
+    >
+      <div
+        ref={contentRef}
+        className={props.quotes.length ? "flex min-w-0 flex-col gap-2.5" : undefined}
+      >
+        <UserMessageBody
+          text={props.text}
+          renderContextReference={props.renderContextReference}
+          skills={props.skills}
+          markdownCwd={props.markdownCwd}
+        />
+        {props.quotes.map(({ record, start }) => (
+          <div key={start} className="min-w-0">
+            {props.renderContextReference(record)}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
 
   return (
     <div>
       {hasVisibleBody ? (
-        <div
-          ref={revealRef}
-          className={cn("relative", isCollapsed && "max-h-44 overflow-hidden")}
-          data-user-message-body="true"
-          data-thread-find-text="true"
-          data-thread-find-fold={isCollapsed ? "" : undefined}
-          data-user-message-collapsed={isCollapsed ? "true" : "false"}
-          data-user-message-collapsible={canCollapse ? "true" : "false"}
-          data-user-message-fade={isCollapsed ? "true" : "false"}
-          style={
-            isCollapsed
-              ? {
-                  WebkitMaskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                  maskImage: COLLAPSED_USER_MESSAGE_FADE_MASK,
-                }
-              : undefined
-          }
-        >
-          <div
-            ref={contentRef}
-            className={props.quotes.length ? "flex min-w-0 flex-col gap-2.5" : undefined}
+        citationRow ? (
+          <AssistantCitationSource
+            messageId={citationRow.message.id}
+            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+            itemKey={citationRow.id}
+            request={ctx.citationRequest}
+            listRef={ctx.listRef}
           >
-            <UserMessageBody
-              text={props.text}
-              renderContextReference={props.renderContextReference}
-              skills={props.skills}
-              markdownCwd={props.markdownCwd}
-            />
-            {props.quotes.map(({ record, start }) => (
-              <div key={start} className="min-w-0">
-                {props.renderContextReference(record)}
-              </div>
-            ))}
-          </div>
-        </div>
+            {content}
+          </AssistantCitationSource>
+        ) : (
+          content
+        )
       ) : null}
       {showCollapseControl ? (
         <div className="mt-1.5 flex items-center justify-end gap-2" data-user-message-footer="true">
