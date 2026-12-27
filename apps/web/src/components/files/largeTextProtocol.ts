@@ -23,9 +23,27 @@ export const RENDERED_MAX_LINES = 1_200_000;
 // Rendered Markdown and highlighted source hold the whole file on the main thread; larger files
 // use the worker-backed plain viewer.
 export const FULL_TEXT_MAX_BYTES = 2 * 1024 * 1024;
+// Keep bulk selections independent of the bounded list of values sent to the menu.
+export type TableSelection = {
+  rules: readonly { term: string; checked: boolean }[];
+  toggled: readonly string[];
+};
+export function matchesTableSelection(
+  rules: TableSelection["rules"],
+  toggled: ReadonlySet<string>,
+  value: string,
+) {
+  if (!rules.length) return toggled.has(value);
+  if (rules[0]?.term === "") return rules[0].checked !== toggled.has(value);
+  const normalized = value.toLowerCase();
+  for (const rule of rules) {
+    if (normalized.includes(rule.term)) return rule.checked !== toggled.has(value);
+  }
+  return toggled.has(value);
+}
 export type TableQuery = {
   sort: { column: number; direction: "ascending" | "descending" } | null;
-  filters: Record<number, string | readonly string[]>;
+  filters: Record<number, string | readonly string[] | TableSelection>;
 };
 export const emptyTableQuery: TableQuery = { sort: null, filters: {} };
 export type ColumnValues = {

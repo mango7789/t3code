@@ -862,6 +862,39 @@ it("keeps mirrored CSV sorts independent and the source available after the firs
   expect(await copy.current!()).toBe(text);
 });
 
+it("filters the whole column when only the first 200 choices fit in the menu", async () => {
+  const values = Array.from({ length: 250 }, (_, i) => `${i},job-${i}`);
+  const text = ["id,status", "A,", "B,Null", "C,0", ...values].join("\n");
+  await using screen = await render(
+    <div style={{ display: "flex", width: 560, height: 420 }}>
+      <LargeTextViewer name="jobs.csv" text={text} delimiter="," />
+    </div>,
+  );
+  const filter = screen.getByRole("button", { name: "Filter · status" });
+  const apply = page.getByRole("button", { name: "Apply" });
+  await filter.click();
+  await page.getByRole("button", { name: "Filled" }).click();
+  await apply.click();
+  await expect.element(screen.getByText(/251 \/ 253 rows/)).toBeVisible();
+  await filter.click();
+  const selectAll = page.getByRole("checkbox", { name: "Select all" });
+  await selectAll.click();
+  await expect.element(selectAll).toBeChecked();
+  await page.getByRole("checkbox", { name: "job-0", exact: true }).click();
+  await apply.click();
+  await expect.element(screen.getByText(/252 \/ 253 rows/)).toBeVisible();
+  await filter.click();
+  await page.getByRole("button", { name: "Missing" }).click();
+  await apply.click();
+  await expect.element(screen.getByText(/^2 \/ 253 rows/)).toBeVisible();
+  await filter.click();
+  await page.getByRole("textbox", { name: "status" }).fill("job-");
+  await expect.element(page.getByRole("checkbox", { name: "NULL" })).not.toBeInTheDocument();
+  await selectAll.click();
+  await apply.click();
+  await expect.element(screen.getByText(/252 \/ 253 rows/)).toBeVisible();
+});
+
 it("keeps the pinned CSV header over its values when navigating to the opposite corner", async () => {
   const text = Array.from({ length: 100 }, (_, row) =>
     Array.from({ length: 100 }, (_, column) => `${row}-${column}`).join(","),

@@ -16881,6 +16881,8 @@
   "5b94e4df777b5267": ["Link several machines from ", ["source"]],
   "7a06c344a44a1337": "Select none",
   "9dd213c5175c8eca": "Select all",
+  "12d22cb6a68978f9": "Filled",
+  "e2bb3b43072f2845": "Missing",
   "9a39c49efb0558f8": [
     "Could not check which machines are already linked, so none can be picked: ",
     ["error"]

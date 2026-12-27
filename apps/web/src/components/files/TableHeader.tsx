@@ -7,7 +7,12 @@ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
-import type { ColumnValues, TableQuery } from "./largeTextProtocol";
+import {
+  matchesTableSelection,
+  type ColumnValues,
+  type TableQuery,
+  type TableSelection,
+} from "./largeTextProtocol";
 
 export function TableToggle({
   active,
@@ -62,7 +67,13 @@ function FilterForm({ column, label, controls, close }: HeaderProps & { close: (
   const { query, onQuery, loadValues } = controls;
   const filter = query.filters[column];
   const [text, setText] = useState(typeof filter === "string" ? filter : "");
-  const [selected, setSelected] = useState(() => new Set(typeof filter === "string" ? [] : filter));
+  const [selection, setSelection] = useState<TableSelection | undefined>(() => {
+    if (!filter || typeof filter === "string") return undefined;
+    return "rules" in filter ? filter : { rules: [], toggled: filter };
+  });
+  const rules = selection?.rules ?? [];
+  const toggled = new Set(selection?.toggled);
+  const isSelected = (value: string) => matchesTableSelection(rules, toggled, value);
   const [reply, setReply] = useState<{
     column: number;
     filters: TableQuery["filters"];
@@ -96,34 +107,92 @@ function FilterForm({ column, label, controls, close }: HeaderProps & { close: (
       cancel?.();
     };
   }, [column, requested, query.filters, loadValues]);
-  const apply = (value: string | string[]) => {
+  const apply = (value: TableQuery["filters"][number]) => {
     const filters = { ...query.filters };
-    if (value.length) filters[column] = value;
-    else delete filters[column];
+    if (value === "") delete filters[column];
+    else filters[column] = value;
     if (value !== (filter ?? "")) onQuery({ ...query, filters });
     close();
   };
-  const options = !search
-    ? [...new Set([...(result?.values ?? []), ...selected])]
-    : requested === term
-      ? result?.values
-      : result?.values.filter((value) => value.toLowerCase().includes(term));
+  const options =
+    !term && result?.truncated
+      ? [
+          ...new Set([
+            ...result.values,
+            ...[...toggled].filter((value) => value && value !== "NULL"),
+          ]),
+        ]
+      : requested === term
+        ? result?.values
+        : result?.values.filter((value) => value.toLowerCase().includes(term));
+  const allSelected = result?.truncated
+    ? !!rules[0]?.checked &&
+      term.includes(rules[0].term) &&
+      !selection?.toggled.some((value) => value.toLowerCase().includes(term))
+    : !!options?.length && options.every(isSelected);
+  const allByDefault = rules.length === 1 && rules[0]?.term === "" && rules[0].checked;
+  const missingValues = toggled.size === 2 && toggled.has("") && toggled.has("NULL");
+  const missingOnly = !rules.length && missingValues;
+  const filledOnly = allByDefault && missingValues;
+  const toggleAll = () => {
+    // A broad search supersedes narrower rules. Keep choices outside the search.
+    const remaining = rules.filter((rule) => !rule.term.includes(term));
+    const kept = [...toggled].filter((value) => !value.toLowerCase().includes(term));
+    if (!allSelected || remaining.length) remaining.unshift({ term, checked: !allSelected });
+    setSelection({ rules: remaining, toggled: kept });
+  };
   return (
     <form
       className="flex min-w-0 flex-col gap-2 text-xs"
       style={{ maxHeight: "calc(var(--available-height) - 1rem)" }}
       onSubmit={(event) => {
         event.preventDefault();
-        apply(selected.size ? [...selected] : search);
+        if (!selection) apply(search);
+        else if (!rules.length) apply(selection.toggled);
+        else apply(allByDefault && !toggled.size ? "" : selection);
       }}
     >
       <Input
         size="compact"
         aria-label={label}
         value={text}
-        onChange={(event) => setText(event.currentTarget.value)}
+        onChange={(event) => {
+          setText(event.currentTarget.value);
+          if (!rules.length && !toggled.size) setSelection(undefined);
+        }}
         placeholder={gt`Filter` + " · " + label}
       />
+      <div className="flex shrink-0 items-center gap-1 border-b pb-1">
+        <label className="flex h-7 flex-1 cursor-pointer items-center gap-2 rounded px-1 hover:bg-accent">
+          <Checkbox
+            checked={allSelected}
+            indeterminate={!allSelected && !!options?.some(isSelected)}
+            disabled={!result || !options?.length}
+            onCheckedChange={toggleAll}
+          />
+          {gt`Select all`}
+        </label>
+        <Button
+          type="button"
+          size="compact"
+          variant={filledOnly ? "secondary" : "ghost"}
+          aria-pressed={filledOnly}
+          onClick={() => {
+            setText("");
+            setSelection({ rules: [{ term: "", checked: true }], toggled: ["", "NULL"] });
+          }}
+        >{gt`Filled`}</Button>
+        <Button
+          type="button"
+          size="compact"
+          variant={missingOnly ? "secondary" : "ghost"}
+          aria-pressed={missingOnly}
+          onClick={() => {
+            setText("");
+            setSelection({ rules: [], toggled: ["", "NULL"] });
+          }}
+        >{gt`Missing`}</Button>
+      </div>
       <div className="min-h-0 max-h-52 overflow-y-auto overscroll-contain">
         {result === undefined ? (
           <div className="flex justify-center py-3">
@@ -140,15 +209,13 @@ function FilterForm({ column, label, controls, close }: HeaderProps & { close: (
               className="flex h-7 min-w-0 cursor-pointer items-center gap-2 rounded px-1 hover:bg-accent"
             >
               <Checkbox
-                checked={selected.has(value)}
-                onCheckedChange={(checked) =>
-                  setSelected((previous) => {
-                    const next = new Set(previous);
-                    if (checked) next.add(value);
-                    else next.delete(value);
-                    return next;
-                  })
-                }
+                checked={isSelected(value)}
+                onCheckedChange={() => {
+                  const next = new Set(toggled);
+                  if (next.has(value)) next.delete(value);
+                  else next.add(value);
+                  setSelection({ rules, toggled: [...next] });
+                }}
               />
               <SharedTooltipTrigger
                 label={value}
@@ -171,9 +238,13 @@ function FilterForm({ column, label, controls, close }: HeaderProps & { close: (
           size="compact"
           onClick={() => apply("")}
         >{gt`Clear`}</Button>
-        <Button type="submit" size="compact">
+        <Button
+          type="submit"
+          size="compact"
+          disabled={!!selection && !rules.length && !toggled.size}
+        >
           {gt`Apply`}
-          {selected.size ? " · " + selected.size : ""}
+          {!rules.length && !missingOnly && toggled.size ? " · " + toggled.size : ""}
         </Button>
       </div>
     </form>

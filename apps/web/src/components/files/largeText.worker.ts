@@ -8,6 +8,7 @@ import {
   LARGE_TEXT_MAX_BYTES,
   LARGE_TEXT_MAX_ROWS,
   LARGE_TEXT_MAX_COLUMNS,
+  matchesTableSelection,
   PREVIEW_PAGE_ROWS,
   type TableQuery,
   type TextPreviewRequest,
@@ -143,6 +144,11 @@ function tableTests(filters: TableQuery["filters"], except?: number) {
       if (typeof filter === "string") {
         const text = filter.toLowerCase();
         return (row: string[]) => (row[column] ?? "").toLowerCase().includes(text);
+      }
+      if ("rules" in filter) {
+        const toggled = new Set(filter.toggled);
+        return (row: string[]) =>
+          matchesTableSelection(filter.rules, toggled, filterValue(row[column] ?? ""));
       }
       const selected = new Set(filter);
       return (row: string[]) => selected.has(filterValue(row[column] ?? ""));

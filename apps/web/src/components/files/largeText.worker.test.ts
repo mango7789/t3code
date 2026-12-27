@@ -247,6 +247,17 @@ it("keeps blank and missing fields separate from literal NULL and supports exact
       "7",
       "8",
     ]);
+    const filled = { rules: [{ term: "", checked: true }], toggled: ["", "NULL"] };
+    expect(await page(0, { sort: null, filters: { 1: filled } })).toEqual([
+      ["id", "value"],
+      ["5", "nullable"],
+      ["8", "zero"],
+    ]);
+    await page(0, {
+      sort: null,
+      filters: { 1: { rules: [{ term: "null", checked: true }], toggled: ["NULL"] } },
+    });
+    expect(await page.copyView()).toBe("id,value\n5,nullable\n");
     const filters = { 1: ["NULL", "", "zero"] };
     await page(0, { sort: { column: 1, direction: "ascending" }, filters });
     const copying = page.copyView();
