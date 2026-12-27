@@ -5406,6 +5406,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               });
             }
           }
+          // `strip` drops lines that start with "#", even the subject. Other messages keep `strip`,
+          // which also removes the comments a hook adds, and skip the config reads.
+          const stripsMessageLine =
+            /^#/m.test(`${subject}\n${body}`) &&
+            (yield* readConfigValue(cwd, "commit.cleanup")) === "strip" &&
+            ((yield* readConfigValue(cwd, "core.commentChar")) ?? "#") === "#";
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
           // Git labels the UTF-8 bytes passed to -m with i18n.commitEncoding without converting them.
@@ -5414,6 +5420,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "-c",
             "i18n.commitEncoding=UTF-8",
             "commit",
+            ...(stripsMessageLine ? ["--cleanup=whitespace"] : []),
             "-m",
             subject,
           ];
