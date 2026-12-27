@@ -8,6 +8,7 @@ import {
   type RefObject,
 } from "react";
 import { PinIcon, RotateCcwIcon } from "lucide-react";
+import { filePreviewResponseSize } from "@t3tools/client-runtime/file-preview";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { toastManager } from "~/components/ui/toast";
 
@@ -15,6 +16,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings } from "~/hooks/useSettings";
 import {
@@ -32,6 +34,7 @@ import {
   emptyTableQuery,
   type TableQuery,
   type ColumnValues,
+  type TextPreviewRequest,
   type TextPreviewResult,
 } from "./largeTextProtocol";
 import { previewFailureText } from "./previewFailureMessages";
@@ -43,21 +46,22 @@ const PREFIX_WAIT_MS = 1_000;
 
 function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boolean) {
   if (!text || text.includes("\0")) return [];
-  const rows = delimiter
-    ? parseDelimitedPreview(text, delimiter, {
-        maxRows: PREVIEW_PAGE_ROWS * 2 + 1,
-        maxColumns: LARGE_TEXT_MAX_COLUMNS + 1,
-        maxCellLength: FIRST_SCREEN_BYTES,
-        inputComplete: complete,
-      }).rows
-    : text
-        .replace(/\r?\n$|\r$/, "")
-        .split(/\r\n|\n|\r/)
-        .slice(0, PREVIEW_PAGE_ROWS * 2 + 1)
-        .map((line) => [line]);
-  // A byte range can end inside a quoted record or a UTF-8 character.
-  if (!complete) rows.pop();
-  return rows.slice(0, PREVIEW_PAGE_ROWS * 2);
+  const limit = PREVIEW_PAGE_ROWS * 2;
+  if (!delimiter) {
+    const lines = text.split(/\r\n|\n|\r/, limit + 1);
+    if (!complete || lines.at(-1) === "") lines.pop();
+    return lines.slice(0, limit).map((line) => [line]);
+  }
+  const { rows, truncated } = parseDelimitedPreview(text, delimiter, {
+    maxRows: limit + 1,
+    maxColumns: LARGE_TEXT_MAX_COLUMNS + 1,
+    maxCellLength: FIRST_SCREEN_BYTES,
+    inputComplete: complete,
+  });
+  // The parser consumes record terminators, but a trailing newline inside an open quote
+  // still belongs to an incomplete field.
+  if (!complete && (truncated || !/[\r\n]$/.test(text))) rows.pop();
+  return rows.slice(0, limit);
 }
 
 type TablePage = Pick<Extract<TextPreviewResult, { type: "page" }>, "rows" | "rowIds">;
@@ -96,10 +100,71 @@ function rememberFirstScreen(src: string, text: string, complete: boolean) {
     recentFirstScreens.delete(recentFirstScreens.keys().next().value!);
 }
 
+// Workspace URLs include the environment, file revision and explicit refresh. Keep the
+// in-flight read and its index only while a pane still owns them.
+const indexedFiles = new Map<string, { worker: Worker; readers: number }>();
+type PreviewChannel = Pick<MessagePort, "postMessage" | "addEventListener" | "removeEventListener">;
+
+function openPreviewChannel(
+  input: Extract<TextPreviewRequest, { type: "open" }>,
+  workspace: boolean,
+  signal: AbortSignal,
+  receive: (result: TextPreviewResult, engine: PreviewChannel) => void,
+  fail: () => void,
+) {
+  const key =
+    workspace && input.src && input.text === undefined
+      ? JSON.stringify([input.src, input.delimiter, input.sizeBytes])
+      : null;
+  const existing = key ? indexedFiles.get(key) : undefined;
+  const source = existing ?? {
+    worker: new Worker(new URL("./largeText.worker.ts", import.meta.url), { type: "module" }),
+    readers: 0,
+  };
+  if (key && !existing) indexedFiles.set(key, source);
+  source.readers++;
+  const channel = existing ? new MessageChannel() : null;
+  const engine: PreviewChannel = channel?.port1 ?? source.worker;
+  const forget = () => {
+    if (key && indexedFiles.get(key) === source) indexedFiles.delete(key);
+  };
+  signal.addEventListener("abort", () => {
+    if (--source.readers === 0) {
+      forget();
+      source.worker.terminate();
+    } else engine.postMessage({ type: "release" }, []);
+    channel?.port1.close();
+  });
+  engine.addEventListener(
+    "message",
+    (event: MessageEvent<TextPreviewResult>) => {
+      const result = event.data;
+      if (result.type === "error" && result.operation === "open") forget();
+      receive(result, engine);
+    },
+    { signal },
+  );
+  source.worker.addEventListener(
+    "error",
+    () => {
+      forget();
+      fail();
+    },
+    { signal },
+  );
+  if (channel) {
+    channel.port1.start();
+    source.worker.postMessage({ type: "attach", port: channel.port2 }, [channel.port2]);
+  } else engine.postMessage(input, []);
+  return engine;
+}
+
 export default function LargeTextViewer(props: {
   readonly name: string;
   readonly sheet?: boolean;
   readonly src?: string;
+  /** A workspace read can supply the first screen, but never the full file for Copy. */
+  readonly preview?: string;
   readonly text?: string;
   readonly truncated?: boolean;
   readonly sizeBytes?: number;
@@ -112,15 +177,26 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
+  const owner = useOwnerWindow();
   const locale = useFormattingLocale();
   const countFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
   const [initial] = useState(() => {
-    const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
-    return cached ? firstScreenState(cached.text, props.delimiter, cached.complete) : null;
+    if (!props.src || props.sizeBytes === 0 || (props.sizeBytes ?? 0) > LARGE_TEXT_MAX_BYTES)
+      return null;
+    const prefix = props.preview
+      ? { text: props.preview.slice(0, FIRST_SCREEN_BYTES), complete: false }
+      : recentFirstScreens.get(props.src);
+    return prefix
+      ? {
+          src: props.src,
+          delimiter: props.delimiter,
+          screen: firstScreenState(prefix.text, props.delimiter, prefix.complete),
+        }
+      : null;
   });
-  const [meta, setMeta] = useState<Meta | null>(initial?.meta ?? null);
+  const [meta, setMeta] = useState<Meta | null>(initial?.screen?.meta ?? null);
   const [query, setQuery] = useState(emptyTableQuery);
   const [view, setView] = useState<{ revision: number; count: number }>();
   const [busy, setBusy] = useState(false);
@@ -128,9 +204,10 @@ export default function LargeTextViewer(props: {
   const [layout, setLayout] = useState(emptyTableLayout);
   const valueRequest = useRef(0);
   const revision = useRef(0);
-  const [pages, setPages] = useState(initial?.pages ?? new Map<number, TablePage>());
+  const [pages, setPages] = useState(initial?.screen?.pages ?? new Map<number, TablePage>());
   const [error, setError] = useState<Extract<TextPreviewResult, { type: "error" }> | null>(null);
-  const worker = useRef<Worker | null>(null);
+  const workspace = props.preview !== undefined;
+  const worker = useRef<PreviewChannel | null>(null);
   const workerReady = useRef(false);
   const clipboardSession = useRef<{ writing: boolean; staged?: string }>({ writing: false });
   const copyPending = useRef<{
@@ -138,25 +215,36 @@ export default function LargeTextViewer(props: {
     resolve: (text: string) => void;
     reject: (cause: Error) => void;
   } | null>(null);
-  const pending = useRef(new Set<number>());
+  const pending = useRef(new Map<number, "prefix" | "visible" | "hidden">());
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the prefix fetch and indexing worker, cancelling requests and pending copies when the source changes or unmounts.
   useEffect(() => {
     // oxlint-disable-next-line react/set-state-in-effect -- A replacement source must discard the previous worker's error and pages.
     setError(null);
-    setMeta(null);
+    const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
+    const sameSource =
+      initial &&
+      props.sizeBytes !== 0 &&
+      initial.src === props.src &&
+      initial.delimiter === props.delimiter;
+    const restored = sameSource
+      ? initial.screen
+      : cached && props.sizeBytes !== 0
+        ? firstScreenState(cached.text, props.delimiter, cached.complete)
+        : null;
+    setMeta(restored?.meta ?? null);
     revision.current = 0;
     setQuery(emptyTableQuery);
     setBusy(false);
     setView(undefined);
     setPinned(false);
     setLayout(emptyTableLayout);
-    setPages(new Map());
+    setPages(restored?.pages ?? new Map());
     if ((props.sizeBytes ?? 0) > LARGE_TEXT_MAX_BYTES) return;
     const controller = new AbortController();
     let indexed = false;
-    let prefetched = false;
+    let prefetched = !!restored;
     const paintFirstScreen = (text: string, complete: boolean) => {
       if (indexed || controller.signal.aborted) return;
       const screen = firstScreenState(text, props.delimiter, complete);
@@ -166,106 +254,102 @@ export default function LargeTextViewer(props: {
       setMeta(screen.meta);
     };
     let workerStarted = false;
+    let completeFile: Blob | undefined;
+    let frame: number | undefined;
     let prefixTimer: ReturnType<typeof setTimeout> | undefined;
     const startWorker = () => {
       clearTimeout(prefixTimer);
       if (workerStarted || controller.signal.aborted) return;
       workerStarted = true;
-      const engine = new Worker(new URL("./largeText.worker.ts", import.meta.url), {
-        type: "module",
-      });
-      worker.current = engine;
-      engine.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
-        if (controller.signal.aborted) return;
-        const result = event.data;
-        if (result.type === "copy") {
-          copyPending.current?.resolve(result.text);
-          copyPending.current = null;
-        } else if (result.type === "error") {
-          copyPending.current?.reject(new Error(previewFailureText(result, readMessages())));
-          copyPending.current = null;
-          if (result.operation !== "copy") setError(result);
-        } else if (result.type === "meta") {
-          indexed = true;
-          if (result.complete && !workerReady.current) {
-            workerReady.current = true;
-            if (copyPending.current?.waitingForIndex) engine.postMessage({ type: "copy" }, []);
-          }
-          if (prefetched) {
-            // Keeps the painted first screen until the worker's own pages replace it.
-            prefetched = false;
-            pending.current.clear();
-            for (const index of [0, 1]) {
-              if (index * PREVIEW_PAGE_ROWS >= result.count) break;
-              pending.current.add(index);
-              engine.postMessage({ type: "page", index }, []);
-            }
-          }
-          setMeta(result);
-        } else if (result.type === "page") {
-          if (result.revision !== revision.current) return;
-          if (result.viewCount !== undefined) {
-            pending.current.clear();
-            setView({ revision: result.revision, count: result.viewCount });
-            setPages(new Map([[0, result]]));
-            setBusy(false);
-            return;
-          }
-          pending.current.delete(result.index);
-          setPages((old) => {
-            const previous = old.get(result.index)?.rows;
-            if (
-              previous?.length === result.rows.length &&
-              previous.every(
-                (row, index) =>
-                  row.length === result.rows[index]!.length &&
-                  row.every((cell, column) => cell === result.rows[index]![column]),
-              )
-            )
-              return old;
-            const next = new Map(old);
-            next.delete(result.index);
-            next.set(result.index, result);
-            if (next.size > 12) next.delete([...next.keys()].find((key) => key !== 0)!);
-            return next;
-          });
-        }
-      });
-      engine.addEventListener("error", () => {
-        if (controller.signal.aborted) return;
-        copyPending.current?.reject(new Error(readMessages()(msg("The text viewer stopped."))));
-        copyPending.current = null;
-        setError({
-          type: "error",
-          operation: "open",
-          message: readMessages()(
-            msg("Could not load the text viewer. Close the file and try again."),
-          ),
-        });
-      });
-      engine.postMessage(
+      worker.current = openPreviewChannel(
         {
           type: "open",
           src: props.src,
-          text: props.text,
+          text: props.text ?? completeFile,
           truncated: props.truncated,
           sizeBytes: props.sizeBytes,
           delimiter: props.delimiter,
         },
-        [],
+        workspace,
+        controller.signal,
+        (result, engine) => {
+          if (result.type === "copy") {
+            copyPending.current?.resolve(result.text);
+            copyPending.current = null;
+          } else if (result.type === "error") {
+            copyPending.current?.reject(new Error(previewFailureText(result, readMessages())));
+            copyPending.current = null;
+            if (result.operation !== "copy") setError(result);
+          } else if (result.type === "meta") {
+            indexed = true;
+            if (result.complete && !workerReady.current) {
+              workerReady.current = true;
+              if (copyPending.current?.waitingForIndex) engine.postMessage({ type: "copy" }, []);
+            }
+            if (prefetched && result.count > PREVIEW_PAGE_ROWS) {
+              // The worker publishes page zero before metadata. Refresh only the second prefix page.
+              prefetched = false;
+              pending.current.set(1, "prefix");
+              engine.postMessage({ type: "page", index: 1 }, []);
+            }
+            setMeta(result);
+          } else if (result.type === "page") {
+            if (result.revision !== revision.current) return;
+            if (result.viewCount !== undefined) {
+              pending.current.clear();
+              setView({ revision: result.revision, count: result.viewCount });
+              setPages(new Map([[0, result]]));
+              setBusy(false);
+              return;
+            }
+            const status = pending.current.get(result.index);
+            pending.current.delete(result.index);
+            // Late replies from a scrollbar drag must not evict the current viewport.
+            if (status === "hidden") return;
+            setPages((old) => {
+              const previous = old.get(result.index)?.rows;
+              if (
+                previous?.length === result.rows.length &&
+                previous.every(
+                  (row, index) =>
+                    row.length === result.rows[index]!.length &&
+                    row.every((cell, column) => cell === result.rows[index]![column]),
+                )
+              )
+                return old;
+              const next = new Map(old);
+              next.delete(result.index);
+              next.set(result.index, result);
+              if (next.size > 12) next.delete([...next.keys()].find((key) => key !== 0)!);
+              return next;
+            });
+          }
+        },
+        () => {
+          copyPending.current?.reject(new Error(readMessages()(msg("The text viewer stopped."))));
+          copyPending.current = null;
+          setError({
+            type: "error",
+            operation: "open",
+            message: readMessages()(
+              msg("Could not load the text viewer. Close the file and try again."),
+            ),
+          });
+        },
       );
     };
     const scheduleWorker = () => {
-      if (prefetched) requestAnimationFrame(() => requestAnimationFrame(startWorker));
-      else startWorker();
+      if (controller.signal.aborted || workerStarted) return;
+      if (!prefetched) return startWorker();
+      frame = owner.requestAnimationFrame(() => {
+        frame = owner.requestAnimationFrame(startWorker);
+      });
     };
     // Only this bounded prefix is parsed on the main thread. Indexing the full
     // file and fetching later pages remain in the worker.
-    const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
     if (props.sizeBytes === 0) {
       startWorker();
-    } else if (cached) {
-      paintFirstScreen(cached.text, cached.complete);
+    } else if (sameSource || cached) {
       scheduleWorker();
     } else if (props.text !== undefined) {
       paintFirstScreen(
@@ -288,18 +372,28 @@ export default function LargeTextViewer(props: {
         signal: prefix.signal,
       })
         .then(async (response) => {
+          const total = filePreviewResponseSize(response);
+          const range = /^bytes 0-(\d+)\/(?:\d+|\*)$/i.exec(
+            response.headers.get("content-range") ?? "",
+          );
           if (
-            !response.ok ||
-            Number(response.headers.get("content-length")) > FIRST_SCREEN_BYTES ||
-            response.status !== 206
+            response.status !== 206 ||
+            !range ||
+            Number(range[1]) >= FIRST_SCREEN_BYTES ||
+            Number(response.headers.get("content-length")) > FIRST_SCREEN_BYTES
           ) {
             await response.body?.cancel();
             return;
           }
-          const total = Number(response.headers.get("content-range")?.split("/")[1]);
-          const text = await response.text();
-          rememberFirstScreen(src, text, total <= FIRST_SCREEN_BYTES);
-          paintFirstScreen(text, total <= FIRST_SCREEN_BYTES);
+          const blob = await response.blob();
+          if (prefix.signal.aborted || blob.size !== Number(range[1]) + 1) return;
+          const complete = total === blob.size;
+          // A complete range needs no second download. Keep original bytes for legacy encodings.
+          if (complete) completeFile = blob;
+          const text = await blob.text();
+          if (prefix.signal.aborted) return;
+          rememberFirstScreen(src, text, complete);
+          paintFirstScreen(text, complete);
         })
         .catch(() => {
           // The worker reports authorization, network and format failures.
@@ -308,16 +402,34 @@ export default function LargeTextViewer(props: {
     } else startWorker();
     return () => {
       controller.abort();
+      if (frame !== undefined) owner.cancelAnimationFrame(frame);
       clearTimeout(prefixTimer);
       copyPending.current?.reject(new Error(readMessages()(msg("Preview closed."))));
       copyPending.current = null;
-      worker.current?.terminate();
       worker.current = null;
       workerReady.current = false;
       clipboardSession.current = { writing: false };
       pending.current.clear();
     };
-  }, [props.src, props.text, props.truncated, props.delimiter, props.sizeBytes]);
+  }, [
+    initial,
+    owner,
+    props.src,
+    props.text,
+    workspace,
+    props.truncated,
+    props.delimiter,
+    props.sizeBytes,
+  ]);
+  const loadPage = useStableCallback((page: number) => {
+    const requests = pending.current;
+    if (page === 0 || requests.get(page) === "prefix" || !worker.current) return;
+    if (!requests.has(page)) worker.current.postMessage({ type: "page", index: page }, []);
+    requests.set(page, "visible");
+    return () => {
+      if (requests.get(page) === "visible") requests.set(page, "hidden");
+    };
+  });
   const loadValues: TableControls["loadValues"] = useStableCallback(
     (column: number, search: string, receive: (result: ColumnValues | null) => void) => {
       const engine = worker.current;
@@ -343,9 +455,13 @@ export default function LargeTextViewer(props: {
     worker.current?.postMessage({ type: "query", revision: ++revision.current, query });
   };
   const active = !!query.sort || Object.keys(query.filters).length > 0;
-  const readContents = (waitForIndex: boolean) =>
+  const layoutChanged =
+    layout.order?.some((source, position) => source !== position) ||
+    Object.keys(layout.widths).length > 0 ||
+    Object.keys(layout.heights).length > 0;
+  const readContents = (copyView: boolean) =>
     new Promise<string>((resolve, reject) => {
-      if (!worker.current && !waitForIndex) {
+      if (error || (props.sizeBytes ?? 0) > LARGE_TEXT_MAX_BYTES) {
         reject(new Error(messages(msg("The file is unavailable."))));
         return;
       }
@@ -353,10 +469,10 @@ export default function LargeTextViewer(props: {
         reject(new Error(messages(msg("Another copy is in progress."))));
         return;
       }
-      const waitingForIndex = waitForIndex && !workerReady.current;
+      const waitingForIndex = !workerReady.current;
       copyPending.current = { resolve, reject, waitingForIndex };
       if (!waitingForIndex)
-        worker.current?.postMessage({ type: "copy", view: waitForIndex && active }, []);
+        worker.current?.postMessage({ type: "copy", view: copyView && active }, []);
     });
   useImperativeHandle(props.copyContents, () => () => readContents(false), [readContents]);
   const copyAll = async (clipboard: DataTransfer) => {
@@ -459,7 +575,7 @@ export default function LargeTextViewer(props: {
             <PinIcon className="size-3.5" />
           </FileSurfaceAction>
         )}
-        {(active || layout !== emptyTableLayout) && (
+        {(active || layoutChanged) && (
           <FileSurfaceAction
             label={gt`Reset`}
             onPress={() => {
@@ -509,11 +625,7 @@ export default function LargeTextViewer(props: {
             pages.get(Math.floor(index / PREVIEW_PAGE_ROWS))?.rowIds?.[index % PREVIEW_PAGE_ROWS] ??
             index
           }
-          loadPage={(page) => {
-            if (pending.current.has(page)) return;
-            pending.current.add(page);
-            worker.current?.postMessage({ type: "page", index: page });
-          }}
+          loadPage={loadPage}
         />
       ) : (
         <div className="flex flex-1 items-center justify-center p-6 text-xs text-muted-foreground">

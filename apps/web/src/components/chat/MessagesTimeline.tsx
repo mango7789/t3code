@@ -75,7 +75,7 @@ import {
 import { type PendingApproval, type TimelineEntry } from "../../session-logic";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { type ChatFileAttachment, type TurnDiffSummary } from "../../types";
-import { restartCardSources, type RestartRun } from "../../lib/turnFiles";
+import { type RestartRun } from "../../lib/turnFiles";
 import {
   ArrowRightIcon,
   BotIcon,
@@ -174,7 +174,11 @@ import {
 } from "./timelineViewport";
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
-import { useStableHandoffRuns, useIncrementalTimelineRows } from "./useTimelineRows";
+import {
+  useStableHandoffRuns,
+  useStableRestartCards,
+  useIncrementalTimelineRows,
+} from "./useTimelineRows";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -853,6 +857,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   // Run status/timestamps change per stream event; keep them out of shared row context.
   const runs = useStableHandoffRuns(runsProp);
+  const restartCards = useStableRestartCards(runsProp, turnDiffSummaries, turnEdits);
   const minimapRows = deriveTimelineMinimapRows(rows);
   const restoreRowIndex = restoringThreadPosition
     ? (resolveTimelineOpeningTarget(rows, rememberedPosition, anchorLastUserMessage)?.index ?? -1)
@@ -1438,7 +1443,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .map((approval) => [approval.requestId, approval]),
   );
   const sharedState: TimelineRowSharedState = {
-    restartCards: restartCardSources(runsProp, turnDiffSummaries, turnEdits),
+    restartCards,
     turnEdits,
     diffRoot,
     pendingApprovals: pendingApprovalsByRequestId,

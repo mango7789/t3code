@@ -115,6 +115,7 @@ function PlainViewer(props: Parameters<typeof LargeFilePreview>[0]) {
       <LargeTextViewer
         name={props.name}
         src={props.src}
+        preview={props.preview}
         {...(props.sizeBytes > 0 ? { sizeBytes: props.sizeBytes } : {})}
         copyContents={props.copyContents}
         onRetry={props.onRetry}

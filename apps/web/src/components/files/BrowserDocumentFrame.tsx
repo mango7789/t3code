@@ -31,6 +31,7 @@ import {
   lazy,
   type ReactNode,
   Suspense,
+  useContext,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -40,6 +41,7 @@ import {
 import { isElectron } from "~/env";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import type { PdfViewState } from "./PdfViewer";
+import { PreviewPositionKey } from "./previewPosition";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
@@ -90,16 +92,27 @@ function PdfDocument(props: {
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
 }) {
-  const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
+  const fileKey = useContext(PreviewPositionKey);
+  // Only a new revision consumes the exact reading position.
+  const [position] = useState(() => {
+    let view: PdfViewState = { page: 0, offset: 0, zoom: null, left: 0 };
+    return {
+      read: () => view,
+      save(next: PdfViewState) {
+        view = next;
+      },
+    };
+  });
   return (
     <PdfDocumentRevision
       key={props.documentKey}
       src={props.src}
       title={props.title}
       isLocalFile={props.isLocalFile}
-      positionKey={props.documentKey}
-      initialView={view}
-      onViewChange={setView}
+      positionKey={
+        fileKey === null ? props.documentKey : JSON.stringify([fileKey, props.documentKey])
+      }
+      position={position}
       threadRef={props.threadRef}
       actions={props.actions}
     />
@@ -112,12 +125,12 @@ function PdfDocumentRevision(props: {
   title: string;
   isLocalFile: boolean;
   positionKey: string;
-  initialView: PdfViewState;
-  onViewChange: (view: PdfViewState) => void;
+  position: { read: () => PdfViewState; save: (view: PdfViewState) => void };
   threadRef: ScopedThreadRef | undefined;
   actions?: ReactNode;
 }) {
   const [src] = useState(props.src);
+  const [initialView] = useState(props.position.read);
   const openLink = useOpenLink(props.threadRef);
   // The Electron shell does not enable PDF plugins. WebKit embeds on iOS
   // expose only the first page, even when pdfViewerEnabled reports support.
@@ -141,8 +154,8 @@ function PdfDocumentRevision(props: {
         title={props.title}
         isLocalFile={props.isLocalFile}
         positionKey={props.positionKey}
-        initialView={props.initialView}
-        onViewChange={props.onViewChange}
+        initialView={initialView}
+        onViewChange={props.position.save}
         onOpenLink={(url, event) => {
           void openLink(url, { event }).catch((cause: unknown) => console.error(cause));
         }}

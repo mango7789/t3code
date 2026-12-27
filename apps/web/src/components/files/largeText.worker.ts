@@ -16,8 +16,10 @@ import {
 import { PreviewError, previewFailure } from "./previewFailure";
 
 const chunks: { start: number; blob: Blob }[] = [];
-const offsets: Float64Array[] = [new Float64Array(65536)];
+// The preview byte limit keeps every offset within 32 bits.
+const offsets: Uint32Array[] = [new Uint32Array(65536)];
 let entries = 1;
+let standaloneCRs = 0;
 let size = 0;
 let delimiter: "," | ";" | "\t" | null = null;
 let complete = false;
@@ -31,8 +33,8 @@ const MAX_RECORD_BYTES = 1024 * 1024;
 function reply(value: TextPreviewResult) {
   self.postMessage(value, { transfer: [] });
 }
-function meta() {
-  reply({
+function meta(reader = primary) {
+  reader.reply({
     type: "meta",
     count: entries - 1,
     columns: Math.min(LARGE_TEXT_MAX_COLUMNS, columns),
@@ -45,10 +47,10 @@ function at(index: number) {
   return offsets[index >>> 16]![index & 65535]!;
 }
 function set(index: number, value: number) {
-  offsets[index >>> 16] ??= new Float64Array(65536);
+  offsets[index >>> 16] ??= new Uint32Array(65536);
   offsets[index >>> 16]![index & 65535] = value;
 }
-async function read(start: number, end: number, as = encoding) {
+function sliceBytes(start: number, end: number) {
   let low = 0;
   let high = chunks.length;
   while (low + 1 < high) {
@@ -62,16 +64,53 @@ async function read(start: number, end: number, as = encoding) {
     if (part.start >= end) break;
     parts.push(part.blob.slice(Math.max(0, start - part.start), end - part.start));
   }
-  const bytes = await new Blob(parts).arrayBuffer();
+  return parts.length === 1 ? parts[0]! : new Blob(parts);
+}
+function recordBlob(row: number) {
+  return sliceBytes(at(row), at(row + 1));
+}
+function decode(bytes: Uint8Array, start: number, as = encoding) {
   try {
     return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
   } catch {
     throw new PreviewError({ code: "text-not-utf8" });
   }
 }
-let revision = 0;
-let requested = 0;
-let order: Uint32Array | undefined;
+async function read(start: number, end: number, as = encoding) {
+  const bytes = await sliceBytes(start, end).arrayBuffer();
+  return decode(new Uint8Array(bytes), start, as);
+}
+type AscendingGroups = { column: number; ties: Uint8Array; end: number };
+// Only completed bytes and row boundaries are shared. Queries and replies belong to one pane.
+interface Reader {
+  reply: (value: TextPreviewResult) => void;
+  revision: number;
+  requested: number;
+  valuesRequest?: number | undefined;
+  order?:
+    | {
+        rows: Uint32Array;
+        filters: string;
+        ascending: AscendingGroups | undefined;
+      }
+    | undefined;
+}
+
+const primary: Reader = { reply, revision: 0, requested: 0 };
+
+// Equal keys retain file order and empty values stay last. An in-flight copy may still
+// be reading the previous index, so write the reversed groups into a separate array.
+function descendingOrder(rows: Uint32Array, { ties, end }: AscendingGroups) {
+  const result = rows.slice();
+  let write = 1;
+  while (end > 1) {
+    let start = end - 1;
+    while (ties[start >>> 3]! & (1 << (start & 7))) start--;
+    for (let i = start; i < end; i++) result[write++] = rows[i]!;
+    end = start;
+  }
+  return result;
+}
 
 function records(text: string, maxRows: number) {
   return parseDelimitedPreview(text, delimiter!, {
@@ -110,10 +149,27 @@ function tableTests(filters: TableQuery["filters"], except?: number) {
     });
 }
 
-async function* tableBatches() {
+const TABLE_BATCH_ROWS = 1024;
+
+function isSparse(rows: Uint32Array) {
+  return (rows.length - 1) * TABLE_BATCH_ROWS < (entries - 2) * PREVIEW_PAGE_ROWS;
+}
+
+async function* tableBatches(selected?: Uint32Array) {
+  if (selected) {
+    for (let start = 1; start < selected.length; start += PREVIEW_PAGE_ROWS) {
+      const ids = Array.from(selected.subarray(start, start + PREVIEW_PAGE_ROWS));
+      yield { start, rows: await indexedRows(ids) };
+    }
+    return;
+  }
   for (let start = 1; start < entries - 1;) {
     let end = start + 1;
-    while (end < entries - 1 && end - start < 1024 && at(end + 1) - at(start) <= MAX_RECORD_BYTES)
+    while (
+      end < entries - 1 &&
+      end - start < TABLE_BATCH_ROWS &&
+      at(end + 1) - at(start) <= MAX_RECORD_BYTES
+    )
       end++;
     const text = await read(at(start), at(end));
     yield { start, rows: records(text, end - start) };
@@ -121,21 +177,29 @@ async function* tableBatches() {
   }
 }
 
-let valuesRequest: number | undefined;
-async function columnValues({
-  id,
-  column,
-  search,
-  filters,
-}: Extract<TextPreviewRequest, { type: "values" }>) {
-  valuesRequest = id;
-  const tests = tableTests(filters, column);
+async function columnValues(
+  reader: Reader,
+  { id, column, search, filters }: Extract<TextPreviewRequest, { type: "values" }>,
+) {
+  reader.valuesRequest = id;
+  // A column's own filter must never hide options. Truncation follows file order.
+  const { order } = reader;
+  const selected =
+    order &&
+    filters[column] === undefined &&
+    isSparse(order.rows) &&
+    order.filters === JSON.stringify(filters)
+      ? order.rows.slice().sort()
+      : undefined;
+  const tests = selected ? [] : tableTests(filters, column);
   const term = search.toLowerCase();
+  const includeBlank = term === "";
+  const includeNull = "null".includes(term);
   const values = new Set<string>();
   let truncated = false;
   let chars = 0;
-  for await (const { rows } of tableBatches()) {
-    if (valuesRequest !== id) return;
+  for await (const { rows } of tableBatches(selected)) {
+    if (reader.valuesRequest !== id) return;
     for (const row of rows) {
       if (!tests.every((test) => test(row))) continue;
       const value = filterValue(row[column] ?? "");
@@ -148,65 +212,125 @@ async function columnValues({
       values.add(value);
       chars += value.length;
     }
+    if (truncated && (!includeBlank || values.has("")) && (!includeNull || values.has("NULL")))
+      break;
   }
   const collator = new Intl.Collator(undefined, { numeric: true });
   const rank = (value: string) => (value === "" ? 0 : value === "NULL" ? 1 : 2);
   const sorted = [...values].sort((a, b) => rank(a) - rank(b) || collator.compare(a, b));
-  reply({ type: "values", id, result: { values: sorted, truncated } });
+  reader.reply({ type: "values", id, result: { values: sorted, truncated } });
 }
 
-async function queryTable(id: number, { sort, filters }: TableQuery) {
+function sortRows(
+  rows: Uint32Array,
+  keys: readonly (string | number)[],
+  sort: NonNullable<TableQuery["sort"]>,
+): AscendingGroups | undefined {
+  const sign = sort.direction === "ascending" ? 1 : -1;
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const compare = (a: number, b: number) => {
+    const x = keys[a]!,
+      y = keys[b]!;
+    if (x === y) return 0;
+    if (x === "" || y === "") return Number(x === "") - Number(y === "");
+    if (typeof x === "number") return sign * (typeof y === "number" ? x - y : -1);
+    return sign * (typeof y === "number" ? 1 : collator.compare(x, y));
+  };
+  rows.subarray(1).sort(compare);
+  if (sort.direction !== "ascending") return;
+  // Keep one bit per row for the next header click instead of retaining the sort keys.
+  let end = rows.length;
+  while (end > 1 && keys[rows[end - 1]!] === "") end--;
+  const ties = new Uint8Array(Math.ceil(end / 8));
+  for (let i = 2; i < end; i++) {
+    if (compare(rows[i - 1]!, rows[i]!) === 0) ties[i >>> 3]! |= 1 << (i & 7);
+  }
+  return { column: sort.column, ties, end };
+}
+
+async function queryTable(reader: Reader, id: number, { sort, filters }: TableQuery) {
   if (!complete || !delimiter) return;
-  requested = id;
-  const tests = tableTests(filters);
+  reader.requested = id;
+  const { order } = reader;
+  const filterKey = JSON.stringify(filters);
+  const previous = order?.filters === filterKey ? order : undefined;
   let result: Uint32Array | undefined;
-  if (sort || tests.length) {
+  let groups: AscendingGroups | undefined;
+  if (previous && sort?.direction === "descending" && previous.ascending?.column === sort.column) {
+    result = descendingOrder(previous.rows, previous.ascending);
+  } else if (!sort && !Object.keys(filters).length) {
+    result = undefined;
+  } else if (previous && (!sort || isSparse(previous.rows))) {
+    // Start in file order for ties. Sparse results need fewer page reads than a full scan.
+    result = previous.rows.slice().sort();
+    if (sort && result.length > 2) {
+      const keys: (string | number)[] = [];
+      for await (const { start, rows } of tableBatches(result)) {
+        if (id !== reader.requested) return;
+        for (const [index, row] of rows.entries()) {
+          keys[result[start + index]!] = sortKey(row[sort.column] ?? "");
+        }
+      }
+      groups = sortRows(result, keys, sort);
+    }
+  } else {
+    const tests = tableTests(filters);
     const matches = new Uint32Array(entries - 1);
     const keys: (string | number)[] = [];
     let count = 1;
     for await (const { start, rows } of tableBatches()) {
-      if (id !== requested) return;
+      if (id !== reader.requested) return;
       for (const [offset, row] of rows.entries()) {
         if (!tests.every((test) => test(row))) continue;
         matches[count++] = start + offset;
         if (sort) keys[start + offset] = sortKey(row[sort.column] ?? "");
       }
     }
-    result = matches.subarray(0, count);
-    if (sort) {
-      const sign = sort.direction === "ascending" ? 1 : -1;
-      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-      result.subarray(1).sort((a, b) => {
-        const x = keys[a]!,
-          y = keys[b]!;
-        if (x === "" || y === "") return Number(x === "") - Number(y === "");
-        if (typeof x === "number") return sign * (typeof y === "number" ? x - y : -1);
-        return sign * (typeof y === "number" ? 1 : collator.compare(x, y));
-      });
-    }
+    // A subarray would keep the entire file's row index alive for a handful of hits.
+    result = count * 2 < matches.length ? matches.slice(0, count) : matches.subarray(0, count);
+    if (sort) groups = sortRows(result, keys, sort);
   }
-  order = result;
-  revision = id;
-  await page(0, true);
+  reader.order = result ? { rows: result, filters: filterKey, ascending: groups } : undefined;
+  reader.revision = id;
+  await page(0, reader, true);
 }
 
-async function page(index: number, changed = false) {
-  const id = revision;
+async function indexedRows(rowIds: number[]) {
+  const first = rowIds[0]!;
+  const last = rowIds[rowIds.length - 1]!;
+  const step = last < first ? -1 : 1;
+  if (rowIds.every((row, index) => row === first + index * step)) {
+    const text = await read(at(Math.min(first, last)), at(Math.max(first, last) + 1));
+    const rows = records(text, rowIds.length);
+    return step === 1 ? rows : rows.reverse();
+  }
+  // Parse at the original boundaries: sorting can move an unterminated row into the
+  // middle or put a lone CR next to a blank LF record.
+  const parts = rowIds.map(recordBlob);
+  const bytes = await new Blob(parts).arrayBuffer();
+  let offset = 0;
+  return rowIds.map((row, index) => {
+    const record = new Uint8Array(bytes, offset, parts[index]!.size);
+    offset += record.length;
+    return records(decode(record, at(row)), 1)[0] ?? [""];
+  });
+}
+
+async function page(index: number, reader = primary, changed = false) {
+  const { revision: id, order } = reader;
   const start = index * PREVIEW_PAGE_ROWS;
-  const count = order?.length ?? entries - 1;
+  const count = order?.rows.length ?? entries - 1;
   const end = Math.min(count, start + PREVIEW_PAGE_ROWS);
   if (start >= end) return;
   if (!complete) wantedPages.add(index);
   const as = encoding;
   let rows: string[][];
-  const rowIds = order ? Array.from(order.subarray(start, end)) : undefined;
+  const rowIds = order ? Array.from(order.rows.subarray(start, end)) : undefined;
   if (rowIds) {
-    rows = await Promise.all(
-      Array.from(rowIds, async (row) => records(await read(at(row), at(row + 1)), 1)[0] ?? [""]),
-    );
+    rows = await indexedRows(rowIds);
   } else {
     const text = await read(at(start), at(end), as);
-    if (as !== encoding) return page(index);
+    if (as !== encoding) return page(index, reader);
     rows = delimiter
       ? records(text, PREVIEW_PAGE_ROWS)
       : text
@@ -214,7 +338,7 @@ async function page(index: number, changed = false) {
           .split(/\r\n|\n|\r/)
           .map((line) => [line]);
   }
-  reply({
+  reader.reply({
     type: "page",
     index,
     rows,
@@ -224,12 +348,39 @@ async function page(index: number, changed = false) {
   });
 }
 
+function selectedRuns(rows: Uint32Array) {
+  if (rows.length === entries - 1) return null;
+  const starts = [0];
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i] === rows[i - 1]! + 1) continue;
+    // A scattered sort can have one run per row. Bound the number of Blob slices.
+    if (starts.length === PREVIEW_PAGE_ROWS) return null;
+    starts.push(i);
+  }
+  return starts.map((start, index) => {
+    const last = (starts[index + 1] ?? rows.length) - 1;
+    return sliceBytes(at(rows[start]!), at(rows[last]! + 1));
+  });
+}
+
 async function copyView(rows: Uint32Array) {
-  const source = new Uint8Array(await new Blob(chunks.map((chunk) => chunk.blob)).arrayBuffer());
-  const buffer = new Uint8Array(size + 1);
+  const compact = selectedRuns(rows);
+  const source = new Uint8Array(
+    await (compact ? new Blob(compact) : sliceBytes(0, size)).arrayBuffer(),
+  );
+  // The final record can end in a lone CR or have no separator at all.
+  if (compact && !standaloneCRs && !rows.subarray(0, -1).includes(entries - 2))
+    return new TextDecoder(encoding).decode(source);
+  const buffer = new Uint8Array(source.length + Math.min(rows.length, standaloneCRs + 1));
+  let offset = 0;
   let length = 0;
   for (const row of rows) {
-    const record = source.subarray(at(row), at(row + 1));
+    const start = compact ? offset : at(row);
+    const end = compact ? offset + at(row + 1) - at(row) : at(row + 1);
+    const record = source.subarray(start, end);
+    offset = end;
+    // A newly adjacent CR and blank LF record would otherwise parse as one CRLF.
+    if (record[0] === 10 && buffer[length - 1] === 13) buffer[length++] = 10;
     buffer.set(record, length);
     length += record.length;
     if (row === entries - 2 && record.at(-1) !== 10 && record.at(-1) !== 13 && row !== rows.at(-1))
@@ -267,7 +418,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
   let fieldStart = true;
   let cr = false;
   let rowColumns = 1;
-  let first = false;
+  let firstPageRows = 0;
   const utf8 = new TextDecoder("utf-8", { fatal: true });
   let legacy: ReturnType<typeof createLegacyTextEncodingDetector> | undefined;
   const checkEncoding = async (value?: Uint8Array) => {
@@ -353,6 +504,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
             set(entries - 1, pos + 1);
             continue;
           }
+          standaloneCRs++;
         }
         if (delimiter) {
           if (state === 1) {
@@ -393,10 +545,10 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         } else fieldStart = false;
       }
       size += value.length;
-      if (!first && entries > 1) {
-        meta();
+      if (!firstPageRows && entries > 1) {
+        firstPageRows = Math.min(entries - 1, PREVIEW_PAGE_ROWS);
         await page(0);
-        first = true;
+        meta();
       }
     }
     await checkEncoding();
@@ -410,34 +562,43 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
       columns = Math.max(columns, rowColumns);
     }
     complete = true;
+    if (firstPageRows < Math.min(entries - 1, PREVIEW_PAGE_ROWS)) await page(0);
+    wantedPages.clear();
     meta();
-    await page(0);
   } finally {
     void reader.cancel().catch(() => undefined);
   }
 }
-self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
-  const input = event.data;
+type ReaderRequest = Exclude<TextPreviewRequest, { type: "open" | "attach" }>;
+
+function handle(reader: Reader, input: ReaderRequest) {
+  if (input.type === "release") {
+    reader.requested = -1;
+    reader.valuesRequest = undefined;
+    reader.order = undefined;
+    return;
+  }
+  const { reply, order } = reader;
   if (input.type === "cancelValues") {
-    if (valuesRequest === input.id) valuesRequest = undefined;
+    if (reader.valuesRequest === input.id) reader.valuesRequest = undefined;
     return;
   }
   if (input.type === "values") {
-    void columnValues(input).catch(() => reply({ type: "values", id: input.id, result: null }));
+    void columnValues(reader, input).catch(() =>
+      reply({ type: "values", id: input.id, result: null }),
+    );
     return;
   }
   void (
-    input.type === "open"
-      ? open(input)
-      : input.type === "page"
-        ? page(input.index)
-        : input.type === "query"
-          ? queryTable(input.revision, input.query)
-          : complete
-            ? (input.view && order ? copyView(order) : read(0, size)).then((text) =>
-                reply({ type: "copy", text }),
-              )
-            : Promise.reject(new PreviewError({ code: "text-copy-before-loaded" }))
+    input.type === "page"
+      ? page(input.index, reader)
+      : input.type === "query"
+        ? queryTable(reader, input.revision, input.query)
+        : complete
+          ? (input.view && order ? copyView(order.rows) : read(0, size)).then((text) =>
+              reply({ type: "copy", text }),
+            )
+          : Promise.reject(new PreviewError({ code: "text-copy-before-loaded" }))
   ).catch((cause: unknown) =>
     reply({
       type: "error",
@@ -445,4 +606,32 @@ self.addEventListener("message", (event: MessageEvent<TextPreviewRequest>) => {
       ...previewFailure(cause, "read-failed"),
     }),
   );
+}
+
+let indexing: Promise<void>;
+async function attach(port: MessagePort) {
+  const pane: Reader = { reply: (result) => port.postMessage(result), revision: 0, requested: 0 };
+  try {
+    // The port queues requests until the final encoding and all row boundaries are known.
+    await indexing;
+    await page(0, pane);
+    meta(pane);
+    port.onmessage = (event: MessageEvent<ReaderRequest>) => {
+      handle(pane, event.data);
+      if (event.data.type === "release") port.close();
+    };
+  } catch (cause) {
+    pane.reply({ type: "error", operation: "open", ...previewFailure(cause, "read-failed") });
+    port.close();
+  }
+}
+
+self.addEventListener("message", ({ data }: MessageEvent<TextPreviewRequest>) => {
+  if (data.type === "open") {
+    indexing = open(data);
+    void indexing.catch((cause: unknown) =>
+      reply({ type: "error", operation: "open", ...previewFailure(cause, "read-failed") }),
+    );
+  } else if (data.type === "attach") void attach(data.port);
+  else handle(primary, data);
 });

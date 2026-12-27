@@ -7,9 +7,63 @@ import {
 } from "@t3tools/client-runtime/work-log/embedded-scripts";
 
 import { useDiffThemeName } from "../../lib/diffRendering";
+import { LRUCache } from "../../lib/lruCache";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 
 const NO_EMBEDDED_SCRIPTS: ReadonlyArray<EmbeddedScript> = [];
+const MAX_CACHED_CODE_CHARS = 16_384;
+
+type KeyedLine = ReturnType<typeof keyedLines<SyntaxToken>>[number];
+interface CachedHighlight {
+  readonly lines: ReadonlyArray<KeyedLine>;
+  words?: ReadonlyArray<ReadonlyArray<string | Word>>;
+}
+
+const highlightedTokensCache = new LRUCache<CachedHighlight>(512, 4_000_000);
+
+function embeddedSignature(embedded: ReadonlyArray<EmbeddedScript>): string {
+  if (embedded.length === 0) return "";
+  let sig = "";
+  for (let index = 0; index < embedded.length; index++) {
+    const script = embedded[index]!;
+    if (index > 0) sig += ",";
+    sig += `${script.language}:${script.starts[0] ?? 0}:${script.ends.at(-1) ?? 0}:${script.text.length}`;
+  }
+  return sig;
+}
+
+export function resolveCachedHighlightedLines(
+  code: string,
+  language: string,
+  themeName: string,
+  embedded: ReadonlyArray<EmbeddedScript>,
+  tokenize: (text: string, lang: string) => ReadonlyArray<ReadonlyArray<SyntaxToken>>,
+): CachedHighlight {
+  const cacheable = code.length <= MAX_CACHED_CODE_CHARS;
+  const cacheKey = cacheable
+    ? `${themeName}\0${language}\0${embeddedSignature(embedded)}\0${code}`
+    : "";
+  if (cacheable) {
+    const cached = highlightedTokensCache.get(cacheKey);
+    if (cached !== null) return cached;
+  }
+  const lines = keyedLines(
+    code,
+    withEmbeddedScripts(code, tokenize(code, language), embedded, tokenize),
+  );
+  const entry: CachedHighlight = { lines };
+  if (cacheable) {
+    let tokenCount = 0;
+    for (const line of lines) tokenCount += line.tokens.length;
+    highlightedTokensCache.set(cacheKey, entry, Math.max(256, code.length * 8 + tokenCount * 48));
+  }
+  return entry;
+}
+
+function resolveCachedWords(entry: CachedHighlight): ReadonlyArray<ReadonlyArray<string | Word>> {
+  entry.words ??= entry.lines.map((line) => wordsOf(line.tokens));
+  return entry.words;
+}
 
 function syntaxTokenStyle(token: SyntaxToken): CSSProperties {
   const fontStyle = token.fontStyle ?? 0;
@@ -38,20 +92,22 @@ export function HighlightedTokens({
   const themeName = useDiffThemeName(theme);
   const highlighter = use(getSyntaxHighlighterPromise(language));
   for (const script of embedded) use(getSyntaxHighlighterPromise(script.language));
-  const tokenize = (text: string, lang: string) =>
-    highlighter.codeToTokens(text, { lang, theme: themeName }).tokens;
-  const lines = keyedLines(
+  const cached = resolveCachedHighlightedLines(
     code,
-    withEmbeddedScripts(code, tokenize(code, language), embedded, tokenize),
+    language,
+    themeName,
+    embedded,
+    (text, lang) => highlighter.codeToTokens(text, { lang, theme: themeName }).tokens,
   );
+  const wordsByLine = wordClassName ? resolveCachedWords(cached) : undefined;
 
   // The compiler requires JSX to recognize this component; `use` alone does not suffice.
   return (
     <>
-      {lines.map(({ key, tokens, ending }) => (
+      {cached.lines.map(({ key, tokens, ending }, lineIndex) => (
         <span key={key}>
-          {wordClassName
-            ? wordsOf(tokens).map((part) =>
+          {wordsByLine
+            ? wordsByLine[lineIndex]!.map((part) =>
                 typeof part === "string" ? (
                   part
                 ) : (

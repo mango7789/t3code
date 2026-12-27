@@ -63,16 +63,30 @@ function FilterForm({ column, label, controls, close }: HeaderProps & { close: (
   const filter = query.filters[column];
   const [text, setText] = useState(typeof filter === "string" ? filter : "");
   const [selected, setSelected] = useState(() => new Set(typeof filter === "string" ? [] : filter));
-  const [reply, setReply] = useState<{ search: string; result: ColumnValues | null }>();
+  const [reply, setReply] = useState<{
+    column: number;
+    filters: TableQuery["filters"];
+    search: string;
+    result: ColumnValues | null;
+  }>();
   const search = text.trim();
-  const result = reply?.search === search ? reply.result : undefined;
+  const term = search.toLowerCase();
+  const current = reply?.column === column && reply.filters === query.filters ? reply : undefined;
+  // A complete value list also covers every narrower substring search, in the same order.
+  const requested =
+    current?.result && !current.result.truncated && term.includes(current.search)
+      ? current.search
+      : term;
+  const result = current?.search === requested ? current.result : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to column values only while this filter is open.
   useEffect(() => {
     let cancel: (() => void) | undefined;
     const start = () => {
-      cancel = loadValues(column, search, (result) => setReply({ search, result }));
+      cancel = loadValues(column, requested, (result) =>
+        setReply({ column, filters: query.filters, search: requested, result }),
+      );
     };
-    if (!search) {
+    if (!requested) {
       start();
       return cancel;
     }
@@ -81,7 +95,7 @@ function FilterForm({ column, label, controls, close }: HeaderProps & { close: (
       clearTimeout(timer);
       cancel?.();
     };
-  }, [column, search, loadValues]);
+  }, [column, requested, query.filters, loadValues]);
   const apply = (value: string | string[]) => {
     const filters = { ...query.filters };
     if (value.length) filters[column] = value;
@@ -89,7 +103,11 @@ function FilterForm({ column, label, controls, close }: HeaderProps & { close: (
     if (value !== (filter ?? "")) onQuery({ ...query, filters });
     close();
   };
-  const options = search ? result?.values : [...new Set([...(result?.values ?? []), ...selected])];
+  const options = !search
+    ? [...new Set([...(result?.values ?? []), ...selected])]
+    : requested === term
+      ? result?.values
+      : result?.values.filter((value) => value.toLowerCase().includes(term));
   return (
     <form
       className="flex min-w-0 flex-col gap-2 text-xs"

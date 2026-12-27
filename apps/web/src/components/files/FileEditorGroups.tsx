@@ -1,6 +1,8 @@
 import { FileIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useResizeDrag } from "~/hooks/useResizeDrag";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import type { RightPanelSurface } from "~/rightPanelStore";
 
@@ -11,10 +13,14 @@ export function canSplitFile(tab: RightPanelSurface | undefined): tab is FileTab
 
 type Edge = "left" | "right" | "top" | "bottom";
 type Zone = Edge | "center";
+const MIN_RATIO = 15;
+const MAX_RATIO = 100 - MIN_RATIO;
+
 export interface FileSplit {
   edge: Edge;
   primary: string;
   secondary: string;
+  mirrorSecondaryActive?: boolean;
 }
 export interface FileDropTarget {
   begin: (path: string, source: "tree" | "tab") => void;
@@ -78,15 +84,21 @@ export function FileEditorGroups({
 }) {
   const gt = useGT();
   const host = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ path: string; zone: Zone | null } | null>(null);
+  const view = useOwnerWindow();
+  const drag = useRef<{
+    path: string;
+    zone: Zone | null;
+    pending?: { x: number; y: number; frame: number };
+  } | null>(null);
   const badge = useRef<HTMLDivElement>(null);
   const [tabName, setTabName] = useState<string | null>(null);
   const [zone, setZone] = useState<Zone | null>(null);
   const [ratio, setRatio] = useState(50);
+  const secondaryPane = useRef<HTMLDivElement>(null);
   const { split, arrange } = groups;
   const vertical = split?.edge === "top" || split?.edge === "bottom";
   const reversed = split?.edge === "left" || split?.edge === "top";
-  const move = (x: number, y: number) => {
+  const applyMove = (x: number, y: number, preview: boolean) => {
     if (!drag.current || !host.current) return;
     const rect = host.current.getBoundingClientRect();
     const hit = dropZone(rect, x, y, drag.current.zone);
@@ -94,6 +106,10 @@ export function FileEditorGroups({
       hit && !host.current.ownerDocument.elementFromPoint(x, y)?.closest("[data-panel-tab-row]")
         ? hit
         : null;
+    if (!preview) {
+      drag.current.zone = next;
+      return;
+    }
     const label = badge.current;
     if (label && next) {
       const left = Math.max(0, Math.min(x - rect.left + 12, rect.width - label.offsetWidth - 4));
@@ -105,25 +121,76 @@ export function FileEditorGroups({
       setZone(next);
     }
   };
+  const move = (x: number, y: number) => {
+    const item = drag.current;
+    if (!item) return;
+    if (item.pending) {
+      item.pending.x = x;
+      item.pending.y = y;
+      return;
+    }
+    const frame = view.requestAnimationFrame(() => {
+      if (drag.current !== item || !item.pending) return;
+      const point = item.pending;
+      delete item.pending;
+      applyMove(point.x, point.y, true);
+    });
+    item.pending = { x, y, frame };
+  };
   const finish = (cancel = false) => {
     const item = drag.current;
+    if (!item) return false;
+    // A fast release can land in a different group before the next paint.
+    if (item.pending) {
+      view.cancelAnimationFrame(item.pending.frame);
+      if (!cancel) applyMove(item.pending.x, item.pending.y, false);
+    }
     drag.current = null;
     setZone(null);
     setTabName(null);
-    if (!item?.zone || cancel) return false;
+    if (!item.zone || cancel) return false;
     arrange(item.path, item.zone);
     open(item.path);
     return true;
   };
   useImperativeHandle(groups.drop, () => ({
     begin(path, source) {
+      finish(true);
       setTabName(source === "tab" ? (path.split(/[\\/]/).at(-1) ?? path) : null);
       drag.current = { path, zone: null };
     },
     move,
     finish,
   }));
-  const resize = (value: number) => setRatio(Math.max(15, Math.min(85, value)));
+  const resize = (value: number) => setRatio(Math.max(MIN_RATIO, Math.min(MAX_RATIO, value)));
+  const { ref: dividerRef, ...divider } = useResizeDrag<HTMLDivElement>((event) => {
+    const pane = secondaryPane.current;
+    if (!event.isPrimary || !host.current || !pane) return null;
+    const rect = host.current.getBoundingClientRect();
+    const extent = vertical ? rect.height : rect.width;
+    if (extent <= 0) return null;
+    const handle = event.currentTarget;
+    const preview = (percent: number) => {
+      pane.style.flexBasis = percent + "%";
+      handle.setAttribute("aria-valuenow", String(Math.round(percent)));
+    };
+    return {
+      size: (ratio / 100) * extent,
+      bounds: { min: (extent * MIN_RATIO) / 100, max: (extent * MAX_RATIO) / 100 },
+      edge: vertical ? (reversed ? "bottom" : "top") : reversed ? "right" : "left",
+      cancelOnInterrupt: true,
+      resize(size) {
+        preview((size / extent) * 100);
+        return size;
+      },
+      finish(size) {
+        resize((size / extent) * 100);
+      },
+      cleanup(committed) {
+        if (!committed) preview(ratio);
+      },
+    };
+  });
   return (
     <div
       ref={host}
@@ -163,6 +230,9 @@ export function FileEditorGroups({
         data-file-group="primary"
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         onPointerDownCapture={() => split?.activate(false)}
+        onFocusCapture={() => {
+          if (split && split.primary.id === split.secondary.id) split.activate(false);
+        }}
       >
         {children}
       </div>
@@ -174,8 +244,8 @@ export function FileEditorGroups({
             aria-label={gt`Resize editors`}
             aria-orientation={vertical ? "horizontal" : "vertical"}
             aria-valuenow={Math.round(ratio)}
-            aria-valuemin={15}
-            aria-valuemax={85}
+            aria-valuemin={MIN_RATIO}
+            aria-valuemax={MAX_RATIO}
             className={cn(
               "relative z-20 shrink-0 touch-none bg-border before:absolute before:inset-0 hover:bg-primary focus-visible:bg-primary",
               vertical
@@ -184,35 +254,37 @@ export function FileEditorGroups({
             )}
             onDoubleClick={() => setRatio(50)}
             onKeyDown={(event) => {
-              const step =
-                event.key === (vertical ? "ArrowUp" : "ArrowLeft")
-                  ? -5
-                  : event.key === (vertical ? "ArrowDown" : "ArrowRight")
-                    ? 5
-                    : 0;
-              if (!step) return;
+              if (event.nativeEvent.isComposing || event.metaKey || event.ctrlKey || event.altKey)
+                return;
+              let next: number;
+              if (event.key === "Home") next = MIN_RATIO;
+              else if (event.key === "End") next = MAX_RATIO;
+              else if (event.key === "Enter") next = 50;
+              else if (event.key === (vertical ? "ArrowUp" : "ArrowLeft"))
+                next = ratio + (reversed ? -5 : 5);
+              else if (event.key === (vertical ? "ArrowDown" : "ArrowRight"))
+                next = ratio + (reversed ? 5 : -5);
+              else return;
               event.preventDefault();
-              resize(ratio + (reversed ? step : -step));
+              event.stopPropagation();
+              if (!divider.isDragging()) resize(next);
             }}
-            onPointerDown={(event) => {
-              if (event.button !== 0) return;
-              event.preventDefault();
-              event.currentTarget.setPointerCapture(event.pointerId);
-            }}
-            onPointerMove={(event) => {
-              if (!event.currentTarget.hasPointerCapture(event.pointerId) || !host.current) return;
-              const rect = host.current.getBoundingClientRect();
-              const offset = vertical
-                ? (event.clientY - rect.top) / rect.height
-                : (event.clientX - rect.left) / rect.width;
-              resize((reversed ? offset : 1 - offset) * 100);
-            }}
+            ref={dividerRef}
+            onPointerDown={divider.onPointerDown}
+            onPointerMove={divider.onPointerMove}
+            onPointerUp={divider.onPointerUp}
+            onPointerCancel={divider.onPointerCancel}
+            onLostPointerCapture={divider.onLostPointerCapture}
           />
           <div
+            ref={secondaryPane}
             data-file-group="secondary"
             className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden"
             style={{ flexBasis: ratio + "%" }}
             onPointerDownCapture={() => split.activate(true)}
+            onFocusCapture={() => {
+              if (split.primary.id === split.secondary.id) split.activate(true);
+            }}
           >
             {split.secondaryTabs}
             {other}

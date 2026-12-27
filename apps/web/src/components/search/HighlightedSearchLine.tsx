@@ -3,6 +3,7 @@ import type { ProjectContentMatch } from "@t3tools/contracts";
 import { memo, Suspense, use, type CSSProperties } from "react";
 
 import { useDiffThemeName, type DiffThemeName } from "~/lib/diffRendering";
+import { LRUCache } from "~/lib/lruCache";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -126,14 +127,31 @@ function HighlightedTokens(props: {
     );
 }
 
+const MAX_CACHED_SEARCH_LINE_CHARS = 4_096;
+const searchLineTokensCache = new LRUCache<ReadonlyArray<CodeToken>>(1024, 2_000_000);
+
 function firstLineTokens(
   highlighter: Awaited<ReturnType<typeof getSyntaxHighlighterPromise>>,
   line: string,
   language: string,
   theme: DiffThemeName,
 ) {
+  const cacheable = line.length <= MAX_CACHED_SEARCH_LINE_CHARS;
+  const cacheKey = cacheable ? `${theme}\0${language}\0${line}` : "";
+  if (cacheable) {
+    const cached = searchLineTokensCache.get(cacheKey);
+    if (cached !== null) return cached;
+  }
   try {
-    return highlighter.codeToTokens(line, { lang: language, theme }).tokens[0];
+    const tokens = highlighter.codeToTokens(line, { lang: language, theme }).tokens[0];
+    if (cacheable && tokens !== undefined) {
+      searchLineTokensCache.set(
+        cacheKey,
+        tokens,
+        Math.max(128, line.length * 4 + tokens.length * 48),
+      );
+    }
+    return tokens;
   } catch {
     return undefined;
   }

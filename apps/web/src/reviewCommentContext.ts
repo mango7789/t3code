@@ -1,4 +1,5 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
+import type { TextDocument } from "@pierre/diffs/edit";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -65,15 +66,38 @@ export interface ReviewCommentContext {
 }
 
 export function formatReviewCommentFence(language: string, contents: string): string {
-  const longestBacktickRun = Math.max(
-    0,
-    ...Array.from(contents.matchAll(/`+/g), (match) => match[0].length),
-  );
-  const fence = "`".repeat(Math.max(3, longestBacktickRun + 1));
+  let length = 3;
+  for (const run of contents.matchAll(/`{3,}/g)) length = Math.max(length, run[0].length + 1);
+  const fence = "`".repeat(length);
   return [`${fence}${language}`, contents.trimEnd(), fence].join("\n");
 }
 
 export { inferReviewCommentFenceLanguage };
+
+type FileCommentSource =
+  | string
+  | Pick<TextDocument, "lineCount" | "getLineText" | "getLineLength" | "getText">;
+
+function fileLineExcerpt(contents: FileCommentSource, first: number, last: number) {
+  if (typeof contents !== "string") {
+    if (first > contents.lineCount) return "";
+    const end = Math.min(last, contents.lineCount) - 1;
+    if (first - 1 === end) return contents.getLineText(end);
+    return contents.getText({
+      start: { line: first - 1, character: 0 },
+      end: { line: end, character: contents.getLineLength(end) },
+    });
+  }
+  const breaks = /\r\n?|\n/g;
+  for (let line = 1; line < first; line++) {
+    if (!breaks.test(contents)) return "";
+  }
+  const start = breaks.lastIndex;
+  for (let line = first; line < last; line++) {
+    if (!breaks.test(contents)) return contents.slice(start);
+  }
+  return contents.slice(start, breaks.exec(contents)?.index);
+}
 
 export function buildFileReviewComment(input: {
   id: string;
@@ -81,12 +105,11 @@ export function buildFileReviewComment(input: {
   startLine: number;
   endLine: number;
   text: string;
-  contents: string;
+  contents: FileCommentSource;
 }): ReviewCommentContext {
   const startLine = Math.max(1, Math.min(input.startLine, input.endLine));
   const endLine = Math.max(startLine, Math.max(input.startLine, input.endLine));
-  // Lines break where the editor breaks them: at `\n`, `\r\n` and a lone `\r`.
-  const selectedLines = input.contents.split(/\r\n|\r|\n/).slice(startLine - 1, endLine);
+  const selectedText = fileLineExcerpt(input.contents, startLine, endLine);
   const trimmedText = input.text.trim();
   const sectionId = `file:${input.filePath}`;
   return {
@@ -103,7 +126,7 @@ export function buildFileReviewComment(input: {
     // oxlint-disable-next-line t3code/no-untranslated-copy -- stored in the review comment record sent to the agent
     rangeLabel: startLine === endLine ? `L${startLine}` : `L${startLine} to L${endLine}`,
     text: trimmedText,
-    diff: selectedLines.join("\n"),
+    diff: selectedText.replace(/\r\n?/g, "\n"),
     fenceLanguage: inferReviewCommentFenceLanguage(input.filePath),
   };
 }

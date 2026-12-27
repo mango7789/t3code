@@ -2,13 +2,17 @@ import {
   commandHighlightLanguage,
   commandPresentation,
 } from "@t3tools/client-runtime/work-log/command-label";
+import type { EmbeddedScript } from "@t3tools/client-runtime/work-log/embedded-scripts";
 import { Suspense, use } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
+import { LRUCache } from "../../lib/lruCache";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { HighlightedTokens } from "./HighlightedTokens";
 
 const WORD_CLASS_NAME = "[overflow-wrap:anywhere]";
+const NO_EMBEDDED_SCRIPTS: ReadonlyArray<EmbeddedScript> = [];
+const embeddedScriptsCache = new LRUCache<ReadonlyArray<EmbeddedScript>>(512, 2_000_000);
 
 let embeddedScriptsModule:
   | Promise<typeof import("@t3tools/client-runtime/work-log/embedded-scripts")>
@@ -16,6 +20,20 @@ let embeddedScriptsModule:
 function loadEmbeddedScripts() {
   embeddedScriptsModule ??= import("@t3tools/client-runtime/work-log/embedded-scripts");
   return embeddedScriptsModule;
+}
+
+function cachedEmbeddedScripts(
+  code: string,
+  parse: (source: string) => ReadonlyArray<EmbeddedScript>,
+): ReadonlyArray<EmbeddedScript> {
+  const cached = embeddedScriptsCache.get(code);
+  if (cached !== null) return cached;
+  const parsed = parse(code);
+  const result = parsed.length === 0 ? NO_EMBEDDED_SCRIPTS : parsed;
+  let size = Math.max(128, code.length * 2);
+  for (const script of result) size += script.text.length * 10 + 64;
+  embeddedScriptsCache.set(code, result, size);
+  return result;
 }
 
 // Match highlighted layout to prevent reflow when the grammar arrives.
@@ -35,7 +53,8 @@ function PlainWords({ code }: { code: string }) {
 function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "dark" }) {
   const { embeddedScripts } = use(loadEmbeddedScripts());
   const language = commandHighlightLanguage(code);
-  const embedded = language === "shellscript" ? embeddedScripts(code) : [];
+  const embedded =
+    language === "shellscript" ? cachedEmbeddedScripts(code, embeddedScripts) : NO_EMBEDDED_SCRIPTS;
   return (
     <HighlightedTokens
       code={code}

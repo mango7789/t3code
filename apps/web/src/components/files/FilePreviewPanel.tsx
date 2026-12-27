@@ -674,10 +674,13 @@ function editableFileContents(
 
 function WorkspaceSourcePreview({
   cwd,
+  mirror,
   name,
   text,
   ...props
-}: Omit<ComponentProps<typeof SourceFilePreview>, "cacheKey"> & { cwd: string }) {
+}: Omit<ComponentProps<typeof SourceFilePreview>, "cacheKey"> & { cwd: string; mirror: boolean }) {
+  // The live mirror already has a CodeView revision. Avoid hashing and caching each keystroke.
+  if (mirror) return <SourceFilePreview {...props} name={name} text={text} mirror />;
   const cacheKey = projectFileCacheKey(cwd, name, text);
   return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
 }
@@ -727,7 +730,7 @@ function EditableFileSurface({
     useComposerDraftStore(
       (store) =>
         store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
-    ).map((comment) => [comment.id, comment.text]),
+    ).map((comment) => [comment.id, comment]),
   );
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>([]);
   const draftLine = lineAnnotations.find((annotation) =>
@@ -803,6 +806,7 @@ function EditableFileSurface({
   const handleEditChange = ({
     file,
     editor,
+    changes,
     lineAnnotations: nextLineAnnotations,
   }: EditorChangeEvent<"file", FileCommentAnnotationGroup, undefined>) => {
     // The editor echoes a file reloaded from disk with one line ending for the whole file, so a
@@ -816,10 +820,17 @@ function EditableFileSurface({
       return;
     }
     if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
+    const document = editor.getEditState()?.document;
+    const change = changes.length === 1 ? changes[0] : undefined;
+    if (change && document && change.range.start.line === change.range.end.line) {
+      const { line } = change.range.start;
+      folding.noteLineEdit(file.contents, document, line);
+    }
     setEditedContents(file.contents);
     setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
     changeFileSaveSession(saveTarget, file.contents);
-    if (!nextLineAnnotations) return;
+    if (!nextLineAnnotations || (nextLineAnnotations.length === 0 && lineAnnotations.length === 0))
+      return;
     const remapped = remapFileCommentAnnotations(
       nextLineAnnotations.filter((item) => item.metadata.entries.length > 0),
     );
@@ -827,24 +838,33 @@ function EditableFileSurface({
     setLineAnnotations((current) => (current === nextLineAnnotations ? current : remapped));
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
-        if (entry.kind !== "comment" || !promptComments.has(entry.id)) continue;
-        addReviewComment(
-          composerDraftTarget,
-          buildFileReviewComment({
-            id: entry.id,
-            filePath: relativePath,
-            startLine: entry.startLine,
-            endLine: entry.endLine,
-            text: promptComments.get(entry.id) ?? entry.text,
-            contents: file.contents,
-          }),
-        );
+        if (entry.kind !== "comment") continue;
+        const previous = promptComments.get(entry.id);
+        if (!previous) continue;
+        const next = buildFileReviewComment({
+          id: entry.id,
+          filePath: relativePath,
+          startLine: entry.startLine,
+          endLine: entry.endLine,
+          text: previous.text,
+          contents: document ?? file.contents,
+        });
+        if (
+          previous.startIndex === next.startIndex &&
+          previous.endIndex === next.endIndex &&
+          previous.diff === next.diff
+        )
+          continue;
+        addReviewComment(composerDraftTarget, next);
       }
     }
   };
 
-  const currentContents = () =>
-    editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
+  const commentSource = () =>
+    editorRef.current?.getEditState()?.document ??
+    editorRef.current?.getText() ??
+    editedContents ??
+    externalFile.contents;
 
   const dismissAnnotation = (entryId: string) => {
     setLineAnnotations((current) =>
@@ -868,7 +888,7 @@ function EditableFileSurface({
         startLine: entry.startLine,
         endLine: entry.endLine,
         text: text ?? "",
-        contents: currentContents(),
+        contents: commentSource(),
       }),
     );
     if (text === undefined) {
@@ -945,7 +965,7 @@ function EditableFileSurface({
         startLine,
         endLine,
         text: "",
-        contents: currentContents(),
+        contents: commentSource(),
       }),
     );
     setSelectedRange(null);
@@ -1065,7 +1085,7 @@ function EditableFileSurface({
                       ])}
                       kind={entry.kind}
                       rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine, messages)}
-                      text={promptComments.get(entry.id) ?? entry.text}
+                      text={promptComments.get(entry.id)?.text ?? entry.text}
                       onCancel={() => removeAnnotationEntry(entry.id)}
                       onComment={(text) => submitAnnotationEntry(entry, text)}
                       onDelete={() => removeAnnotationEntry(entry.id)}
@@ -1635,7 +1655,7 @@ function FilePreviewPanelContent({
       .composedPath()
       .find(
         (node): node is Element =>
-          node instanceof Element && node.matches('[role="treeitem"][data-item-path]'),
+          isElementOfAnyWindow(node) && node.matches('[role="treeitem"][data-item-path]'),
       );
     const path = row?.getAttribute("data-item-path");
     if (!path || path.endsWith("/")) return;
@@ -1927,6 +1947,7 @@ function FilePreviewPanelContent({
         ) : null}
         <div
           ref={definitionHost}
+          data-file-preview-host
           tabIndex={-1}
           onKeyDownCapture={(event) => {
             if (
@@ -2138,6 +2159,7 @@ function FilePreviewPanelContent({
               <WorkspaceSourcePreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 cwd={cwd}
+                mirror={!!mirror}
                 name={relativePath}
                 text={file.data.contents}
                 onPostRender={fileLineReveal("codeView")}
@@ -2187,9 +2209,13 @@ function FilePreviewPanelContent({
         />
       ) : null}
       <RecordLineJump
-        value={(line) => {
-          if (relativePath)
-            navigation.jump(currentLocation(), { path: relativePath, line, character: 0 });
+        value={(line, fromLine) => {
+          if (!relativePath) return;
+          const to = { path: relativePath, line, character: 0 };
+          navigation.jump(
+            fromLine === undefined ? currentLocation() : { ...to, line: fromLine },
+            to,
+          );
         }}
       >
         {fileContent}

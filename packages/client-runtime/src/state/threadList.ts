@@ -453,12 +453,33 @@ export function searchThreadList<
   threads: readonly T[],
   query: string,
   contentMatchKeys: ReadonlySet<string> = EMPTY_KEYS,
-  // oxlint-disable-next-line effecttsgo/global-date -- Search recency uses wall-clock time outside an Effect runtime.
-  now = Date.now(),
+  now?: number,
   searchOptions?: ThreadListSearchOptions<T>,
 ): { readonly titleMatches: T[]; readonly contentMatches: T[] } {
   const normalizedQuery = foldSearchQuery(query);
-  if (normalizedQuery.length === 0) return { titleMatches: [], contentMatches: [] };
+  const titleMatches = rankThreadListTitles(threads, normalizedQuery, searchOptions, now);
+  if (!normalizedQuery || contentMatchKeys.size === 0) return { titleMatches, contentMatches: [] };
+  const threadByKey = new Map(
+    threads.map((thread) => [
+      threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
+      thread,
+    ]),
+  );
+  return {
+    titleMatches,
+    contentMatches: threadListContentMatches(threadByKey, contentMatchKeys, titleMatches),
+  };
+}
+
+/** Independent of message hits, which can arrive one environment at a time. */
+export function rankThreadListTitles<T extends ThreadSearchShell>(
+  threads: readonly T[],
+  normalizedQuery: string,
+  searchOptions?: ThreadListSearchOptions<T>,
+  // oxlint-disable-next-line effecttsgo/global-date -- Search recency uses wall-clock time outside an Effect runtime.
+  now = Date.now(),
+): T[] {
+  if (normalizedQuery.length === 0) return [];
   const rankedTitles = rankSearchItems(threads, (thread, options) =>
     scoreThreadSearch(
       normalizedQuery,
@@ -473,25 +494,27 @@ export function searchThreadList<
         picks: false,
       },
     ),
-  ).map(({ item }) => item);
+  );
   // Apply any title cap before excluding title matches from contentMatches so overflow message hits stay reachable.
-  const titleMatches =
+  const visible =
     searchOptions?.titleLimit === undefined
       ? rankedTitles
       : rankedTitles.slice(0, searchOptions.titleLimit);
+  return visible.map(({ item }) => item);
+}
+
+export function threadListContentMatches<T>(
+  threadByKey: ReadonlyMap<string, T>,
+  contentMatchKeys: Iterable<string>,
+  titleMatches: readonly T[],
+): T[] {
   const listed = new Set(titleMatches);
-  // In the order the server ranked their messages, as the palette lists them.
-  const threadByKey = new Map(
-    threads.map((thread) => [
-      threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-      thread,
-    ]),
-  );
-  const contentMatches = [...contentMatchKeys].flatMap((key) => {
+  const contentMatches: T[] = [];
+  for (const key of contentMatchKeys) {
     const thread = threadByKey.get(key);
-    return thread && !listed.has(thread) ? [thread] : [];
-  });
-  return { titleMatches, contentMatches };
+    if (thread && !listed.has(thread)) contentMatches.push(thread);
+  }
+  return contentMatches;
 }
 
 /** The thread list's older-settled scope per environment: its scoped projects, or every project. */

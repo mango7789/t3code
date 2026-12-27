@@ -249,12 +249,10 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
             // Collapsed headers are never remeasured. Keep their CSS and scroll metrics in sync.
             diffHeaderHeight: headerHeight,
             hunkSeparatorHeight: 24,
-            // Zero both spacing and paddingTop; Pierre's expanded-file fallback otherwise adds an 8px header
-            // gap.
             spacing: 0,
-            paddingTop: 0,
-            // Include Pierre's 8px --diffs-gap-fallback in metrics or each expanded file loses a scrollable
-            // row.
+            // Pierre adds an 8px gap above the code only when the file header is hidden.
+            // A mismatch makes the virtualizer resize its mounted rows during resize delivery.
+            paddingTop: options?.disableFileHeader ? 8 : 0,
             paddingBottom: 8,
           },
           layout: { paddingTop: 0, paddingBottom: 0, gap: 0 },

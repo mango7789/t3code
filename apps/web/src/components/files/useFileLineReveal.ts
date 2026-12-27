@@ -34,16 +34,24 @@ export function resolveRevealLine(
   return lineCount >= line ? Math.max(1, line) : complete ? lineCount : null;
 }
 
-function updateFileLinkReveal(fileContainer: HTMLElement, line: number | null): void {
+function updateFileLinkReveal(
+  state: FileRevealState,
+  fileContainer: HTMLElement,
+  line: number | null,
+) {
   const root = fileContainer.shadowRoot ?? fileContainer;
-  for (const element of root.querySelectorAll<HTMLElement>(`[${FILE_LINK_REVEAL_ATTRIBUTE}]`)) {
-    element.removeAttribute(FILE_LINK_REVEAL_ATTRIBUTE);
-  }
-  if (line === null) return;
-
-  root
-    .querySelector<HTMLElement>(`[data-line="${line}"]`)
-    ?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
+  const previous = state.markedRow;
+  if (
+    previous &&
+    line !== null &&
+    previous.dataset.line === String(line) &&
+    previous.hasAttribute(FILE_LINK_REVEAL_ATTRIBUTE) &&
+    root.contains(previous)
+  )
+    return;
+  previous?.removeAttribute(FILE_LINK_REVEAL_ATTRIBUTE);
+  state.markedRow = line === null ? null : root.querySelector<HTMLElement>(`[data-line="${line}"]`);
+  state.markedRow?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
 }
 
 function registerTextMatches(
@@ -81,62 +89,132 @@ function registerTextMatches(
   }
 }
 
+type RowRanges = [Highlight, StaticRange][];
+
+// A virtualized render often replaces only a few rows. StaticRange is tied to the original
+// text nodes, so retokenizing a row also invalidates it even if its text hasn't changed.
+class MountedHighlights {
+  #root: ShadowRoot | HTMLElement | null = null;
+  #rows = new Map<HTMLElement, RowRanges>();
+  #dirty = new WeakSet<HTMLElement>();
+  #observer: MutationObserver | null = null;
+
+  #invalidate = (records: MutationRecord[]) => {
+    for (const { target } of records) {
+      const element =
+        target.nodeType === Node.ELEMENT_NODE ? (target as Element) : target.parentElement;
+      const row = element?.closest<HTMLElement>("[data-line]");
+      if (row) this.#dirty.add(row);
+    }
+  };
+
+  clear() {
+    this.#observer?.disconnect();
+    this.#observer = null;
+    this.#root = null;
+    for (const ranges of this.#rows.values())
+      for (const [highlight, range] of ranges) highlight.delete(range);
+    this.#rows.clear();
+  }
+
+  paint(root: ShadowRoot | HTMLElement, draw: (row: HTMLElement, ranges: RowRanges) => void) {
+    if (root !== this.#root) {
+      this.clear();
+      this.#root = root;
+      this.#observer = new MutationObserver(this.#invalidate);
+      this.#observer.observe(root, {
+        subtree: true,
+        childList: true,
+        characterData: true,
+        attributeFilter: ["data-line"],
+      });
+    } else if (this.#observer) this.#invalidate(this.#observer.takeRecords());
+
+    for (const [row, ranges] of this.#rows) {
+      if (root.contains(row) && row.hasAttribute("data-line") && !this.#dirty.has(row)) continue;
+      for (const [highlight, range] of ranges) highlight.delete(range);
+      this.#rows.delete(row);
+    }
+    for (const row of root.querySelectorAll<HTMLElement>("[data-line]")) {
+      if (this.#rows.has(row)) continue;
+      this.#dirty.delete(row);
+      const ranges: RowRanges = [];
+      draw(row, ranges);
+      this.#rows.set(row, ranges);
+    }
+  }
+}
+
 export class WordHighlights {
-  #registered: [Highlight, StaticRange][] = [];
+  #mounted = new MountedHighlights();
   #word = "";
 
   clear() {
-    for (const [highlight, range] of this.#registered) highlight.delete(range);
-    this.#registered.length = 0;
+    this.#mounted.clear();
     this.#word = "";
   }
 
   update(root: ShadowRoot | null | undefined, text = "", redraw = false) {
     const word = text.length <= 256 && /^[\p{L}\p{N}\p{M}_$]+$/u.test(text) ? text : "";
     if (!redraw && word === this.#word) return;
-    this.clear();
     const view = root?.ownerDocument.defaultView;
-    if (!root || !word || !view?.CSS.highlights || !view.Highlight) return;
+    if (!root || !word || !view?.CSS.highlights || !view.Highlight) {
+      if (this.#word) this.clear();
+      return;
+    }
+    if (this.#word !== word) this.clear();
     this.#word = word;
     const key = "t3-selected-word";
     const highlight = view.CSS.highlights.get(key) ?? new view.Highlight();
     if (!view.CSS.highlights.has(key)) view.CSS.highlights.set(key, highlight);
-    for (const row of root.querySelectorAll<HTMLElement>("[data-line]")) {
+    this.#mounted.paint(root, (row, ranges) => {
       const line = row.textContent;
-      if (!line?.includes(word)) continue;
+      if (!line?.includes(word)) return;
       const hits = [];
       for (const match of line.matchAll(/[\p{L}\p{N}\p{M}_$]+/gu)) {
         if (match[0] === word) hits.push({ start: match.index, end: match.index + word.length });
       }
-      registerTextMatches(row, hits, highlight, this.#registered);
-    }
+      registerTextMatches(row, hits, highlight, ranges);
+    });
   }
 }
 
+function indexMatches(matches: readonly ProjectContentMatch[]) {
+  const byLine = new Map<number, ProjectContentMatch[]>();
+  for (const match of matches) {
+    const row = byLine.get(match.lineNumber);
+    if (row) row.push(match);
+    else byLine.set(match.lineNumber, [match]);
+  }
+  return byLine;
+}
+
 function highlightResults(
+  mounted: MountedHighlights,
   container: HTMLElement,
-  matches: readonly ProjectContentMatch[],
+  matches: ReadonlyMap<number, readonly ProjectContentMatch[]>,
   current: number | null,
 ) {
   const view = container.ownerDocument.defaultView;
-  if (!view?.CSS.highlights || !view.Highlight || !matches.length) return;
+  if (!view?.CSS.highlights || !view.Highlight) return;
   const root = container.shadowRoot ?? container;
-  const registered: [Highlight, StaticRange][] = [];
-  for (const match of matches) {
-    const row = root.querySelector<HTMLElement>(`[data-line="${match.lineNumber}"]`);
-    if (!row?.textContent?.startsWith(match.lineContent)) continue;
-    const key = match.lineNumber === current ? "t3-project-active" : "t3-project-match";
+  mounted.paint(root, (row, registered) => {
+    const line = Number(row.dataset.line);
+    const hits = matches.get(line);
+    if (!hits) return;
+    const text = row.textContent;
+    const key = line === current ? "t3-project-active" : "t3-project-match";
     let highlight = view.CSS.highlights.get(key);
     if (!highlight) {
       highlight = new view.Highlight();
       highlight.priority = 1;
       view.CSS.highlights.set(key, highlight);
     }
-    registerTextMatches(row, match.matchRanges, highlight, registered);
-  }
-  return () => {
-    for (const [highlight, range] of registered) highlight.delete(range);
-  };
+    for (const match of hits) {
+      if (text?.startsWith(match.lineContent))
+        registerTextMatches(row, match.matchRanges, highlight, registered);
+    }
+  });
 }
 
 const REVEAL_MAX_ATTEMPTS = 30;
@@ -145,7 +223,13 @@ const REVEAL_GUARD_FRAMES = 20;
 const REVEAL_GUARD_TOLERANCE_PX = 2;
 
 interface FileRevealState {
-  clearHighlights?: (() => void) | undefined;
+  markedRow: HTMLElement | null;
+  resolved: { contents: string; line: number; complete: boolean; target: number | null } | null;
+  highlights: {
+    rows: MountedHighlights;
+    matches: ReturnType<typeof indexMatches>;
+    current: number | null;
+  } | null;
   frameId: number | null;
   cancelGuard: (() => void) | null;
   handledRequestId: number | null;
@@ -156,6 +240,24 @@ interface FileRevealState {
   restoreFrameId: number | null;
   /** Where CodeView settled on the revealed line, while the view is still there. */
   revealedScrollTop: number | null;
+}
+
+function resolveTarget(
+  state: FileRevealState,
+  contents: string | undefined,
+  line: number | null,
+  complete = true,
+) {
+  if (contents === undefined || line === null) {
+    state.resolved = null;
+    return null;
+  }
+  const last = state.resolved;
+  if (last && last.line === line && last.complete === complete && last.contents === contents)
+    return last.target;
+  const target = resolveRevealLine(contents, line, complete);
+  state.resolved = { contents, line, complete, target };
+  return target;
 }
 
 const codeScrollPositions =
@@ -169,6 +271,7 @@ export function useFileLineReveal(
   matches?: readonly ProjectContentMatch[],
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
+  const byLine = matches?.[0]?.path === relativePath ? indexMatches(matches) : null;
 
   return (scroller, complete) => (fileContainer, instance, phase) => {
     if (relativePath === null) return;
@@ -177,6 +280,9 @@ export function useFileLineReveal(
     const existingState = revealStatesByPath.get(stateKey);
     const saved = existingState ?? codeScrollPositions.get(positionKey);
     const state: FileRevealState = existingState ?? {
+      markedRow: null,
+      highlights: null,
+      resolved: null,
       frameId: null,
       cancelGuard: null,
       handledRequestId: saved?.handledRequestId ?? null,
@@ -188,23 +294,29 @@ export function useFileLineReveal(
     };
     if (!existingState) revealStatesByPath.set(stateKey, state);
 
+    const view = fileContainer.ownerDocument.defaultView ?? window;
     const cancelPendingReveal = () => {
+      const owner = state.scrollContainer?.ownerDocument.defaultView ?? view;
       if (state.frameId !== null) {
-        cancelAnimationFrame(state.frameId);
+        owner.cancelAnimationFrame(state.frameId);
         state.frameId = null;
       }
       state.cancelGuard?.();
       if (state.restoreFrameId !== null) {
-        cancelAnimationFrame(state.restoreFrameId);
+        owner.cancelAnimationFrame(state.restoreFrameId);
         state.restoreFrameId = null;
       }
     };
 
     const scrollContainer = fileContainer.closest<HTMLElement>(".file-preview-virtualizer");
 
-    state.clearHighlights?.();
-    state.clearHighlights = undefined;
+    if (phase === "unmount" || state.highlights?.matches !== byLine) {
+      state.highlights?.rows.clear();
+      state.highlights = null;
+    }
     if (phase === "unmount") {
+      state.resolved = null;
+      updateFileLinkReveal(state, fileContainer, null);
       // A view torn down before its restore ran never showed the saved offset, so keep it.
       const restorePending = state.restoreFrameId !== null;
       cancelPendingReveal();
@@ -224,10 +336,15 @@ export function useFileLineReveal(
     }
 
     const contents = instance.file?.contents;
-    const targetLine = resolveRevealLine(contents, revealLine, complete);
-    updateFileLinkReveal(fileContainer, targetLine);
-    if (matches?.[0]?.path === relativePath)
-      state.clearHighlights = highlightResults(fileContainer, matches, targetLine);
+    const targetLine = resolveTarget(state, contents, revealLine, complete);
+    updateFileLinkReveal(state, fileContainer, targetLine);
+    if (byLine) {
+      if (state.highlights?.current !== targetLine) {
+        state.highlights?.rows.clear();
+        state.highlights = { rows: new MountedHighlights(), matches: byLine, current: targetLine };
+      }
+      highlightResults(state.highlights.rows, fileContainer, byLine, targetLine);
+    }
 
     if (!(instance instanceof VirtualizedFile)) return;
 
@@ -246,7 +363,7 @@ export function useFileLineReveal(
         (revealLine === null || state.handledRequestId === revealRequestId)
       ) {
         const restoreScroll = (attempt: number) => {
-          state.restoreFrameId = requestAnimationFrame(() => {
+          state.restoreFrameId = view.requestAnimationFrame(() => {
             state.restoreFrameId = null;
             if (!scrollContainer.isConnected || scrollContainer.scrollTop !== 0) return;
             // Wait for the virtualizer to size the file so the offset is not clamped.
@@ -281,7 +398,19 @@ export function useFileLineReveal(
     }
     if (targetLine === null && contents !== undefined && complete === false) return;
 
-    const resolveScrollTarget = (line: number): number | null => {
+    const isCurrent = () =>
+      state.latestRequestId === revealRequestId &&
+      state.scrollContainer === scrollContainer &&
+      fileContainer.isConnected;
+
+    const resolveScrollTarget = (line: number, mountedOnly = false): number | null => {
+      const root = fileContainer.shadowRoot ?? fileContainer;
+      const row = state.markedRow;
+      const renderedLineElement =
+        row?.dataset.line === String(line) && root.contains(row)
+          ? row
+          : root.querySelector<HTMLElement>(`[data-line="${line}"]`);
+      if (mountedOnly && !renderedLineElement) return null;
       const linePosition = instance.getLinePosition(line);
       if (!linePosition) return null;
 
@@ -290,8 +419,6 @@ export function useFileLineReveal(
         scrollContainer.scrollTop +
         fileContainer.getBoundingClientRect().top -
         scrollContainerRect.top;
-      const root = fileContainer.shadowRoot ?? fileContainer;
-      const renderedLineElement = root.querySelector<HTMLElement>(`[data-line="${line}"]`);
       const renderedLineRect = renderedLineElement?.getBoundingClientRect();
 
       return resolveFileLineScrollTop({
@@ -315,40 +442,33 @@ export function useFileLineReveal(
     const guardScrollTarget = (line: number) => {
       let framesLeft = REVEAL_GUARD_FRAMES;
       let guardFrameId: number | null = null;
-      const view = scrollContainer.ownerDocument.defaultView ?? window;
+      // The minimap and sticky scope are siblings of the scroller, local to this editor pane.
+      const surface = scrollContainer.parentElement ?? scrollContainer;
       const cancelGuard = () => {
         if (guardFrameId !== null) {
-          cancelAnimationFrame(guardFrameId);
+          view.cancelAnimationFrame(guardFrameId);
           guardFrameId = null;
         }
-        scrollContainer.removeEventListener("wheel", cancelGuard);
-        scrollContainer.removeEventListener("touchstart", cancelGuard);
-        scrollContainer.removeEventListener("pointerdown", cancelGuard, true);
+        surface.removeEventListener("wheel", cancelGuard, true);
+        surface.removeEventListener("touchstart", cancelGuard, true);
+        surface.removeEventListener("pointerdown", cancelGuard, true);
         view.removeEventListener("keydown", cancelGuard, true);
         if (state.cancelGuard === cancelGuard) state.cancelGuard = null;
       };
-      scrollContainer.addEventListener("wheel", cancelGuard, { passive: true });
-      scrollContainer.addEventListener("touchstart", cancelGuard, { passive: true });
-      // Capture gutter pointer events before Pierre stops propagation so comments can cancel the reveal
-      // guard.
-      scrollContainer.addEventListener("pointerdown", cancelGuard, {
-        passive: true,
-        capture: true,
-      });
+      const capture = { passive: true, capture: true };
+      surface.addEventListener("wheel", cancelGuard, capture);
+      surface.addEventListener("touchstart", cancelGuard, capture);
+      surface.addEventListener("pointerdown", cancelGuard, capture);
       view.addEventListener("keydown", cancelGuard, true);
       const holdTarget = () => {
         guardFrameId = null;
         framesLeft -= 1;
-        if (framesLeft <= 0 || !scrollContainer.isConnected) {
+        if (framesLeft <= 0 || !isCurrent()) {
           cancelGuard();
           return;
         }
         // CodeView's file element holds only its mounted rows, so only a mounted row places the line.
-        const targetTop =
-          scroller === "codeView" &&
-          !(fileContainer.shadowRoot ?? fileContainer).querySelector(`[data-line="${line}"]`)
-            ? null
-            : resolveScrollTarget(line);
+        const targetTop = resolveScrollTarget(line, scroller === "codeView");
         if (
           targetTop !== null &&
           Math.abs(scrollContainer.scrollTop - targetTop) > REVEAL_GUARD_TOLERANCE_PX
@@ -356,23 +476,21 @@ export function useFileLineReveal(
           scrollContainer.scrollTop = targetTop;
         }
         if (scroller === "codeView") state.revealedScrollTop = scrollContainer.scrollTop;
-        guardFrameId = requestAnimationFrame(holdTarget);
+        guardFrameId = view.requestAnimationFrame(holdTarget);
       };
-      guardFrameId = requestAnimationFrame(holdTarget);
+      guardFrameId = view.requestAnimationFrame(holdTarget);
       state.cancelGuard = cancelGuard;
     };
 
     const scheduleReveal = (attempt: number) => {
-      state.frameId = requestAnimationFrame(() => {
+      state.frameId = view.requestAnimationFrame(() => {
         state.frameId = null;
-        if (state.latestRequestId !== revealRequestId || !fileContainer.isConnected) {
-          return;
-        }
+        if (!isCurrent()) return;
 
         // Wait for contents and metrics; missing data would clamp fresh-mount reveals to line 1 and mark them
         // handled.
         const currentContents = instance.file?.contents;
-        const line = resolveRevealLine(currentContents, revealLine, complete);
+        const line = resolveTarget(state, currentContents, revealLine, complete);
         if (line === null && currentContents !== undefined && complete === false) return;
         if (line !== null && instance.isLineInCollapsedContext(line)) {
           instance.revealLine(line);
@@ -384,14 +502,14 @@ export function useFileLineReveal(
           if (attempt < REVEAL_MAX_ATTEMPTS) scheduleReveal(attempt + 1);
           return;
         }
-        updateFileLinkReveal(fileContainer, line);
+        updateFileLinkReveal(state, fileContainer, line);
 
         state.handledRequestId = revealRequestId;
         if (scroller === "codeView") {
           // That window's geometry cannot place the line, so the viewer scrolls to it.
           // It centers its estimate of the line, and rows it mounts on arrival can still move it.
           instance.scrollToLine(line, "center", (result) => {
-            if (result !== "settled") return;
+            if (result !== "settled" || !isCurrent()) return;
             state.revealedScrollTop = scrollContainer.scrollTop;
             guardScrollTarget(line);
           });

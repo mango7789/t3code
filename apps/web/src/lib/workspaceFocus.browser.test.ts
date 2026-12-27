@@ -212,6 +212,28 @@ describe("workspace area focus", () => {
     }
   });
 
+  it("restores a pop-out editor inside a shadow root instead of the panel toolbar", async () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const doc = frame.contentDocument!;
+    const controller = createWorkspaceFocusController(doc);
+    using _cleanup = {
+      [Symbol.dispose]() {
+        controller.dispose();
+        frame.remove();
+      },
+    };
+    doc.body.innerHTML =
+      '<section data-workspace-area="panel"><button>Tools</button><div></div></section><input>';
+    const root = doc.querySelector("div")!.attachShadow({ mode: "open" });
+    const editor = doc.createElement("textarea");
+    root.append(editor);
+    editor.focus();
+    doc.querySelector("input")!.focus();
+    controller.request({ area: "panel" });
+    await vi.waitFor(() => expect(root.activeElement).toBe(editor));
+  });
+
   it("waits for a requested area to mount", async () => {
     using fixture = setup();
     fixture.area("composer", 2);

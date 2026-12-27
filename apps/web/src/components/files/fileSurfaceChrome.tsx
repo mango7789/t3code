@@ -1,3 +1,4 @@
+import { Input } from "~/components/ui/input";
 import {
   useEffect,
   useState,
@@ -195,6 +196,68 @@ export const FILE_LINK_REVEAL_UNSAFE_CSS = `
     ) !important;
   }
 `;
+
+export function isLineJumpShortcut(event: KeyboardEvent) {
+  if (
+    event.defaultPrevented ||
+    !event.ctrlKey ||
+    event.metaKey ||
+    event.altKey ||
+    event.shiftKey ||
+    event.key.toLowerCase() !== "g" ||
+    event.isComposing
+  )
+    return false;
+  return !event
+    .composedPath()
+    .some(
+      (node) =>
+        isElementOfAnyWindow(node) &&
+        node.matches("input,textarea,[data-search-panel],[data-diff-comment-annotation]"),
+    );
+}
+
+export function LineJump({
+  count,
+  onDismiss,
+  onJump,
+}: {
+  count: number;
+  onDismiss: () => void;
+  onJump: (line?: number) => void;
+}) {
+  const gt = useGT();
+  const label = gt`Go to line`;
+  return (
+    <div className="absolute inset-x-2 top-1 z-20 ml-auto max-w-44 rounded-md border border-border bg-popover p-1 shadow-md">
+      <Input
+        nativeInput
+        autoFocus
+        size="sm"
+        inputMode="numeric"
+        type="text"
+        aria-label={label}
+        placeholder={`${label} · 1–${count}`}
+        onBlur={onDismiss}
+        onChange={(event) => event.currentTarget.removeAttribute("aria-invalid")}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key === "Escape") {
+            event.preventDefault();
+            onJump();
+            return;
+          }
+          if (event.key !== "Enter") return;
+          event.preventDefault();
+          const text = event.currentTarget.value.trim();
+          if (/^\d+$/.test(text) && Number(text) > 0 && Number(text) <= count) onJump(Number(text));
+          else event.currentTarget.setAttribute("aria-invalid", "true");
+        }}
+      />
+    </div>
+  );
+}
 
 export function PageJump({
   current,

@@ -29,6 +29,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
 import { useDiffThemeName } from "../../lib/diffRendering";
+import { LRUCache } from "../../lib/lruCache";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { useTurnItemDetail } from "../../state/queries";
 import { Button } from "../ui/button";
@@ -64,8 +65,19 @@ interface V2ItemInspectorProps {
   readonly rowLabel?: string | undefined;
 }
 
+const MAX_STRUCTURED_HIGHLIGHT_CHARS = 16_384;
+type InspectorToken = {
+  readonly content: string;
+  readonly offset: number;
+  readonly color?: string;
+};
+const inspectorTokensCache = new LRUCache<ReadonlyArray<ReadonlyArray<InspectorToken>>>(
+  256,
+  2_000_000,
+);
+
 function jsonWithWrapPoints(text: string): ReactNode {
-  if (!/[,:]/u.test(text)) return text;
+  if (text.length > MAX_STRUCTURED_HIGHLIGHT_CHARS || !/[,:]/u.test(text)) return text;
   const parts: ReactNode[] = [];
   let start = 0;
   for (const { index } of text.matchAll(/[,:](?!\s)/gu)) {
@@ -86,10 +98,17 @@ function SyntaxTokens({
 }) {
   const diffThemeName = useDiffThemeName(useRenderedAppearance());
   const highlighter = use(getSyntaxHighlighterPromise(language));
-  const { tokens } = highlighter.codeToTokens(text, {
-    lang: language,
-    theme: diffThemeName,
-  });
+  const cacheKey = `${diffThemeName}\0${language}\0${text}`;
+  let tokens = inspectorTokensCache.get(cacheKey);
+  if (tokens === null) {
+    tokens = highlighter.codeToTokens(text, {
+      lang: language,
+      theme: diffThemeName,
+    }).tokens;
+    let tokenCount = 0;
+    for (const line of tokens) tokenCount += line.length;
+    inspectorTokensCache.set(cacheKey, tokens, Math.max(256, text.length * 6 + tokenCount * 48));
+  }
   return tokens.flatMap((line, lineIndex) => [
     lineIndex > 0 ? "\n" : "",
     ...line.map((token) => (
@@ -116,7 +135,10 @@ function StructuredValue({
 }) {
   const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
   if (!text) return null;
-  const syntax = language ?? (highlightJson && isJsonToolText(text) ? "json" : undefined);
+  const syntax =
+    text.length <= MAX_STRUCTURED_HIGHLIGHT_CHARS
+      ? (language ?? (highlightJson && isJsonToolText(text) ? "json" : undefined))
+      : undefined;
   const fallback = syntax === "json" ? jsonWithWrapPoints(text) : text;
   const Tag = inline ? "span" : "pre";
   return (

@@ -82,11 +82,11 @@ function testPdf(
   return new Blob([source], { type: "application/pdf" });
 }
 
-it("jumps to a typed page and cancels an invalid edit without scrolling", async () => {
+it("keeps a typed page in view as the preceding page is measured and an invalid edit is cancelled", async () => {
   const url = URL.createObjectURL(
     testPdf(
       Array.from({ length: 24 }, (_, i) => ({
-        box: "0 0 612 792",
+        box: i === 15 ? "0 0 612 1100" : "0 0 612 792",
         rotate: 0,
         text: "BT /F1 24 Tf 30 700 Td (Page " + (i + 1) + ") Tj ET",
       })),
@@ -109,6 +109,19 @@ it("jumps to a typed page and cancels an invalid edit without scrolling", async 
     await expect.element(field).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     await expect.element(screen.getByText("17 / 24 pages")).toBeVisible();
+
+    const region = screen.getByRole("region", { name: "Planning PDF" }).element();
+    const page = () => region.querySelector('[data-comment-page="16"]')!.getBoundingClientRect();
+    const width = page().width;
+    region.scrollBy({ top: 120 });
+    const offset = region.getBoundingClientRect().top + 16 - page().top;
+    container.style.width = "390px";
+    await vi.waitFor(() => {
+      const resized = page();
+      expect(resized.width).toBeLessThan(width);
+      const moved = region.getBoundingClientRect().top + 16 - resized.top;
+      expect(Math.abs(moved - (offset * resized.width) / width)).toBeLessThan(2);
+    });
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -177,6 +190,14 @@ it("fits the width, then finds split and rotated text and jumps to its page", as
     expect(selection.toString()).toBe("Budget and risks");
     selection.removeAllRanges();
 
+    container.style.width = "420px";
+    await vi.waitFor(() => {
+      expect(rotated.isConnected).toBe(false);
+      expect(
+        Array.from(region.querySelectorAll(".pdf-find-match"), (span) => span.textContent),
+      ).toEqual(["Budget and risks"]);
+    });
+
     await userEvent.keyboard("{Escape}");
     await expect.element(find).not.toBeInTheDocument();
     await vi.waitFor(() => expect(region.querySelector(".pdf-find-match")).toBeNull());
@@ -202,8 +223,11 @@ it("offers to load a large remote PDF and reports an unavailable PDF separately"
     input === url ? fetch(input, init) : originalFetch(input, init),
   );
   try {
+    const container = document.createElement("div");
+    container.style.cssText = "display:flex;width:500px;height:600px";
     await using screen = await render(
       <PdfViewer src={url} title="Remote PDF" actions={<button type="button">Save file</button>} />,
+      { container },
     );
     const saveFile = screen.getByRole("button", { name: "Save file", exact: true });
     await expect

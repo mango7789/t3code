@@ -22,9 +22,10 @@ import { materialFolderIcon } from "../files/materialIcons";
 import { Button } from "../ui/button";
 import {
   compareDiffFileTreeEntries,
+  createDiffFileTreeModelProjector,
   diffFileTreeAdditions,
-  diffFileTreeModel,
   type DiffFileTreeEntry,
+  type DiffFileTreeModel,
 } from "./diffFileTree.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
@@ -46,6 +47,20 @@ interface DiffFileTreeProps {
   readonly className?: string;
 }
 
+function gitStatusEqual(
+  left: ReadonlyArray<GitStatusEntry> | null,
+  right: ReadonlyArray<GitStatusEntry>,
+): boolean {
+  if (left === right) return true;
+  if (left === null || left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index++) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a.path !== b.path || a.status !== b.status) return false;
+  }
+  return true;
+}
+
 export function DiffFileTree({
   entries,
   expansionKey,
@@ -59,9 +74,17 @@ export function DiffFileTree({
 }: DiffFileTreeProps) {
   const gt = useGT();
   const { resolvedTheme } = useTheme();
+  const [projectModel] = useState(createDiffFileTreeModelProjector);
   const paths = entries.map((entry) => entry.path);
-  const presented = diffFileTreeModel(paths, resolvedTheme);
-  const { paths: modelPaths, icons, directoryPaths, positions } = presented;
+  const presented = projectModel(paths, resolvedTheme);
+  const {
+    paths: modelPaths,
+    pathSet: modelPathSet,
+    icons,
+    directoryPaths,
+    directoryPathSet,
+    positions,
+  } = presented;
   const [ordering] = useState(() => {
     let currentPositions: ReadonlyMap<string, number> = new Map();
     return {
@@ -80,13 +103,14 @@ export function DiffFileTree({
     path: string;
     revealRequestId: number;
   } | null>(null);
-  const mountedPresentationRef = useRef<ReturnType<typeof diffFileTreeModel> | null>(null);
+  const mountedPresentationRef = useRef<DiffFileTreeModel | null>(null);
+  const appliedGitStatusRef = useRef<ReadonlyArray<GitStatusEntry> | null>(null);
 
   // The tree model keeps the first selection handler it was given.
   const handleSelectionChange = useStableCallback((selectedPaths: ReadonlyArray<string>) => {
     if (syncingSelectionRef.current) return;
     const modelPath = selectedPaths.at(-1);
-    if (modelPath && modelPaths.includes(modelPath)) {
+    if (modelPath && modelPathSet.has(modelPath)) {
       onSelectFile(presented.selectionPath(modelPath));
     }
   });
@@ -145,60 +169,76 @@ export function DiffFileTree({
   useEffect(() => {
     ordering.update(positions);
     const mounted = mountedPresentationRef.current;
-    if (mounted?.paths === modelPaths) return;
-    mountedPresentationRef.current = presented;
-    const additions = mounted && diffFileTreeAdditions(mounted, presented);
-    if (mounted === null) {
-      model.resetPaths(modelPaths);
-    } else if (additions) {
-      if (additions.length > 0) model.batch(additions);
-    } else {
-      // A reset can turn a file path into a directory. Carry selection and focus
-      // through real paths so paging keeps the same file without revealing it again.
-      const focusedPath = model.getFocusedPath();
-      const nextFocusedPath =
-        focusedPath === null ? null : presented.modelPath(mounted.selectionPath(focusedPath));
-      const selectedPaths = model
-        .getSelectedPaths()
-        .map((path) => presented.modelPath(mounted.selectionPath(path)))
-        .filter((path) => path.endsWith("/") || modelPaths.includes(path));
-      const collapsedDirectories = directoryPaths.filter((path) => {
-        const directory = model.getItem(path);
-        return directory !== null && "isExpanded" in directory && !directory.isExpanded();
-      });
-      syncingSelectionRef.current = true;
-      model.resetPaths(modelPaths);
-      for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect();
-      for (const path of selectedPaths) model.getItem(path)?.select();
-      queueMicrotask(() => {
-        syncingSelectionRef.current = false;
-      });
-      for (const path of collapsedDirectories) {
-        const directory = model.getItem(path);
-        if (directory !== null && "collapse" in directory) directory.collapse();
+    const pathsChanged = mounted?.paths !== modelPaths;
+    if (pathsChanged) {
+      mountedPresentationRef.current = presented;
+      const additions = mounted && diffFileTreeAdditions(mounted, presented);
+      if (mounted === null) {
+        model.resetPaths(modelPaths);
+      } else if (additions) {
+        if (additions.length > 0) model.batch(additions);
+      } else {
+        // A reset can turn a file path into a directory. Carry selection and focus
+        // through real paths so paging keeps the same file without revealing it again.
+        const focusedPath = model.getFocusedPath();
+        const nextFocusedPath =
+          focusedPath === null ? null : presented.modelPath(mounted.selectionPath(focusedPath));
+        const selectedPaths = model
+          .getSelectedPaths()
+          .map((path) => presented.modelPath(mounted.selectionPath(path)))
+          .filter((path) => path.endsWith("/") || modelPathSet.has(path));
+        const collapsedDirectories = directoryPaths.filter((path) => {
+          const directory = model.getItem(path);
+          return directory !== null && "isExpanded" in directory && !directory.isExpanded();
+        });
+        syncingSelectionRef.current = true;
+        model.resetPaths(modelPaths);
+        for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect();
+        for (const path of selectedPaths) model.getItem(path)?.select();
+        queueMicrotask(() => {
+          syncingSelectionRef.current = false;
+        });
+        for (const path of collapsedDirectories) {
+          const directory = model.getItem(path);
+          if (directory !== null && "collapse" in directory) directory.collapse();
+        }
+        if (
+          nextFocusedPath !== null &&
+          (modelPathSet.has(nextFocusedPath) || directoryPathSet.has(nextFocusedPath))
+        ) {
+          model.focusPath(nextFocusedPath);
+        }
       }
-      if (
-        nextFocusedPath !== null &&
-        (modelPaths.includes(nextFocusedPath) || directoryPaths.includes(nextFocusedPath))
-      ) {
-        model.focusPath(nextFocusedPath);
+      if (expansionKey !== undefined) {
+        const applied = appliedDirectories.current;
+        const shown = applied?.key === expansionKey ? applied.paths : undefined;
+        const collapsed = collapsedDirectoriesByExpansionKey.get(expansionKey);
+        for (const path of directoryPaths) {
+          if (shown?.has(path)) continue;
+          const directory = model.getItem(path);
+          if (directory === null || !("expand" in directory)) continue;
+          if (collapsed?.has(path)) directory.collapse();
+          else directory.expand();
+        }
+        appliedDirectories.current = { key: expansionKey, paths: directoryPathSet };
       }
     }
-    if (expansionKey !== undefined) {
-      const applied = appliedDirectories.current;
-      const shown = applied?.key === expansionKey ? applied.paths : undefined;
-      const collapsed = collapsedDirectoriesByExpansionKey.get(expansionKey);
-      for (const path of directoryPaths) {
-        if (shown?.has(path)) continue;
-        const directory = model.getItem(path);
-        if (directory === null || !("expand" in directory)) continue;
-        if (collapsed?.has(path)) directory.collapse();
-        else directory.expand();
-      }
-      appliedDirectories.current = { key: expansionKey, paths: new Set(directoryPaths) };
+    if (pathsChanged || !gitStatusEqual(appliedGitStatusRef.current, gitStatus)) {
+      appliedGitStatusRef.current = gitStatus;
+      model.setGitStatus(gitStatus);
     }
-    model.setGitStatus(gitStatus);
-  }, [directoryPaths, expansionKey, gitStatus, model, modelPaths, ordering, positions, presented]);
+  }, [
+    directoryPathSet,
+    directoryPaths,
+    expansionKey,
+    gitStatus,
+    model,
+    modelPathSet,
+    modelPaths,
+    ordering,
+    positions,
+    presented,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands ancestors, selects and scrolls to the requested file in the Pierre tree model
   useEffect(() => {
@@ -287,7 +327,7 @@ export function DiffFileTree({
           // Pierre emits no change for its sole selected row; read before the click to avoid double reveals.
           const selected = model.getSelectedPaths();
           const path = selected.length === 1 ? selected[0] : undefined;
-          if (!path || !modelPaths.includes(path)) return;
+          if (!path || !modelPathSet.has(path)) return;
           const clickedSelectedRow = event.nativeEvent
             .composedPath()
             .some(

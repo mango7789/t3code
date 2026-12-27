@@ -35,12 +35,14 @@ export type ColumnValues = {
 export type TextPreviewRequest =
   | {
       type: "open";
-      src?: string;
-      text?: string;
-      truncated?: boolean;
-      sizeBytes?: number;
+      src?: string | undefined;
+      text?: string | Blob | undefined;
+      truncated?: boolean | undefined;
+      sizeBytes?: number | undefined;
       delimiter: "," | "\t" | null;
     }
+  | { type: "attach"; port: MessagePort }
+  | { type: "release" }
   | { type: "page"; index: number }
   | { type: "query"; revision: number; query: TableQuery }
   | { type: "values"; id: number; column: number; search: string; filters: TableQuery["filters"] }

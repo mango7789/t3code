@@ -50,8 +50,42 @@ export type RestartRun = {
   readonly status?: string;
 };
 
+function sameRestartCards(
+  left: ReadonlyMap<RunId, TurnDiffSummary | null> | undefined,
+  right: ReadonlyMap<RunId, TurnDiffSummary | null> | undefined,
+) {
+  if (left === right) return true;
+  if (!left || !right || left.size !== right.size) return false;
+  for (const [key, value] of left) {
+    if (!right.has(key) || right.get(key) !== value) return false;
+  }
+  return true;
+}
+
+export function createRestartCardsProjector() {
+  let previousRuns: readonly RestartRun[] | undefined;
+  let previousSummaries: readonly TurnDiffSummary[] | undefined;
+  let previousEdits: ReadonlyMap<RunId, readonly TurnEdit[]> | undefined;
+  let previousValue: Map<RunId, TurnDiffSummary | null> | undefined;
+  return (
+    runs: readonly RestartRun[],
+    summaries: readonly TurnDiffSummary[],
+    edits: ReadonlyMap<RunId, readonly TurnEdit[]> | undefined,
+  ) => {
+    if (runs === previousRuns && summaries === previousSummaries && edits === previousEdits) {
+      return previousValue;
+    }
+    const next = restartCardSources(runs, summaries, edits);
+    previousRuns = runs;
+    previousSummaries = summaries;
+    previousEdits = edits;
+    if (!sameRestartCards(previousValue, next)) previousValue = next;
+    return previousValue;
+  };
+}
+
 // Only move the card. Its checkpoint range, edit lookup and reveal target stay on the writer.
-export function restartCardSources(
+function restartCardSources(
   runs: readonly RestartRun[],
   summaries: readonly TurnDiffSummary[],
   edits: ReadonlyMap<RunId, readonly TurnEdit[]> | undefined,
@@ -192,59 +226,174 @@ function pythonWriteTargets(input: string) {
   return [];
 }
 
+type IndexableTurnItem = ThreadStructureVisibleTurnItem & {
+  readonly item: Extract<OrchestrationV2TurnItem, { type: "file_change" | "command_execution" }> & {
+    readonly status: "completed";
+    readonly runId: RunId;
+  };
+};
+
+function isIndexableTurnItem(entry: ThreadStructureVisibleTurnItem): entry is IndexableTurnItem {
+  const { item } = entry;
+  return (
+    (item.type === "file_change" || item.type === "command_execution") &&
+    item.status === "completed" &&
+    Boolean(item.runId)
+  );
+}
+
+function sameIndexableTurnItem(left: IndexableTurnItem, right: IndexableTurnItem) {
+  return (
+    left.item === right.item &&
+    left.sourceThreadId === right.sourceThreadId &&
+    left.sourceItemId === right.sourceItemId
+  );
+}
+
+function appendTurnEdit(
+  entry: IndexableTurnItem,
+  cwd: string | undefined,
+  folders: Map<string, string>,
+  getRuns: () => Map<RunId, TurnEdit[]>,
+  clonedRuns?: Set<RunId>,
+) {
+  const { item, sourceThreadId, sourceItemId } = entry;
+  const local =
+    item.type === "command_execution" && item.exitCode === 0 && !item.writtenPatchPaths
+      ? localWriteTargets(item.input)
+      : [];
+  const paths =
+    item.type === "command_execution"
+      ? (item.writtenPatchPaths ?? (local.length ? local : remoteWrites(item, folders)))
+      : item.changes?.length
+        ? item.changes.map((change) => change.path)
+        : [item.fileName];
+  if (!paths?.length) return;
+  const runs = getRuns();
+  const existing = runs.get(item.runId);
+  const edits =
+    existing === undefined
+      ? []
+      : clonedRuns && !clonedRuns.has(item.runId)
+        ? existing.slice()
+        : existing;
+  if (clonedRuns) clonedRuns.add(item.runId);
+  const target = {
+    threadId: sourceThreadId,
+    itemId: sourceItemId,
+    revision: turnItemDetailRevision(item),
+  };
+  edits.push({
+    target,
+    ...(item.type === "command_execution" && !item.writtenPatchPaths
+      ? local.length
+        ? { checkpointOnly: true }
+        : { pathOnly: true }
+      : {}),
+    paths: paths.map((path) => absoluteDiffPath(path, cwd)),
+    ...(item.type === "file_change" &&
+    paths.length === 1 &&
+    item.additions !== undefined &&
+    item.deletions !== undefined
+      ? { stats: { additions: item.additions, deletions: item.deletions } }
+      : {}),
+  });
+  if (item.type === "file_change" && item.turnDiffPaths?.length) {
+    // A final provider diff may cover more than the edits reported by this run.
+    const written = new Set(edits.flatMap((edit) => edit.paths));
+    const aggregatePaths = item.turnDiffPaths
+      .map((path) => absoluteDiffPath(path, cwd))
+      .filter((path) => written.has(path));
+    if (aggregatePaths.length) edits.push({ target, paths: aggregatePaths, aggregate: true });
+  }
+  runs.set(item.runId, edits);
+}
+
 export function indexTurnEdits(items: readonly ThreadStructureVisibleTurnItem[], cwd?: string) {
   const runs = new Map<RunId, TurnEdit[]>();
   const folders = new Map<string, string>();
-  for (const { item, sourceThreadId, sourceItemId } of items) {
-    if (
-      (item.type !== "file_change" && item.type !== "command_execution") ||
-      item.status !== "completed" ||
-      !item.runId
-    )
-      continue;
-    const local =
-      item.type === "command_execution" && item.exitCode === 0 && !item.writtenPatchPaths
-        ? localWriteTargets(item.input)
-        : [];
-    const paths =
-      item.type === "command_execution"
-        ? (item.writtenPatchPaths ?? (local.length ? local : remoteWrites(item, folders)))
-        : item.changes?.length
-          ? item.changes.map((change) => change.path)
-          : [item.fileName];
-    if (!paths?.length) continue;
-    const edits = runs.get(item.runId) ?? [];
-    const target = {
-      threadId: sourceThreadId,
-      itemId: sourceItemId,
-      revision: turnItemDetailRevision(item),
-    };
-    edits.push({
-      target,
-      ...(item.type === "command_execution" && !item.writtenPatchPaths
-        ? local.length
-          ? { checkpointOnly: true }
-          : { pathOnly: true }
-        : {}),
-      paths: paths.map((path) => absoluteDiffPath(path, cwd)),
-      ...(item.type === "file_change" &&
-      paths.length === 1 &&
-      item.additions !== undefined &&
-      item.deletions !== undefined
-        ? { stats: { additions: item.additions, deletions: item.deletions } }
-        : {}),
-    });
-    if (item.type === "file_change" && item.turnDiffPaths?.length) {
-      // A final provider diff may cover more than the edits reported by this run.
-      const written = new Set(edits.flatMap((edit) => edit.paths));
-      const paths = item.turnDiffPaths
-        .map((path) => absoluteDiffPath(path, cwd))
-        .filter((path) => written.has(path));
-      if (paths.length) edits.push({ target, paths, aggregate: true });
-    }
-    runs.set(item.runId, edits);
+  const getRuns = () => runs;
+  for (const entry of items) {
+    if (!isIndexableTurnItem(entry)) continue;
+    appendTurnEdit(entry, cwd, folders, getRuns);
   }
   return runs;
+}
+
+/**
+ * Incrementally indexes completed file-editing items and keeps the previous Map
+ * reference when unrelated items or read-only commands arrive, so row contexts stay stable.
+ */
+export function createTurnEditsProjector() {
+  let previousItems: readonly ThreadStructureVisibleTurnItem[] | undefined;
+  let previousCwd: string | undefined;
+  let previousRelevant: IndexableTurnItem[] = [];
+  let previousFolders = new Map<string, string>();
+  let previousRuns: Map<RunId, TurnEdit[]> | undefined;
+
+  return (items: readonly ThreadStructureVisibleTurnItem[], cwd?: string) => {
+    if (previousRuns !== undefined && items === previousItems && cwd === previousCwd) {
+      return previousRuns;
+    }
+
+    const relevant: IndexableTurnItem[] = [];
+    for (const entry of items) {
+      if (isIndexableTurnItem(entry)) relevant.push(entry);
+    }
+
+    if (previousRuns !== undefined && cwd === previousCwd) {
+      let prefixMatches = relevant.length >= previousRelevant.length;
+      if (prefixMatches) {
+        for (let index = 0; index < previousRelevant.length; index++) {
+          if (!sameIndexableTurnItem(previousRelevant[index]!, relevant[index]!)) {
+            prefixMatches = false;
+            break;
+          }
+        }
+      }
+      if (prefixMatches) {
+        previousItems = items;
+        if (relevant.length === previousRelevant.length) return previousRuns;
+        const tail = relevant.slice(previousRelevant.length);
+        const mayUpdateFolders = tail.some(
+          ({ item }) =>
+            item.type === "command_execution" &&
+            item.exitCode === 0 &&
+            !item.writtenPatchPaths &&
+            item.input.includes("ssh "),
+        );
+        const folders = mayUpdateFolders ? new Map(previousFolders) : previousFolders;
+        let nextRuns: Map<RunId, TurnEdit[]> | undefined;
+        const clonedRuns = new Set<RunId>();
+        const getRuns = () => {
+          nextRuns ??= new Map(previousRuns);
+          return nextRuns;
+        };
+        for (const entry of tail) {
+          appendTurnEdit(entry, cwd, folders, getRuns, clonedRuns);
+        }
+        previousRelevant = relevant;
+        previousFolders = folders;
+        if (nextRuns !== undefined) previousRuns = nextRuns;
+        return previousRuns;
+      }
+    }
+
+    const folders = new Map<string, string>();
+    const runs = new Map<RunId, TurnEdit[]>();
+    const getRuns = () => runs;
+    for (const entry of relevant) {
+      appendTurnEdit(entry, cwd, folders, getRuns);
+    }
+    previousItems = items;
+    previousCwd = cwd;
+    previousRelevant = relevant;
+    previousFolders = folders;
+    if (!(previousRuns !== undefined && previousRuns.size === 0 && runs.size === 0)) {
+      previousRuns = runs;
+    }
+    return previousRuns;
+  };
 }
 
 // Snapshots include other sessions and edits made between turns, even at the root.

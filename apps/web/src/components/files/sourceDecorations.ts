@@ -32,13 +32,70 @@ function isFunctionHeader(text: string) {
   );
 }
 
+const regionMarker = /^(?:\/\/\s*)?#(?:end)?region\b/i;
+
+function sameIndent(before: string, after: string) {
+  const left = before.trimStart();
+  const right = after.trimStart();
+  if (!left || !right || regionMarker.test(left) || regionMarker.test(right)) return false;
+  return (
+    before.slice(0, before.length - left.length) === after.slice(0, after.length - right.length)
+  );
+}
+
+export function sourceStructure(
+  text: string,
+  previous?: ReturnType<typeof parseStructure>,
+  hint?: { line: number; start: number; previousText: string },
+) {
+  if (previous && hint) {
+    const { line, start, previousText } = hint;
+    const before = previous.lines[line];
+    if (before && !previous.ranges.has(line + 1)) {
+      const end = start + before.length + text.length - previousText.length;
+      const after = text.slice(start, end);
+      // Several edits or a reload can precede a single paint. Verify both sides of the line.
+      if (
+        sameIndent(before, after) &&
+        !/[\r\n]/.test(after) &&
+        previousText.startsWith(before, start) &&
+        text.slice(0, start) === previousText.slice(0, start) &&
+        text.slice(end) === previousText.slice(start + before.length)
+      ) {
+        const lines = previous.lines.slice();
+        lines[line] = after;
+        return { ...previous, lines, unchanged: line, changedThrough: line + 1 };
+      }
+    }
+  }
+  const lines = text.includes("\r") ? text.split(/\r\n?|\n/) : text.split("\n");
+  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+  let unchanged = 0;
+  if (previous) {
+    while (unchanged < lines.length && previous.lines[unchanged] === lines[unchanged]) unchanged++;
+    // Ordinary edits inside a line leave the indentation tree and all fold headers intact.
+    if (lines.length === previous.lines.length) {
+      let index = unchanged;
+      let changedThrough = unchanged;
+      for (; index < lines.length; index++) {
+        const before = previous.lines[index]!;
+        const after = lines[index]!;
+        if (before === after) continue;
+        if (previous.ranges.has(index + 1) || !sameIndent(before, after)) break;
+        changedThrough = index + 1;
+      }
+      if (index === lines.length) return { ...previous, lines, unchanged, changedThrough };
+    }
+  }
+  return { ...parseStructure(lines, text), unchanged, changedThrough: lines.length };
+}
+
 // Use the same parent chain for guides, sticky headers and indentation folds.
 // A line number here (and in the gutter) always refers to the original file.
-export function sourceStructure(text: string) {
-  const lines = text.split(/\r\n?|\n/);
-  if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+function parseStructure(lines: string[], text: string) {
   const ranges = new Map<number, Fold>();
   const parents: (Block | undefined)[] = [];
+  if (!/^[^\S\r\n]|#region\b/im.test(text)) return { lines, ranges, parents };
   const regions: number[] = [];
   let parent: Block | undefined;
   let last = 0;
@@ -99,28 +156,78 @@ export class SourceDecorations {
   // Keep sparse lexer state, never a range for every bracket in a long file.
   private checkpoints: Checkpoint[] = [{ line: 0, stack: [], quote: "" }];
   private scanned = 0;
+  private hashComments = false;
   private stack: string[] = [];
   private quote = "";
   private mounted = new Map<
     HTMLElement,
-    { node: ChildNode | null; ranges: [Highlight, StaticRange][] }
+    {
+      line: number;
+      node: ChildNode | null;
+      ranges: [Highlight, StaticRange][];
+      marks: Mark[];
+      rescan: boolean;
+    }
   >();
 
-  clear() {
-    for (const entry of this.mounted.values()) {
+  clear(change?: {
+    previous: ReturnType<typeof sourceStructure>;
+    next: ReturnType<typeof sourceStructure>;
+  }) {
+    const unchangedLines = change?.next.unchanged ?? 0;
+    for (const [row, entry] of this.mounted) {
+      if (entry.line <= unchangedLines) continue;
+      if (
+        change &&
+        change.next.ranges === change.previous.ranges &&
+        change.next.lines[entry.line - 1] === change.previous.lines[entry.line - 1]
+      ) {
+        entry.rescan = true;
+        continue;
+      }
       for (const [highlight, range] of entry.ranges) highlight.delete(range);
+      this.mounted.delete(row);
     }
-    this.mounted.clear();
+    const keep = 1 + Math.floor(unchangedLines / checkpointInterval);
+    const boundary = this.checkpoints[keep];
+    // A mirror can be thousands of lines below the edit. Reuse its later checkpoints
+    // only if the changed block leaves the lexer in exactly the same state.
+    if (
+      change &&
+      boundary &&
+      boundary.line === keep * checkpointInterval &&
+      this.checkpoints[keep - 1]!.line === boundary.line - checkpointInterval &&
+      change.next.ranges === change.previous.ranges &&
+      change.next.changedThrough <= boundary.line
+    ) {
+      this.restore(this.checkpoints[keep - 1]!);
+      this.scan(change.next.lines, boundary.line, this.hashComments);
+      if (
+        this.quote === boundary.quote &&
+        this.stack.length === boundary.stack.length &&
+        this.stack.every((end, index) => end === boundary.stack[index])
+      )
+        return;
+      this.checkpoints.length = keep;
+      return;
+    }
+    this.checkpoints.length = Math.min(this.checkpoints.length, keep);
+    this.restore(this.checkpoints.at(-1)!);
+  }
+
+  private restore(checkpoint: Checkpoint) {
+    this.scanned = checkpoint.line;
+    this.stack = checkpoint.stack.slice();
+    this.quote = checkpoint.quote;
   }
 
   // Scan only as far as the viewport. Ignore common string literals and comments.
   private scan(lines: string[], through: number, hashComments: boolean) {
+    this.hashComments = hashComments;
     const block = Math.floor((through - 1) / checkpointInterval);
     const checkpoint = this.checkpoints[block] ?? this.checkpoints.at(-1)!;
     if (through <= this.scanned || checkpoint.line > this.scanned) {
-      this.scanned = checkpoint.line;
-      this.stack = checkpoint.stack.slice();
-      this.quote = checkpoint.quote;
+      this.restore(checkpoint);
     }
     const marks: Mark[] = [];
     while (this.scanned < through && this.scanned < lines.length) {
@@ -169,7 +276,12 @@ export class SourceDecorations {
     const view = rows[0]?.ownerDocument.defaultView;
     const visible = new Set(rows);
     for (const [row, entry] of this.mounted) {
-      if (visible.has(row) && row.firstChild === entry.node) continue;
+      if (
+        visible.has(row) &&
+        row.firstChild === entry.node &&
+        Number(row.dataset.line ?? 1) === entry.line
+      )
+        continue;
       for (const [highlight, range] of entry.ranges) highlight.delete(range);
       this.mounted.delete(row);
     }
@@ -178,10 +290,27 @@ export class SourceDecorations {
     const brackets = registry && !/\.(?:txt|log|md|csv)$/i.test(name);
     const hashComments = /\.(?:py|pyi|rb|sh|bash|zsh|yaml|yml|toml|r)$/i.test(name);
     for (const row of rows) {
-      if (this.mounted.has(row)) continue;
+      const entry = this.mounted.get(row);
+      if (entry && !entry.rescan) continue;
       const line = Number(row.dataset.line ?? 1);
+      const marks = brackets ? this.scan(source.lines, line, hashComments) : [];
+      if (entry) {
+        // A changed comment or quote above this line can alter its colors without replacing its DOM.
+        if (
+          entry.marks.length === marks.length &&
+          marks.every(
+            ({ column, level }, i) =>
+              column === entry.marks[i]!.column && level === entry.marks[i]!.level,
+          ) &&
+          entry.ranges.every(([, range]) => row.contains(range.startContainer))
+        ) {
+          entry.rescan = false;
+          continue;
+        }
+        for (const [highlight, range] of entry.ranges) highlight.delete(range);
+      }
       const ranges: [Highlight, StaticRange][] = [];
-      this.mounted.set(row, { node: row.firstChild, ranges });
+      this.mounted.set(row, { line, node: row.firstChild, ranges, marks, rescan: false });
       const guides: string[] = [];
       for (let block = source.parents[line]; block && guides.length < 32; block = block.parent) {
         guides.push(
@@ -189,9 +318,7 @@ export class SourceDecorations {
         );
       }
       row.style.setProperty("--file-guides", guides.join(","));
-      if (!brackets) continue;
-      const marks = this.scan(source.lines, line, hashComments);
-      if (!marks.length) continue;
+      if (!brackets || !marks.length) continue;
       const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
       let offset = 0;
       let index = 0;

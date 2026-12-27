@@ -371,11 +371,11 @@ it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
 
 describe("BrowserDocumentFrame", () => {
   it("opens the next revision where the reader left the page", async () => {
-    // The first page scrolls itself, as a reader would; the second is served without scrolling.
+    // Chromium can fire load while the iframe still has a zero-height viewport.
     const tall = '<div style="height:5000px">report</div>';
     using pages = (() => {
       const urls = [
-        `${tall}<script>addEventListener("load",()=>scrollTo(0,1200))</script>`,
+        `${tall}<script>addEventListener("load",()=>requestAnimationFrame(()=>scrollTo(0,1200)))</script>`,
         tall,
       ].map((body) =>
         URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCROLL_SCRIPT], { type: "text/html" })),
@@ -418,7 +418,7 @@ describe("BrowserDocumentFrame", () => {
     const tall = '<div style="height:5000px">report</div>';
     using pages = (() => {
       const urls = [
-        `${tall}<script>addEventListener("load",()=>scrollTo(0,1200))</script>`,
+        `${tall}<script>addEventListener("load",()=>requestAnimationFrame(()=>scrollTo(0,1200)))</script>`,
         tall,
       ].map((body) =>
         URL.createObjectURL(new Blob([body + FILE_PREVIEW_SCROLL_SCRIPT], { type: "text/html" })),

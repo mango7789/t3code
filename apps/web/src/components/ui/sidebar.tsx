@@ -515,7 +515,7 @@ function SidebarRestoreHandle({ options }: { options: SidebarResolvedResizableOp
     let restorePending = false;
     wrapper.dataset.sidebarDragState = "collapsed";
     return {
-      width: 0,
+      size: 0,
       edge: "right",
       bounds: { min: 0, max: options.maxWidth },
       cancelOnInterrupt: true,
@@ -644,7 +644,7 @@ function SidebarRail({
     setTargetWidth(width);
 
     return {
-      width,
+      size: width,
       edge: side === "left" ? "right" : "left",
       bounds: { min: options.minWidth, max: options.maxWidth },
       cancelOnInterrupt: canCollapse,

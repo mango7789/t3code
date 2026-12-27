@@ -754,6 +754,29 @@ it("reports a denied clipboard write when copying an attached file's contents", 
   expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
 });
 
+it("queues an early copy and indexes the original bytes when the first range covers the file", async () => {
+  const text = "第一行\r\n最后一行";
+  const blob = new Blob([text]);
+  const url = URL.createObjectURL(blob);
+  const fetchOriginal = window.fetch;
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    const response = await fetchOriginal(input, init);
+    if (input === url) URL.revokeObjectURL(url);
+    return response;
+  });
+  const copyContents = { current: null as (() => Promise<string>) | null };
+  await using _screen = await render(
+    <LargeTextViewer
+      name="short.txt"
+      src={url}
+      sizeBytes={blob.size}
+      delimiter={null}
+      copyContents={copyContents}
+    />,
+  );
+  expect(await copyContents.current!()).toBe(text);
+});
+
 it("copies every indexed line rather than the mounted preview rows", async () => {
   const text = Array.from({ length: 10_000 }, (_, i) => `line-${i}`).join("\n");
   const copyContents = { current: null as (() => Promise<string>) | null };
@@ -761,15 +784,116 @@ it("copies every indexed line rather than the mounted preview rows", async () =>
     <LargeTextViewer name="whole.txt" text={text} delimiter={null} copyContents={copyContents} />,
   );
   await vi.waitFor(() => expect(screen.container.textContent).toContain("line-0"));
-  // Copy rejects until the worker finishes indexing, which a cold worker can delay past waitFor's default on CI.
-  await vi.waitFor(async () => expect(await copyContents.current!()).toBe(text), {
-    timeout: 10_000,
-  });
   const first = copyContents.current!();
   await expect(copyContents.current!()).rejects.toThrow("Another copy is in progress.");
   expect(await first).toBe(text);
   expect(await copyContents.current!()).toBe(text);
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
+});
+
+it("jumps to an unmounted source line and returns focus to the narrow pane", async () => {
+  const text = Array.from({ length: 2_000 }, (_, i) => `source ${i + 1}`).join("\n");
+  await using screen = await render(
+    <div style={{ display: "flex", width: 154, height: 300 }}>
+      <LargeTextViewer name="narrow.txt" text={text} delimiter={null} wordWrap={false} />
+    </div>,
+  );
+  const viewport = await vi.waitFor(() => {
+    const node = screen.container.querySelector<HTMLElement>("[data-file-content-focus]");
+    expect(node?.getAttribute("aria-keyshortcuts")).toContain("Control+G");
+    return node!;
+  });
+  viewport.focus();
+  await userEvent.keyboard("{Control>}g{/Control}");
+  const field = screen.getByRole("textbox", { name: "Go to line" });
+  await expect.element(field).toHaveFocus();
+  expect(field.element().getBoundingClientRect().left).toBeGreaterThanOrEqual(
+    viewport.getBoundingClientRect().left,
+  );
+  await field.fill("2001");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(field).toHaveAttribute("aria-invalid", "true");
+  await field.fill("1805");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() =>
+    expect(viewport.querySelector("[data-preview-reveal]")?.textContent).toContain("source 1805"),
+  );
+  expect(viewport).toHaveFocus();
+});
+
+it("keeps mirrored CSV sorts independent and the source available after the first pane closes", async () => {
+  const text = "id,rank\nAlice,2\nBob,1";
+  const src = URL.createObjectURL(new Blob([text]));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+  const copy = { current: null as (() => Promise<string>) | null };
+  const pane = (second: boolean) => (
+    <LargeTextViewer
+      key={String(second)}
+      src={src}
+      preview="id,rank\n"
+      name={second ? "second" : "first"}
+      delimiter=","
+      {...(second ? { copyContents: copy } : {})}
+    />
+  );
+  const panes = (first: boolean, second: boolean) => (
+    <div style={{ display: "flex", width: 840, height: 300 }}>
+      {first && pane(false)}
+      {second && pane(true)}
+    </div>
+  );
+  await using screen = await render(panes(true, false));
+  const rank = screen.getByRole("button", { name: "rank", exact: true });
+  await expect.element(rank).toBeVisible();
+  URL.revokeObjectURL(src);
+  await screen.rerender(panes(true, true));
+  await screen
+    .getByRole("table", { name: "second" })
+    .getByRole("button", { name: "rank", exact: true })
+    .click();
+  const top = (name: string) =>
+    screen
+      .getByRole("table", { name })
+      .element()
+      .querySelector('[data-preview-row="1"] [aria-colindex="1"]')?.textContent;
+  await vi.waitFor(() => expect(top("second")).toBe("Bob"));
+  expect(top("first")).toBe("Alice");
+  await screen.rerender(panes(false, true));
+  expect(await copy.current!()).toBe(text);
+});
+
+it("keeps the pinned CSV header over its values when navigating to the opposite corner", async () => {
+  const text = Array.from({ length: 100 }, (_, row) =>
+    Array.from({ length: 100 }, (_, column) => `${row}-${column}`).join(","),
+  ).join("\n");
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;width:1090px;height:338px";
+  await using screen = await render(<LargeTextViewer name="wide.csv" text={text} delimiter="," />, {
+    container,
+  });
+  await screen.getByRole("button", { name: "Pin first column" }).click();
+  const table = screen.getByRole("table").element();
+  const horizontal = table.parentElement!;
+  const vertical = table.querySelector<HTMLElement>(":scope > [aria-keyshortcuts]")!;
+  horizontal.scrollLeft = horizontal.scrollWidth;
+  await act(() =>
+    vertical.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "End", bubbles: true, cancelable: true }),
+    ),
+  );
+  await expect.element(screen.getByRole("cell", { name: "99-99", exact: true })).toBeVisible();
+  const pinned = screen.getByRole("cell", { name: "99-0", exact: true }).element();
+  const header = table.querySelector('[role="columnheader"][aria-colindex="1"]')!;
+  expect(header.getBoundingClientRect().left).toBeCloseTo(pinned.getBoundingClientRect().left);
+  expect(header.getBoundingClientRect().left).toBeGreaterThan(
+    horizontal.getBoundingClientRect().left,
+  );
+  const wide = table.getBoundingClientRect().width;
+  container.style.width = "284px";
+  await vi.waitFor(() => expect(table.getBoundingClientRect().width).toBeLessThan(wide));
+  horizontal.scrollLeft = horizontal.scrollWidth;
+  expect(horizontal.scrollWidth).toBe(Math.round(table.getBoundingClientRect().width));
+  expect(header.getBoundingClientRect().left).toBeCloseTo(pinned.getBoundingClientRect().left);
 });
 
 it.each([["two.csv", "text/csv", "name,count\nAda,1\nGrace,2\n", "2 rows · 2 columns ·"]] as const)(

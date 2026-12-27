@@ -72,16 +72,42 @@ export function diffFileTreeModel(paths: ReadonlyArray<string>, theme: "light" |
     byFileName[basenameOfPath(modelPath)] = materialFileIcon(path);
     return modelPath;
   });
+  const resolvedPaths = modelBySelectionPath.size === 0 ? paths : modelPaths;
   return {
-    paths: modelBySelectionPath.size === 0 ? paths : modelPaths,
+    paths: resolvedPaths,
+    pathSet: new Set(resolvedPaths),
     positions: modelBySelectionPath.size === 0 ? positions : diffFileTreePositions(modelPaths),
     directoryPaths,
+    directoryPathSet: new Set(directoryPaths),
     selectionPath: (modelPath: string) => selectionByModelPath.get(modelPath) ?? modelPath,
     modelPath: (path: string) => modelBySelectionPath.get(path) ?? path,
     icons:
       modelBySelectionPath.size === 0
         ? icons
         : { ...icons, byFileName: { ...icons.byFileName, ...byFileName } },
+  };
+}
+
+export type DiffFileTreeModel = ReturnType<typeof diffFileTreeModel>;
+
+export function createDiffFileTreeModelProjector() {
+  let previousPaths: ReadonlyArray<string> | undefined;
+  let previousTheme: "light" | "dark" | undefined;
+  let previousModel: DiffFileTreeModel | undefined;
+  return (paths: ReadonlyArray<string>, theme: "light" | "dark" = "dark"): DiffFileTreeModel => {
+    if (
+      previousModel !== undefined &&
+      previousTheme === theme &&
+      previousPaths !== undefined &&
+      previousPaths.length === paths.length &&
+      previousPaths.every((path, index) => path === paths[index])
+    ) {
+      return previousModel;
+    }
+    previousPaths = paths;
+    previousTheme = theme;
+    previousModel = diffFileTreeModel(paths, theme);
+    return previousModel;
   };
 }
 

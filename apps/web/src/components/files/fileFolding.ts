@@ -1,4 +1,5 @@
 import { VirtualizedFile, type File as FileInstance } from "@pierre/diffs";
+import type { TextDocument } from "@pierre/diffs/edit";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 
@@ -39,6 +40,13 @@ class HiddenLines {
 
 export class FileFolding {
   private text = "";
+  private name = "";
+  private edit: { text: string; line: number; start: number } | undefined;
+  noteLineEdit(text: string, document: Pick<TextDocument, "offsetAt" | "eol">, line: number) {
+    // Editor offsets use LF even when the file is written with CRLF.
+    const start = document.offsetAt({ line, character: 0 }) + line * (document.eol.length - 1);
+    this.edit = { text, line, start };
+  }
   source = sourceStructure("");
   rows: HTMLElement[] = [];
   private onLayout?: () => void;
@@ -54,6 +62,7 @@ export class FileFolding {
     this.highlight();
   }
   scrollTo?: (line: number, container: HTMLElement) => void;
+  linePosition?: (line: number) => { top: number; height: number } | undefined;
   target: number | null = null;
   decorations = new SourceDecorations();
 
@@ -76,20 +85,28 @@ export class FileFolding {
     const shadow = host.shadowRoot;
     if (!shadow || !(instance instanceof VirtualizedFile)) return;
     const text = instance.getFoldSource();
-    if (this.text !== text) {
-      const source = sourceStructure(text);
+    const name = instance.file?.name ?? "";
+    if (this.text !== text || this.name !== name) {
+      const source = sourceStructure(
+        text,
+        this.name === name ? this.source : undefined,
+        this.edit?.text === text ? { ...this.edit, previousText: this.text } : undefined,
+      );
+      this.edit = undefined;
       const { lines, ranges } = source;
-      this.decorations.clear();
-      this.decorations = new SourceDecorations();
-      for (const start of this.collapsed) {
-        const old = this.ranges.get(start)!;
-        if (ranges.get(start)?.end !== old.end || old.header !== lines[start - 1]) {
-          this.collapsed.delete(start);
+      this.decorations.clear({ previous: this.source, next: source });
+      if (this.hidden.size && ranges !== this.ranges) {
+        for (const start of this.collapsed) {
+          const old = this.ranges.get(start)!;
+          if (ranges.get(start)?.end !== old.end || old.header !== lines[start - 1]) {
+            this.collapsed.delete(start);
+          }
         }
+        this.hidden = new HiddenLines(this.collapsed, ranges);
       }
       this.source = source;
-      if (this.hidden.size) this.refresh();
       this.text = text;
+      this.name = name;
     }
 
     host.toggleAttribute("data-file-folds", this.ranges.size > 0);
@@ -103,6 +120,7 @@ export class FileFolding {
       });
     update();
     if (draftLine && this.hidden.has(draftLine)) instance.revealLine(draftLine);
+    this.linePosition = (line) => instance.getLinePosition(line);
     this.scrollTo = (line, container) => {
       this.target = line;
       instance.scrollToLine(line, "center", (result) => {
@@ -117,7 +135,7 @@ export class FileFolding {
       this.highlight();
     };
     this.rows = Array.from(shadow.querySelectorAll<HTMLElement>("[data-line]"));
-    this.decorations.paint(this.rows, this.source, instance.file?.name ?? "");
+    this.decorations.paint(this.rows, this.source, name);
     this.onLayout?.();
     for (const cell of shadow.querySelectorAll<HTMLElement>("[data-column-number]")) {
       const start = Number(cell.dataset.columnNumber);

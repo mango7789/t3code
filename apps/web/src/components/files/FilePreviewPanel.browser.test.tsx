@@ -739,6 +739,7 @@ describe("source file scroll", () => {
       document.querySelector("diffs-container")?.shadowRoot?.querySelector(`[data-line="${line}"]`);
     const expectLinePosition = () => {
       const viewport = scroller()!.getBoundingClientRect();
+      expect(row(82)?.hasAttribute("data-file-link-reveal")).toBe(true);
       const target = row(82)!.getBoundingClientRect();
       expect(
         Math.abs(target.top - viewport.top - (viewport.height - target.height) / 4),
@@ -771,6 +772,13 @@ describe("source file scroll", () => {
     await vi.waitFor(() => expect(scroller()?.scrollTop).toBe(300));
     await screen.rerender(hostFile({ line: 82, requestId: 2 }));
     await vi.waitFor(expectLinePosition);
+
+    scroller()!.dispatchEvent(new WheelEvent("wheel"));
+    scroller()!.scrollTop = scroller()!.scrollHeight;
+    await vi.waitFor(() => {
+      const bottom = scroller()!.getBoundingClientRect().bottom;
+      expect(bottom - row(140)!.getBoundingClientRect().bottom).toBeCloseTo(8);
+    });
   });
 
   it.each([
@@ -1141,15 +1149,19 @@ describe("rendered Markdown fragment links", () => {
       { length: 40 },
       (_, index) => `## Part ${index}\n\n${"Words. ".repeat(80)}`,
     );
-    const contents = `[Jump](#bottom-section)\n\n## Setup\n\n${sections.join("\n\n")}\n\n## Bottom Section\n\n<a id="setup">Explicit</a> [Back](#setup-1)\n`;
+    const contents = `[Jump](#bottom-section) [Missing](#other-pane)\n\n## Setup\n\n${sections.join("\n\n")}\n\n## Bottom Section\n\n<a id="setup">Explicit</a> [Back](#setup-1)\n`;
     await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <div id="user-content-other-pane">Other pane</div>
         {markdownPreview(false, contents, "long.md")}
       </div>,
     );
     const link = screen.getByRole("link", { name: "Jump" });
     await expect.element(link).toBeVisible();
     expect(document.getElementById("user-content-bottom-section")).toBeNull();
+    const other = vi.spyOn(screen.getByText("Other pane").element(), "scrollIntoView");
+    await userEvent.click(screen.getByRole("link", { name: "Missing" }));
+    expect(other).not.toHaveBeenCalled();
     await userEvent.click(link);
     await expect.element(screen.getByRole("heading", { name: "Bottom Section" })).toBeInViewport();
     // The later explicit id="setup" takes the slug, so the earlier heading is setup-1.
@@ -1329,4 +1341,77 @@ describe("source file highlight quoting", () => {
     await screen.rerender(renderFile("const one = 10;\nconst two = 20;\n"));
     await vi.waitFor(() => expect(root.querySelector("[data-selection-range]")).toBeNull());
   });
+});
+
+describe("live mirror reading anchor", () => {
+  it.each([false, true])(
+    "keeps the visible line anchored across edits above and below the viewport (wordWrap=%s)",
+    async (wordWrap) => {
+      using _settings = setup();
+      const style = document.createElement("style");
+      style.textContent = appCss;
+      document.head.append(style);
+      using _style = { [Symbol.dispose]: () => style.remove() };
+      await getSyntaxHighlighterPromise("typescript");
+      const { default: ReadOnlySourcePreview } = await import("./ReadOnlySourcePreview");
+      const lines = Array.from(
+        { length: 1200 },
+        (_, i) => `const num${i} = sequence(${"index, ".repeat(i % 13)}${i});`,
+      );
+      const renderPane = (rows: string[]) => (
+        <div style={{ display: "flex", width: 322, height: 327 }}>
+          <ReadOnlySourcePreview name="test.ts" text={rows.join("\n")} wordWrap={wordWrap} mirror />
+        </div>
+      );
+      await using screen = await render(renderPane(lines));
+      const root = () => screen.container.querySelector("diffs-container")?.shadowRoot;
+      const scroll = screen.container.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+      const thumb = () => screen.container.querySelector<HTMLElement>("[data-source-map] > div")!;
+      const firstRow = () =>
+        Array.from(root()!.querySelectorAll<HTMLElement>("[data-line]")).find(
+          (node) => node.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top + 1,
+        )!;
+      const anchorName = () => firstRow()?.textContent?.match(/num\d+/)?.[0];
+      const anchorIndex = () => Number(anchorName()?.slice(3) ?? Number.NaN);
+      const anchorLine = () => Number(firstRow()?.dataset.line ?? Number.NaN);
+      const anchorOffset = () =>
+        Math.round(firstRow().getBoundingClientRect().top - scroll.getBoundingClientRect().top);
+
+      await vi.waitFor(() => {
+        expect(anchorName()).toBe("num0");
+        expect(thumb().style.transform).toContain("translateY");
+      });
+
+      const inserted = Array.from({ length: 60 }, (_, i) => `const inserted${i} = foo();`);
+      for (const place of ["middle", "end"] as const) {
+        const prevTransform = thumb().style.transform;
+        scroll.scrollTop = place === "end" ? scroll.scrollHeight : 2971;
+        await vi.waitFor(() => {
+          expect(anchorIndex()).toBeGreaterThanOrEqual(place === "end" ? 1100 : 80);
+          expect(thumb().style.transform).not.toBe(prevTransform);
+        });
+        const original = anchorName();
+        const originalLine = anchorLine();
+        const originalOffset = anchorOffset();
+        expect(original).toBeTruthy();
+
+        const steps: ReadonlyArray<readonly [string[], number]> = [
+          [[...inserted, ...lines], originalLine + inserted.length],
+          [lines, originalLine],
+          [lines.slice(45), originalLine - 45],
+          [lines, originalLine],
+          [[...lines, ...inserted], originalLine],
+          [lines, originalLine],
+        ];
+        for (const [version, expectedLine] of steps) {
+          await screen.rerender(renderPane(version));
+          await vi.waitFor(() => {
+            expect(anchorLine()).toBe(expectedLine);
+            expect(anchorName()).toBe(original);
+            expect(Math.abs(anchorOffset() - originalOffset)).toBeLessThanOrEqual(1);
+          });
+        }
+      }
+    },
+  );
 });

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
   connectionCatalogDisplayUrl,
   hasRelayRoute,
@@ -134,8 +135,19 @@ export function useRetainedRelayEnvironments() {
   return emptied ? seen : discovery.environments;
 }
 
-export function useEnvironmentIdentities() {
-  return useAtomValue(environmentSummaries.identitiesAtom);
+type AtomValue<A> = A extends Atom.Atom<infer T> ? T : never;
+
+const EMPTY_ENVIRONMENT_IDENTITIES_ATOM = Atom.make<
+  AtomValue<typeof environmentSummaries.identitiesAtom>
+>([]);
+const EMPTY_ENVIRONMENT_MACHINES_ATOM = Atom.make<
+  AtomValue<typeof environmentSummaries.machineByIdAtom>
+>(new Map());
+
+export function useEnvironmentIdentities(enabled = true) {
+  return useAtomValue(
+    enabled ? environmentSummaries.identitiesAtom : EMPTY_ENVIRONMENT_IDENTITIES_ATOM,
+  );
 }
 
 export function usePullRequestsSupported() {
@@ -146,8 +158,10 @@ export function useIssuesSupported() {
   return useAtomValue(environmentSummaries.issuesSupportedAtom);
 }
 
-export function useEnvironmentMachines() {
-  return useAtomValue(environmentSummaries.machineByIdAtom);
+export function useEnvironmentMachines(enabled = true) {
+  return useAtomValue(
+    enabled ? environmentSummaries.machineByIdAtom : EMPTY_ENVIRONMENT_MACHINES_ATOM,
+  );
 }
 
 export function useConnectedEnvironmentIds() {

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import type { Nodes } from "hast";
 
+import { LRUCache } from "~/lib/lruCache";
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
 import { markdownTree } from "~/markdown/wordsHast";
 
@@ -171,18 +172,29 @@ export function markdownPlainText(markdown: string, options?: { escapeHtml?: boo
     .trim();
 }
 
+const minimapMarkdownPreviewCache = new LRUCache<string>(256, 512_000);
+
 // The tooltip shows a few lines; bound parsing work for long messages and streaming responses.
 function markdownMinimapPreview(markdown: string | null, options?: { escapeHtml?: boolean }) {
   if (markdown === null) return null;
-  const compact = markdownPlainText(
-    markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500),
-    options,
-  );
+  const slice = markdown.slice(0, splitsSurrogatePair(markdown, 1_500) ? 1_499 : 1_500);
+  const key = `${options?.escapeHtml ? "1" : "0"}\0${slice}`;
+  const cached = minimapMarkdownPreviewCache.get(key);
+  if (cached !== null) return cached.length > 0 ? cached : null;
+  const compact = markdownPlainText(slice, options);
+  minimapMarkdownPreviewCache.set(key, compact, Math.max(64, slice.length * 4));
   return compact.length > 0 ? compact : null;
 }
 
+const minimapUserPreviewCache = new LRUCache<string>(256, 512_000);
+
 // Quote and chip text is literal, so Markdown sees each as a character the message lacks.
 function userMessagePreview(text: string) {
+  const cacheable = text.length <= 8_192;
+  if (cacheable) {
+    const cached = minimapUserPreviewCache.get(text);
+    if (cached !== null) return cached.length > 0 ? cached : null;
+  }
   const hidden = new Map<string, string>();
   let code = 0xe000;
   const hide = (literal: string) => {
@@ -195,7 +207,11 @@ function userMessagePreview(text: string) {
     markdown = markdown.replace(source, () => hide(assistantCitationsToPlainText(source)));
   const preview = markdownMinimapPreview(markdown, { escapeHtml: true });
   const line = preview?.replace(/[\uE000-\uF8FF]/g, (token) => hidden.get(token) ?? token);
-  return line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : null;
+  const result = line ? line.slice(0, splitsSurrogatePair(line, 1_500) ? 1_499 : 1_500) : "";
+  if (cacheable) {
+    minimapUserPreviewCache.set(text, result, Math.max(64, text.length * 4));
+  }
+  return result.length > 0 ? result : null;
 }
 
 export function resolveTimelineMinimapPreview({

@@ -3,13 +3,15 @@ import { parsePatch } from "diff";
 import {
   absoluteDiffPath,
   attributedTurn,
+  createRestartCardsProjector,
+  createTurnEditsProjector,
   netFilePatch,
   indexTurnEdits,
   extraTurnFiles,
   turnLineChanges,
 } from "./turnFiles";
 import * as DateTime from "effect/DateTime";
-import { CheckpointRef, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { CheckpointRef, MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 
 it("excludes zero-line files without losing changes beyond a checkpoint prefix", () => {
@@ -114,4 +116,113 @@ it("attributes only written files and prefers a run patch over concurrent change
   );
   expect(attributed.files).toEqual([]);
   expect([...extraTurnFiles(edits, attributed, "/repo").keys()]).toEqual(["/repo/owned.ts"]);
+});
+
+it("keeps turnEdits and restartCards references stable across unrelated items and read-only commands", () => {
+  const projectEdits = createTurnEditsProjector();
+  const projectRestartCards = createRestartCardsProjector();
+  const run1 = RunId.make("run-1");
+  const run2 = RunId.make("run-2");
+  const run3 = RunId.make("run-3");
+  type Item = Parameters<typeof indexTurnEdits>[0][number];
+  const makeItem = (id: string, item: Record<string, unknown>) =>
+    ({
+      sourceThreadId: ThreadId.make("thread"),
+      sourceItemId: TurnItemId.make(id),
+      item: {
+        threadId: ThreadId.make("thread"),
+        updatedAt: DateTime.makeUnsafe(0),
+        ...item,
+      },
+    }) as unknown as Item;
+
+  const edit1 = makeItem("e1", {
+    type: "file_change",
+    status: "completed",
+    runId: run1,
+    fileName: "src/a.ts",
+    additions: 3,
+    deletions: 1,
+  });
+  const reasoning = makeItem("r1", {
+    type: "reasoning",
+    status: "in_progress",
+    runId: run2,
+    text: "thinking...",
+  });
+  const readCmd = makeItem("c1", {
+    type: "command_execution",
+    status: "completed",
+    runId: run2,
+    exitCode: 0,
+    input: "git status",
+  });
+  const sshFolder = makeItem("c2", {
+    type: "command_execution",
+    status: "completed",
+    runId: run2,
+    exitCode: 0,
+    reportedDirectory: "/home/dev/repo",
+    input: "/bin/zsh -lc \"ssh lab 'bash -s' <<'EOF'\nset -e\ncd ~/repo\npwd\nEOF\"",
+  });
+  const sshWrite = makeItem("c3", {
+    type: "command_execution",
+    status: "completed",
+    runId: run2,
+    exitCode: 0,
+    input: "/bin/zsh -lc \"ssh lab 'bash -s' <<'EOF'\nset -e\ncd ~/repo\ncat >out.txt <<'X'\nEOF\"",
+  });
+
+  const first = projectEdits([edit1], "/repo");
+  const afterReasoning = projectEdits([edit1, reasoning], "/repo");
+  const afterReadCmd = projectEdits([edit1, reasoning, readCmd], "/repo");
+  const afterSshPwd = projectEdits([edit1, reasoning, readCmd, sshFolder], "/repo");
+  expect(afterReasoning).toBe(first);
+  expect(afterReadCmd).toBe(first);
+  expect(afterSshPwd).toBe(first);
+
+  const afterSshWrite = projectEdits([edit1, reasoning, readCmd, sshFolder, sshWrite], "/repo");
+  expect(afterSshWrite).not.toBe(first);
+  // Prior run edits keep their array identity while the new run resolves SSH folder incrementally.
+  expect(afterSshWrite.get(run1)).toBe(first.get(run1));
+  expect(afterSshWrite).toEqual(
+    indexTurnEdits([edit1, reasoning, readCmd, sshFolder, sshWrite], "/repo"),
+  );
+
+  // Prefix rollback falls back cleanly to a full rebuild matching indexTurnEdits.
+  const rolledBack = projectEdits([edit1], "/repo");
+  expect(rolledBack).toEqual(indexTurnEdits([edit1], "/repo"));
+
+  const summaries = [
+    {
+      runId: run1,
+      checkpointTurnCount: 1,
+      checkpointRef: CheckpointRef.make("refs/t3/1"),
+      completedAt: "2026-01-01T00:00:00Z",
+      assistantMessageId: MessageId.make("m1"),
+      status: "ready" as const,
+      files: [{ path: "src/a.ts", kind: "modified", additions: 3, deletions: 1 }],
+    },
+    {
+      runId: run2,
+      checkpointTurnCount: 2,
+      checkpointRef: CheckpointRef.make("refs/t3/2"),
+      completedAt: "2026-01-01T00:01:00Z",
+      assistantMessageId: MessageId.make("m2"),
+      status: "ready" as const,
+      files: [],
+    },
+  ];
+  const baseRuns = [
+    { id: run1, ordinal: 1, status: "interrupted" },
+    { id: run2, ordinal: 2, restartContinuationOfRunId: run1, status: "completed" },
+  ];
+  const cards1 = projectRestartCards(baseRuns, summaries, rolledBack);
+  const cards2 = projectRestartCards(
+    [...baseRuns, { id: run3, ordinal: 3, status: "running" }],
+    summaries,
+    rolledBack,
+  );
+  expect(cards1?.get(run2)).toBe(summaries[0]);
+  expect(cards2).toBe(cards1);
 });

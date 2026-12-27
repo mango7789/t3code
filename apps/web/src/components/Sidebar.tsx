@@ -39,8 +39,9 @@ import { CollapsibleSectionHeader } from "./ui/collapsible-section-header";
 import {
   deriveThreadListShelves,
   partitionThreadList,
+  rankThreadListTitles,
   resolveOlderSettledScopes,
-  searchThreadList,
+  threadListContentMatches,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -758,12 +759,6 @@ function useSidebarThreads(input: {
   // Always allow the Working shelf when enabled, including in boring/project-folder mode.
   const workingShelfEnabled = useClientSettings((s) => s.sidebarWorkingShelfEnabled);
   const threadLimit = useClientSettings((s) => s.sidebarProjectThreadLimit);
-  const inboxReturnsVersion = useSyncExternalStore(
-    inboxReturns.subscribe,
-    inboxReturns.getSnapshot,
-  );
-  // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
-  const snoozeWakeClock = useSnoozeWakeClock(threads);
   const [settledShelfExpanded, setSettledShelfExpanded] = useLocalStorage(
     SETTLED_SHELF_EXPANDED_KEY,
     false,
@@ -849,7 +844,7 @@ function useSidebarThreads(input: {
     setExpandedFamilies((previous) =>
       new Map(previous).set(key, more ? (previous.get(key) ?? 1) + 1 : 1),
     );
-  const partition = partitionSidebarThreads({
+  const partition = useSidebarPartition({
     threads:
       families && scopedProjectKeys
         ? threads.filter((thread) => {
@@ -864,7 +859,6 @@ function useSidebarThreads(input: {
     optimisticDrop,
     workingShelfEnabled,
     projectMode: folderGroups !== null,
-    clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
   });
 
   const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
@@ -1125,6 +1119,20 @@ function useSidebarThreads(input: {
   };
 }
 
+// Keep the partition independent of keyboard selection, search responses and shelf expansion.
+function useSidebarPartition(input: Omit<SidebarThreadPartitionInput, "clockKey">) {
+  const inboxReturnsVersion = useSyncExternalStore(
+    inboxReturns.subscribe,
+    inboxReturns.getSnapshot,
+  );
+  // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
+  const snoozeWakeClock = useSnoozeWakeClock(input.threads);
+  return partitionSidebarThreads({
+    ...input,
+    clockKey: `${snoozeWakeClock}:${inboxReturnsVersion}`,
+  });
+}
+
 function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
   const {
     threads,
@@ -1363,6 +1371,72 @@ function useSidebarLookups() {
     projectByKey,
     projectDisplayNameByKey,
     projectIconFallbacksByKey,
+  };
+}
+
+// Keep title scoring independent of message batches arriving from other environments.
+function useSidebarSearch({
+  connectedEnvironmentIds,
+  scopedProjectGroups,
+  environmentLabelById,
+  projectByKey,
+  searchableThreads,
+  threadSearchQuery,
+}: Pick<ReturnType<typeof useSidebarLookups>, "environmentLabelById" | "projectByKey"> & {
+  connectedEnvironmentIds: readonly EnvironmentId[];
+  scopedProjectGroups: readonly SidebarProjectSnapshot[];
+  searchableThreads: readonly EnvironmentThreadShell[];
+  threadSearchQuery: string;
+}) {
+  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
+  const searchEnvironmentLabels =
+    environmentLabelById.size > 1
+      ? Object.fromEntries(
+          connectedEnvironmentIds.flatMap((environmentId) => {
+            const label = environmentLabelById.get(environmentId);
+            return label === undefined ? [] : [[environmentId, label]];
+          }),
+        )
+      : undefined;
+  const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
+    ...(scopedProjectGroups.length === 0
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
+    ...(searchEnvironmentLabels === undefined
+      ? {}
+      : { environmentLabels: searchEnvironmentLabels }),
+  });
+  const normalizedSearchQuery = foldSearchQuery(threadSearchQuery);
+  const searchCandidates = normalizedSearchQuery
+    ? filterSearchableThreads(searchableThreads)
+    : searchableThreads;
+  const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
+    const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
+    return project && !project.isScratch ? project.title : null;
+  };
+  const searchEnvironmentLabelOf =
+    environmentLabelById.size > 1
+      ? (thread: EnvironmentThreadShell) => environmentLabelById.get(thread.environmentId) ?? null
+      : undefined;
+  const searchOptions = {
+    projectTitleOf: searchProjectTitleOf,
+    ...(searchEnvironmentLabelOf === undefined
+      ? {}
+      : { environmentLabelOf: searchEnvironmentLabelOf }),
+    // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
+    titleLimit: 50,
+  };
+  const threadTitleResults = rankThreadListTitles(
+    searchCandidates,
+    normalizedSearchQuery,
+    searchOptions,
+  );
+  return {
+    threadSearch,
+    threadTitleResults,
+    searchCandidates,
+    searchOptions,
+    normalizedSearchQuery,
   };
 }
 
@@ -1684,25 +1758,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const workingCardLayout = isDefaultSidebarRowLayout(rowLayout) ? WORKING_CARD_LAYOUT : rowLayout;
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
-  const searchEnvironmentLabels =
-    environmentLabelById.size > 1
-      ? Object.fromEntries(
-          connectedEnvironmentIds.flatMap((environmentId) => {
-            const label = environmentLabelById.get(environmentId);
-            return label === undefined ? [] : [[environmentId, label]];
-          }),
-        )
-      : undefined;
-  const threadSearch = useThreadSearch(connectedEnvironmentIds, threadSearchQuery, {
-    ...(scopedProjectGroups.length === 0
-      ? {}
-      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(scopedProjectRefs) }),
-    ...(searchEnvironmentLabels === undefined
-      ? {}
-      : { environmentLabels: searchEnvironmentLabels }),
-  });
   const routeDraftIdForRows = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
   const draftTerminalLabels = useDraftTerminalLabels();
 
@@ -1903,22 +1959,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     outline.section === "pinned"
       ? (pinnedThreadsByGroup.get(outline.group.id) ?? EMPTY_THREADS)
       : outline.members;
-  // Ranked across environments as the palette ranks them, so one
-  // environment's list does not sit above another's better matches; rows
-  // lock in place once multi-environment responses settle or the user navigates.
-  const searchCandidates = isSearchingThreads
-    ? filterSearchableThreads(searchableThreads)
-    : searchableThreads;
-  const searchProjectTitleOf = (thread: EnvironmentThreadShell) => {
-    const project = projectByKey.get(`${thread.environmentId}:${thread.projectId}`);
-    return project && !project.isScratch ? project.title : null;
-  };
-  const searchEnvironmentLabelOf =
-    environmentLabelById.size > 1
-      ? (thread: EnvironmentThreadShell) => environmentLabelById.get(thread.environmentId) ?? null
-      : undefined;
+  const [shownMessageOrder, setShownMessageOrder] = useState<ShownOrder | null>(null);
+  const {
+    threadSearch,
+    threadTitleResults,
+    searchCandidates,
+    searchOptions,
+    normalizedSearchQuery,
+  } = useSidebarSearch({
+    connectedEnvironmentIds,
+    scopedProjectGroups,
+    environmentLabelById,
+    projectByKey,
+    searchableThreads,
+    threadSearchQuery,
+  });
   const threadByMatchKey =
-    threadSearch.matches.length === 0
+    threadSearch.matches.length === 0 || !normalizedSearchQuery
       ? null
       : new Map(
           searchCandidates.map((thread) => [
@@ -1926,6 +1983,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             thread,
           ]),
         );
+  // Ranked across environments as the palette ranks them, so one
+  // environment's list does not sit above another's better matches; rows
+  // lock in place once multi-environment responses settle or the user navigates.
   const rankedServerMatches =
     threadByMatchKey === null
       ? []
@@ -1936,12 +1996,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             return thread
               ? threadSearchSubject(
                   thread,
-                  searchProjectTitleOf(thread),
-                  searchEnvironmentLabelOf?.(thread),
+                  searchOptions.projectTitleOf(thread),
+                  searchOptions.environmentLabelOf?.(thread),
                 )
               : undefined;
           },
-          foldSearchQuery(threadSearchQuery),
+          normalizedSearchQuery,
           // oxlint-disable-next-line react/purity -- Recency ranking samples the clock when the search matches change; the compiler recomputes it only then.
           Date.now(),
           // A list filter, as on mobile: a pick would move rows unexplained.
@@ -1950,7 +2010,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const serverMatchByKey = new Map(
     rankedServerMatches.map((match) => [threadSearchMatchKey(match), match] as const),
   );
-  const [shownMessageOrder, setShownMessageOrder] = useState<ShownOrder | null>(null);
   const messageOrder = nextShownOrder(
     shownMessageOrder,
     threadSearch.query,
@@ -1959,15 +2018,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     { locked: searchHighlightKey !== null || threadSearch.isSettled },
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
-  const { titleMatches: threadTitleResults, contentMatches: threadContentResults } =
-    searchThreadList(searchCandidates, threadSearchQuery, new Set(messageOrder.keys), undefined, {
-      projectTitleOf: searchProjectTitleOf,
-      ...(searchEnvironmentLabelOf === undefined
-        ? {}
-        : { environmentLabelOf: searchEnvironmentLabelOf }),
-      // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
-      titleLimit: 50,
-    });
+  const threadContentResults = threadByMatchKey
+    ? threadListContentMatches(threadByMatchKey, messageOrder.keys, threadTitleResults)
+    : [];
   const threadSearchResults = [...threadTitleResults, ...threadContentResults];
   // Only rows listed for their messages show one, and open find on it.
   const threadSearchMatchByKey = new Map(

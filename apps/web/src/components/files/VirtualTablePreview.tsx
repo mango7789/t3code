@@ -3,15 +3,34 @@ import { TableResizeHandle } from "./TableResizeHandle";
 import { COLUMN_DRAG_TYPE, TableHeader, type TableControls } from "./TableHeader";
 import { ReadingCaret } from "./ReadingCaret";
 import { useContext, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useClientSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREVIEW_PAGE_ROWS } from "./largeTextProtocol";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
-import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
+import {
+  isLineJumpShortcut,
+  LineJump,
+  selectRenderedContentOnSelectAll,
+} from "./fileSurfaceChrome";
+import { RecordLineJump } from "./fileNavigation";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const MAX_AUTO_COLUMN_WIDTH = 320;
+const MAX_SCROLL_HEIGHT = 8_000_000;
+
+function columnBoundary(offsets: number[], position: number, after: boolean) {
+  let low = 0;
+  let high = offsets.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    const offset = offsets[mid]!;
+    if (offset < position || (after && offset === position)) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
 
 const savedRowPositions = createPositionMemory<{
   position: number | "end";
@@ -25,7 +44,7 @@ export default function VirtualTablePreview(props: {
   readonly count: number;
   readonly columns: number;
   readonly getRows: (page: number) => readonly (readonly string[])[] | undefined;
-  readonly loadPage?: (page: number) => void;
+  readonly loadPage?: (page: number) => void | (() => void);
   readonly indexing?: boolean;
   readonly onCopyAll?: (clipboard: DataTransfer) => void;
   readonly header?: readonly string[] | undefined;
@@ -39,39 +58,34 @@ export default function VirtualTablePreview(props: {
   readonly revealRequestId?: number;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [left, setLeft] = useState(0);
-  const [size, setSize] = useState({ width: 0, height: 600 });
-  const { width } = size;
+  const [range, setRange] = useState({ first: 0, last: 1 });
+  const viewportWidth = useRef(0);
+  const [size, setSize] = useState<{ available: number | null; height: number }>({
+    available: null,
+    height: 600,
+  });
+  const ready = size.available !== null;
   // px-2 padding plus ~8px per text-xs digit; 56px holds five digits.
   const rowHeader = Math.max(56, 16 + 8 * String(props.count).length);
-  const available = width - rowHeader;
+  const available = size.available ?? 0;
+  const measureWidth = Math.max(available, props.columns * 128);
   const measureRef = useRef<HTMLTableElement>(null);
   const [measurement, setMeasurement] = useState<{
-    available: number;
+    measureWidth: number;
+    columns: number;
     widths: number[];
   } | null>(null);
   const measured = measurement?.widths ?? null;
-  const remeasure = measurement?.available !== available;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the viewport before paint and observe container resizes.
-  useLayoutEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const update = () => {
-      const width = node.clientWidth;
-      const height = node.clientHeight;
-      setSize((old) => (old.width === width && old.height === height ? old : { width, height }));
-    };
-    update();
-    return observeResize(node, update);
-  }, []);
+  const remeasure =
+    measurement?.measureWidth !== measureWidth || measurement.columns !== props.columns;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Read the browser's laid-out table column widths before displaying the virtual table.
   useLayoutEffect(() => {
-    if (!width || !props.header || !measureRef.current || !remeasure) return;
+    if (!ready || !props.header || !measureRef.current || !remeasure) return;
     const widths = [...measureRef.current.querySelectorAll("thead th")].map(
       (cell) => cell.getBoundingClientRect().width,
     );
-    if (widths.length) setMeasurement({ available, widths });
-  }, [remeasure, available, width, props.header]);
+    if (widths.length) setMeasurement({ measureWidth, columns: props.columns, widths });
+  }, [remeasure, measureWidth, ready, props.header, props.columns]);
   const columnWidth = props.source
     ? 0
     : Math.max(128, Math.min(MAX_AUTO_COLUMN_WIDTH, available / Math.min(props.columns, 6)));
@@ -109,43 +123,73 @@ export default function VirtualTablePreview(props: {
   const sizes = order ? order.map((column) => sourceWidths[column]!) : sourceWidths;
   const offsets = [0];
   for (const size of sizes) offsets.push(offsets[offsets.length - 1]! + size);
-  const firstColumn = props.source
-    ? 0
-    : Math.max(0, sizes.findIndex((_, column) => offsets[column + 1]! > left - rowHeader) - 1);
-  const lastColumn = props.source
-    ? 1
-    : Math.min(
-        props.columns,
-        offsets.findIndex((offset) => offset >= left + width - rowHeader) + 1 || props.columns,
+  const updateRange = (node: HTMLElement) => {
+    if (props.source || !viewportWidth.current) return;
+    const left = node.scrollLeft;
+    node.style.setProperty("--preview-scroll-left", `${left}px`);
+    // Include one extra column on each side and keep sub-column scrolling out of React.
+    const first = Math.max(0, columnBoundary(offsets, left - rowHeader, true) - 2);
+    const last = Math.min(
+      props.columns,
+      columnBoundary(offsets, left + viewportWidth.current - rowHeader, false) + 1,
+    );
+    setRange((old) => (old.first === first && old.last === last ? old : { first, last }));
+  };
+  const resizeRange = useEffectEvent(updateRange);
+  // Plain text follows CSS width. Single-line cells stop shrinking at their minimum width,
+  // while a pinned column can still be capped to fit a narrow pane.
+  const minAvailable =
+    props.singleLineCells && !controls?.pinned ? Math.min(props.columns, 6) * 128 : 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the pane and publish only dimensions that affect row or column layout.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const update = () => {
+      const width = node.clientWidth;
+      viewportWidth.current = width;
+      const height = node.clientHeight;
+      const available = !width
+        ? null
+        : props.source
+          ? 0
+          : Math.max(width - rowHeader, minAvailable);
+      setSize((old) =>
+        old.available === available && old.height === height ? old : { available, height },
       );
+      resizeRange(node);
+    };
+    update();
+    return observeResize(node, update);
+  }, [props.source, rowHeader, minAvailable]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Column widths and pane resizes can change the visible range without a scroll event.
+  useLayoutEffect(() => {
+    if (ref.current) updateRange(ref.current);
+  }, [updateRange]);
+  const firstColumn = props.source ? 0 : Math.min(range.first, Math.max(0, props.columns - 1));
+  const lastColumn = props.source ? 1 : Math.min(range.last, props.columns);
   const columns = Array.from(
     { length: Math.max(0, lastColumn - firstColumn) },
     (_, i) => firstColumn + i,
   );
   if (pinned && firstColumn > 0) columns.unshift(0);
   const gap = pinned && firstColumn > 0 ? offsets[firstColumn]! - sizes[0]! : 0;
-  const offset = (column: number) => offsets[column]!;
-  const tableWidth = props.source ? "100%" : Math.max(width, offset(props.columns) + rowHeader);
+  const spacerWidth = pinned ? 0 : offsets[firstColumn]!;
+  const columnsWidth = offsets[props.columns]! + rowHeader;
+  const tableWidth = props.source ? "100%" : columnsWidth;
   const measureWrappedRows =
-    !props.source && !props.singleLineCells && offset(props.columns) + rowHeader > width;
+    !props.source && !props.singleLineCells && columnsWidth > available + rowHeader;
   return (
     <div
       ref={ref}
       className="relative min-h-0 flex-1 overflow-x-auto contain-strict"
-      onScroll={(event) => {
-        event.currentTarget.style.setProperty(
-          "--preview-scroll-left",
-          `${event.currentTarget.scrollLeft}px`,
-        );
-        setLeft(event.currentTarget.scrollLeft);
-      }}
+      onScroll={(event) => updateRange(event.currentTarget)}
     >
-      {props.header && props.columns <= 30 && remeasure && width > 0 ? (
+      {props.header && props.columns <= 30 && remeasure && ready ? (
         <table
           ref={measureRef}
           aria-hidden="true"
           className="invisible absolute top-0 border-separate border-spacing-0 text-xs"
-          style={{ width: Math.max(available, props.columns * 128) }}
+          style={{ width: measureWidth }}
         >
           <thead>
             <tr>
@@ -178,13 +222,13 @@ export default function VirtualTablePreview(props: {
           </tbody>
         </table>
       ) : null}
-      {width > 0 && (!props.header || props.columns > 30 || measured) ? (
+      {ready && (!props.header || props.columns > 30 || measured) ? (
         <div
           role={props.source ? "region" : "table"}
           aria-label={props.name}
           aria-rowcount={props.count}
           aria-colcount={props.source ? undefined : props.columns}
-          className="flex h-full min-h-0 flex-col text-xs"
+          className="flex h-full min-h-0 min-w-full flex-col text-xs"
           style={{ width: tableWidth }}
           onKeyDown={selectRenderedContentOnSelectAll}
           onCopy={
@@ -210,13 +254,13 @@ export default function VirtualTablePreview(props: {
           {!props.source ? (
             <div
               role="row"
-              className="relative z-10 flex h-[29px] shrink-0 border-b border-primary/25 bg-primary/10 font-semibold"
+              className="relative z-10 flex h-[29px] shrink-0 overflow-x-clip border-b border-primary/25 bg-primary/10 font-semibold"
             >
               <div
                 className="sticky left-0 z-10 shrink-0 border-r border-border bg-background"
                 style={{ width: rowHeader }}
               />
-              <div style={{ width: pinned ? 0 : offset(firstColumn), flexShrink: 0 }} />
+              <div style={{ width: spacerWidth, flexShrink: 0 }} />
               {columns.map((column) => {
                 const source = sourceColumn(column);
                 const label =
@@ -246,7 +290,7 @@ export default function VirtualTablePreview(props: {
                     role="columnheader"
                     aria-colindex={column + 1}
                     aria-sort={sort?.column === source ? sort.direction : "none"}
-                    className={`flex shrink-0 items-center border-r border-border pr-1 data-drop-target:bg-primary/20 ${fixed ? "sticky z-1 bg-background before:pointer-events-none before:absolute before:inset-0 before:bg-primary/10" : "relative"}`}
+                    className={`relative flex shrink-0 items-center border-r border-border pr-1 data-drop-target:bg-primary/20 ${fixed ? "z-1 bg-background before:pointer-events-none before:absolute before:inset-0 before:bg-primary/10" : ""}`}
                     onDragOver={(event) => {
                       if (!event.dataTransfer.types.includes(COLUMN_DRAG_TYPE)) return;
                       event.preventDefault();
@@ -271,7 +315,12 @@ export default function VirtualTablePreview(props: {
                     }}
                     style={{
                       width: sizes[column],
-                      ...(fixed ? { left: rowHeader, marginRight: gap } : {}),
+                      ...(fixed
+                        ? {
+                            transform: "translateX(var(--preview-scroll-left, 0px))",
+                            marginRight: gap,
+                          }
+                        : {}),
                     }}
                   >
                     <TableHeader
@@ -285,6 +334,7 @@ export default function VirtualTablePreview(props: {
                       axis="widths"
                       index={source}
                       size={sizes[column]!}
+                      override={props.controls.layout.widths[source]}
                       setLayout={props.controls.setLayout}
                     />
                   </div>
@@ -302,7 +352,7 @@ export default function VirtualTablePreview(props: {
             sourceWidths={sourceWidths}
             measureWrappedRows={measureWrappedRows}
             rowHeader={rowHeader}
-            firstColumn={firstColumn}
+            spacerWidth={spacerWidth}
             viewportHeight={size.height - (props.source ? 0 : 29)}
           />
         </div>
@@ -320,9 +370,10 @@ function RowPage(
     sourceWidths: number[];
     rowHeights?: ReadonlyMap<number, number> | undefined;
     rowHeader: number;
-    firstColumn: number;
+    spacerWidth: number;
     viewportHeight: number;
-    limit?: number;
+    skip: number;
+    limit: number;
   },
 ) {
   const rows = props.getRows(props.page);
@@ -334,13 +385,14 @@ function RowPage(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Request this page's rows from the indexing worker when they are missing or incomplete.
   useEffect(() => {
     const expected = Math.min(PREVIEW_PAGE_ROWS, props.count - page * PREVIEW_PAGE_ROWS);
-    if (!rows || rows.length < expected) loadPage?.(page);
+    if (!rows || rows.length < expected) return loadPage?.(page);
   }, [rows, page, loadPage, props.count]);
   const start = props.page * PREVIEW_PAGE_ROWS;
-  const count = Math.min(PREVIEW_PAGE_ROWS, props.count - start, props.limit ?? PREVIEW_PAGE_ROWS);
+  const count = Math.min(PREVIEW_PAGE_ROWS, props.count - start, props.limit);
   return (
     <div role="rowgroup">
-      {Array.from({ length: count }, (_, local) => {
+      {Array.from({ length: count - props.skip }, (_, offset) => {
+        const local = offset + props.skip;
         const row = rows?.[local];
         const index = start + local;
         if (props.header && index === 0) return null;
@@ -384,20 +436,12 @@ function RowPage(
                   axis="heights"
                   index={rowId}
                   size={height ?? rowMinHeight ?? 29}
+                  override={props.controls.layout.heights[rowId]}
                   setLayout={props.controls.setLayout}
                 />
               )}
             </div>
-            {!props.source ? (
-              <div
-                style={{
-                  width: props.pinned
-                    ? 0
-                    : props.sizes.slice(0, props.firstColumn).reduce((a, b) => a + b, 0),
-                  flexShrink: 0,
-                }}
-              />
-            ) : null}
+            {!props.source ? <div style={{ width: props.spacerWidth, flexShrink: 0 }} /> : null}
             {props.columnsVisible.map((column) => (
               <div
                 key={props.controls?.layout.order?.[column] ?? column}
@@ -434,21 +478,26 @@ function RowPage(
 }
 
 interface ScrollModel {
-  scale: number;
+  step: number;
   maxFirst: number;
   heights: number[];
 }
 
-function logicalScrollTop(scrollTop: number, model: ScrollModel): number {
-  const trackEnd = model.maxFirst * 29;
-  let logicalTop = Math.min(trackEnd, scrollTop / model.scale);
-  let remaining = Math.max(0, scrollTop - trackEnd * model.scale);
+function trackRow(top: number, step: number) {
+  const row = top / step;
+  const nearest = Math.round(row);
+  return Math.abs(nearest - row) <= Math.abs(row) * Number.EPSILON * 2 ? nearest : row;
+}
+
+function logicalRow(scrollTop: number, model: ScrollModel): number {
+  let row = Math.min(model.maxFirst, trackRow(scrollTop, model.step));
+  let remaining = Math.max(0, scrollTop - model.maxFirst * model.step);
   for (const height of model.heights) {
     if (!remaining) break;
-    logicalTop += Math.min(1, remaining / height) * 29;
+    row += Math.min(1, remaining / height);
     remaining = Math.max(0, remaining - height);
   }
-  return logicalTop;
+  return row;
 }
 
 function pendingEndAt(node: HTMLElement, expectedTop: number | null): number | null {
@@ -480,7 +529,7 @@ const MODIFIED_SCROLL_KEYS = new Set([
 ]);
 
 function ScaledRows(
-  props: Omit<Parameters<typeof RowPage>[0], "page" | "rowHeights"> & {
+  props: Omit<Parameters<typeof RowPage>[0], "page" | "rowHeights" | "skip" | "limit"> & {
     measureWrappedRows: boolean;
   },
 ) {
@@ -499,8 +548,46 @@ function ScaledRows(
   const typographyKey = useClientSettings(
     (settings) => `${settings.fontFamilySans}:${settings.fontSizeInterface}`,
   );
-  const [layout, setLayout] = useState({ offset: 0, height: 0, rowHeight: 29 });
-  const [top, setTop] = useState(0);
+  const [layout, setLayout] = useState({ offset: 0, height: 0, rowHeight: BASE_ROW_HEIGHT });
+  const [plainRow, setPlainRow] = useState<{ typographyKey: string; height: number }>();
+  const unwrapped = props.source && !props.wrap;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Larger interface fonts can grow even a single-line gutter past the virtual row height.
+  useLayoutEffect(() => {
+    if (!unwrapped) return;
+    const row = contentRef.current?.querySelector("[data-preview-row]");
+    const height = row?.getBoundingClientRect().height;
+    setPlainRow({ typographyKey, height: height || BASE_ROW_HEIGHT });
+  }, [unwrapped, typographyKey]);
+  const measuring = unwrapped && plainRow?.typographyKey !== typographyKey;
+  const stride = unwrapped && plainRow ? plainRow.height : BASE_ROW_HEIGHT;
+  const fixedRows =
+    unwrapped ||
+    (props.singleLineCells &&
+      (!props.controls || Object.keys(props.controls.layout.heights).length === 0));
+  const [top, renderTop] = useState(0);
+  const requestedTop = useRef(0);
+  const setTop = useStableCallback((value: number) => {
+    if (requestedTop.current === value) return;
+    requestedTop.current = value;
+    renderTop(value);
+  });
+  // Rounding half a pixel on a compressed track can hide a third of the requested line.
+  // Keep the precise offset only while the browser is still at that same pixel.
+  const anchor = useRef<{ pixel: number; top: number } | null>(null);
+  const scrollTarget = useRef(0);
+  const readTop = useStableCallback((node: HTMLElement) => {
+    const pixel = node.scrollTop;
+    if (anchor.current?.pixel === pixel) return anchor.current.top;
+    anchor.current = null;
+    return pixel;
+  });
+  const alignTop = useStableCallback((node: HTMLElement, top: number) => {
+    node.scrollTop = top;
+    const pixel = node.scrollTop;
+    anchor.current = pixel !== top && Math.abs(pixel - top) < 1 ? { pixel, top } : null;
+    scrollTarget.current = anchor.current?.top ?? pixel;
+    setTop(scrollTarget.current);
+  });
   const pendingReveal = useRef<PendingReveal | null>(null);
   const pendingEnd = useRef<number | null>(null);
   const fileKey = useContext(PreviewPositionKey);
@@ -508,44 +595,67 @@ function ScaledRows(
   const savedPosition = savedRowPositions.get(positionKey);
   const handledReveal = useRef<string | null>(savedPosition?.revealKey ?? null);
   const pendingRestore = useRef(savedPosition?.position);
+  const recordJump = useContext(RecordLineJump);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [target, setTarget] = useState<number | null>(null);
   const position = { top, height: props.viewportHeight };
-  const scrollHeight = Math.min(8_000_000, props.count * 29);
+
   // Chromium caps a scroll surface at 33 million pixels. Scale the track for
   // multi-million-line logs while retaining real row heights in the viewport.
   const headerRows = props.header ? 1 : 0;
-  const maxFirst = Math.max(0, props.count - headerRows - Math.floor(position.height / 29));
-  const scale = Math.max(1, scrollHeight - position.height) / Math.max(1, maxFirst * 29);
-  const first = Math.min(maxFirst, Math.floor(position.top / scale / 29)) + headerRows;
+  const bodyHeight = (props.count - headerRows) * stride;
+  const scrollHeight = Math.min(
+    MAX_SCROLL_HEIGHT,
+    fixedRows ? bodyHeight : props.count * BASE_ROW_HEIGHT,
+  );
+  const maxFirst = Math.max(0, props.count - headerRows - Math.floor(position.height / stride));
+  // A fixed-height table ends at the last pixel, even when the viewport fits a partial row.
+  const nativeScroll = fixedRows && bodyHeight <= MAX_SCROLL_HEIGHT;
+  const trackRows = fixedRows ? (bodyHeight - position.height) / stride : maxFirst;
+  const step =
+    nativeScroll || trackRows <= 0
+      ? stride
+      : Math.max(1, scrollHeight - position.height) / trackRows;
+  const first = Math.min(maxFirst, Math.floor(trackRow(position.top, step))) + headerRows;
   // The final mounted rows keep their measured height and scroll natively.
   const nativeTail = first - headerRows === maxFirst;
-  const scrollModel = useRef<ScrollModel>({ scale, maxFirst, heights: [] });
+  const scrollModel = useRef<ScrollModel>({ step, maxFirst, heights: [] });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure native tail rows and preserve the DOM scroll position when the virtual track scale changes.
   useLayoutEffect(() => {
     const previous = scrollModel.current;
-    const heights = nativeTail
-      ? Array.from(contentRef.current?.querySelectorAll<HTMLElement>("[data-preview-row]") ?? [])
-          .filter((row) => Number(row.dataset.previewRow) >= first)
-          .map((row) => row.offsetHeight)
-      : [];
-    scrollModel.current = { scale, maxFirst, heights };
+    const heights =
+      nativeTail && !fixedRows
+        ? Array.from(contentRef.current?.querySelectorAll<HTMLElement>("[data-preview-row]") ?? [])
+            .filter((row) => Number(row.dataset.previewRow) >= first)
+            .map((row) => row.offsetHeight)
+        : [];
+    scrollModel.current = { step, maxFirst, heights };
     const node = ref.current;
-    if (!node || (previous.scale === scale && previous.maxFirst === maxFirst)) return;
+    if (!node || (previous.step === step && previous.maxFirst === maxFirst)) return;
     pendingReveal.current = pendingRevealAt(node, pendingReveal.current);
     pendingEnd.current = pendingEndAt(node, pendingEnd.current);
     // Native-tail pixels cross rows of different heights before returning to the scaled track.
-    const logicalTop = logicalScrollTop(node.scrollTop, previous);
+    const logicalTop = logicalRow(readTop(node), previous);
     let nativeOffset = 0;
-    let remaining = Math.max(0, logicalTop / 29 - maxFirst);
+    let remaining = Math.max(0, logicalTop - maxFirst);
     for (const height of heights) {
       nativeOffset += Math.min(1, remaining) * height;
       remaining = Math.max(0, remaining - 1);
       if (!remaining) break;
     }
-    node.scrollTop = Math.min(maxFirst * 29, logicalTop) * scale + nativeOffset;
+    alignTop(node, Math.min(maxFirst, logicalTop) * step + nativeOffset);
     if (pendingEnd.current !== null) pendingEnd.current = node.scrollTop;
     const reveal = pendingReveal.current;
     if (reveal?.expectedTop !== undefined) reveal.expectedTop = node.scrollTop;
-    setTop(node.scrollTop);
+  });
+  const goToLine = useStableCallback((line: number) => {
+    const node = ref.current;
+    if (!node) return;
+    pendingRestore.current = undefined;
+    const row = Math.min(props.count, Math.max(1, line)) - 1;
+    alignTop(node, Math.max(0, row - headerRows) * step);
+    pendingEnd.current = null;
+    pendingReveal.current = fixedRows ? null : { row, attempts: 0 };
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Scroll the DOM viewport to a requested line after its virtual track has committed.
   useLayoutEffect(() => {
@@ -556,57 +666,63 @@ function ScaledRows(
       return;
     }
     const key = `${props.revealRequestId}:${props.revealLine}`;
-    if (!node || !props.count || handledReveal.current === key) return;
-    pendingRestore.current = undefined;
-    const row = Math.min(props.count, Math.max(1, props.revealLine)) - 1;
-    node.scrollTop = Math.max(0, (row - headerRows) * 29) * scale;
-    setTop(node.scrollTop);
-    pendingEnd.current = null;
-    pendingReveal.current = { row, attempts: 0 };
+    if (!node || measuring || !props.count || handledReveal.current === key) return;
+    setTarget(null);
+    goToLine(props.revealLine);
     handledReveal.current = key;
-  }, [props.indexing, props.revealLine, props.revealRequestId, props.count, headerRows, scale]);
+  }, [props.indexing, props.revealLine, props.revealRequestId, props.count, measuring, goToLine]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Return a reopened file to its saved row once that row has streamed in.
   useLayoutEffect(() => {
     const saved = pendingRestore.current;
     const node = ref.current;
-    if (saved === undefined || !node) return;
+    if (saved === undefined || !node || measuring) return;
     if (saved === "end" ? props.indexing : saved >= props.count) return;
     pendingRestore.current = undefined;
-    node.scrollTop =
-      saved === "end" ? node.scrollHeight : Math.max(0, (saved - headerRows) * 29) * scale;
-    setTop(node.scrollTop);
+    alignTop(node, saved === "end" ? node.scrollHeight : Math.max(0, saved - headerRows) * step);
     if (saved === "end") pendingEnd.current = node.scrollTop;
-    else
+    else if (!fixedRows)
       pendingReveal.current = {
         row: saved,
         attempts: 0,
         expectedTop: saved > maxFirst + headerRows ? node.scrollTop : undefined,
       };
-  }, [props.count, props.indexing, headerRows, maxFirst, scale]);
+  }, [props.count, props.indexing, headerRows, maxFirst, fixedRows, measuring, step, alignTop]);
   const atStart = position.top === 0;
-  const rowHeight = () =>
-    contentRef.current?.querySelector<HTMLElement>(`[data-preview-row="${first}"]`)?.offsetHeight ||
-    29;
+  const firstHeight = fixedRows ? stride : layout.rowHeight;
+  const scrollScale = nativeTail ? 1 : step / firstHeight;
+  const scrollRows = (node: HTMLElement, delta: number, keyboard = false) => {
+    pendingEnd.current = null;
+    if (pendingReveal.current?.expectedTop !== undefined) pendingReveal.current = null;
+    // Trackpad and arrow deltas can be fractional after scaling. Carry only rounding
+    // error so a jump or a scrollbar drag drops the previous target.
+    const top = node.scrollTop;
+    const previous = Math.abs(scrollTarget.current - top) < 1 ? scrollTarget.current : top;
+    scrollTarget.current = Math.max(0, previous + delta * scrollScale);
+    if (keyboard && !nativeScroll && !nativeTail) alignTop(node, scrollTarget.current);
+    else node.scrollTop = scrollTarget.current;
+  };
   const onWheel = useEffectEvent((event: WheelEvent) => {
+    if (nativeScroll && !event.shiftKey) return;
     const node = ref.current;
     if (!node || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
     const delta =
-      event.deltaY * (event.deltaMode === 1 ? 29 : event.deltaMode === 2 ? node.clientHeight : 1);
+      event.deltaY *
+      (event.deltaMode === 1 ? stride : event.deltaMode === 2 ? node.clientHeight : 1);
     if (!delta) return;
-    if (props.singleLineCells && event.shiftKey) {
-      const cell = isElementOfAnyWindow(event.target) && event.target.closest('[role="cell"]');
+    if ((props.singleLineCells || unwrapped) && event.shiftKey) {
+      const cell = unwrapped
+        ? node
+        : isElementOfAnyWindow(event.target) && event.target.closest('[role="cell"]');
       if (!event.deltaX && cell && cell.scrollWidth > cell.clientWidth) {
         event.preventDefault();
-        cell.scrollLeft += delta;
+        cell.scrollBy({ left: delta, behavior: "instant" });
       }
       return;
     }
     event.preventDefault();
-    pendingEnd.current = null;
-    if (pendingReveal.current?.expectedTop !== undefined) pendingReveal.current = null;
-    node.scrollTop += delta * (nativeTail ? 1 : (scale * 29) / rowHeight());
+    scrollRows(node, delta);
   });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Install a non-passive native wheel listener so virtual scrolling can prevent the browser's default scroll.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Shift-wheel within a cell and scaled rows need to override the browser's default scroll.
   useEffect(() => {
     const node = ref.current;
     if (!node) return;
@@ -616,9 +732,52 @@ function ScaledRows(
       node.removeEventListener("wheel", wheel);
     };
   }, []);
-  const page = Math.floor(first / PREVIEW_PAGE_ROWS);
-  const visibleEnd = (first % PREVIEW_PAGE_ROWS) + Math.ceil(position.height / 29) + 1;
-  const sizesKey = `${props.sourceWidths.join(",")}|${typographyKey}`;
+  // Native scrolling moves fixed rows between commits. Keep one batch mounted on either side.
+  const batchRows = nativeScroll ? 8 : 1;
+  // Native selection needs a preceding line for ArrowUp even at a worker page boundary.
+  const mountedStart = fixedRows
+    ? Math.max(headerRows, first - batchRows)
+    : Math.max(
+        0,
+        Math.floor(first / PREVIEW_PAGE_ROWS) * PREVIEW_PAGE_ROWS - (props.source ? 1 : 0),
+      );
+  const page = Math.floor(mountedStart / PREVIEW_PAGE_ROWS);
+  const rowOffset = fixedRows
+    ? (first - Math.max(headerRows, mountedStart)) * stride
+    : layout.offset;
+  const contentTop = (scrollTop: number) =>
+    maxFirst === 0
+      ? 0
+      : nativeTail
+        ? maxFirst * step - rowOffset
+        : scrollTop -
+          (scrollTop === 0 ? 0 : rowOffset + (trackRow(scrollTop, step) % 1) * firstHeight);
+  const moveWithinRow = (scrollTop: number) => {
+    if (nativeTail) return scrollTop >= maxFirst * step;
+    const content = contentRef.current;
+    if (
+      !content ||
+      nativeScroll ||
+      atStart ||
+      scrollTop === 0 ||
+      Math.floor(trackRow(scrollTop, step)) !== first - headerRows
+    )
+      return false;
+    content.style.top = `${contentTop(scrollTop)}px`;
+    return true;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A resize or a newly loaded page can change the height of the partially visible row.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || nativeScroll || nativeTail || atStart) return;
+    const scrolled = readTop(node);
+    if (scrolled !== top) moveWithinRow(scrolled);
+  }, [atStart, moveWithinRow, nativeScroll, nativeTail, top, readTop]);
+  const visibleEnd =
+    first - page * PREVIEW_PAGE_ROWS + Math.ceil(position.height / stride) + batchRows;
+  const sizesKey = props.measureWrappedRows
+    ? `${props.sourceWidths.join(",")}|${typographyKey}`
+    : "";
   const pageCount = Math.min(
     Math.ceil(visibleEnd / PREVIEW_PAGE_ROWS),
     Math.ceil(props.count / PREVIEW_PAGE_ROWS) - page,
@@ -627,7 +786,8 @@ function ScaledRows(
   useLayoutEffect(() => {
     const probe = rowProbeRef.current;
     if (!props.measureWrappedRows || !probe) return;
-    const probeStyle = getComputedStyle(probe);
+    const view = probe.ownerDocument.defaultView ?? window;
+    const probeStyle = view.getComputedStyle(probe);
     const cacheKey = `${sizesKey}|${probeStyle.font}`;
     if (rowHeightCacheRef.current.key !== cacheKey) {
       rowHeightCacheRef.current = { key: cacheKey, entries: new Map() };
@@ -690,8 +850,8 @@ function ScaledRows(
         : { key: cacheKey, heights: next },
     );
     if (hasRemainingUncached) {
-      const frameId = requestAnimationFrame(() => setRowMeasureTick((tick) => tick + 1));
-      return () => cancelAnimationFrame(frameId);
+      const frameId = view.requestAnimationFrame(() => setRowMeasureTick((tick) => tick + 1));
+      return () => view.cancelAnimationFrame(frameId);
     }
     return undefined;
   });
@@ -713,14 +873,15 @@ function ScaledRows(
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure mounted row offsets and observe content resizes to position the virtual rows against the scroll track.
   useLayoutEffect(() => {
-    if (atStart) return;
+    if (fixedRows) return;
     const node = contentRef.current;
     if (!node) return;
+    const row = node.querySelector<HTMLElement>(`[data-preview-row="${first}"]`);
     const update = () => {
-      const row = node.querySelector<HTMLElement>(`[data-preview-row="${first}"]`);
-      const offset = row ? row.getBoundingClientRect().top - node.getBoundingClientRect().top : 0;
-      const height = node.clientHeight;
-      const rowHeight = row?.offsetHeight || 29;
+      const offset =
+        !atStart && row ? row.getBoundingClientRect().top - node.getBoundingClientRect().top : 0;
+      const height = atStart ? 0 : node.clientHeight;
+      const rowHeight = row?.offsetHeight || BASE_ROW_HEIGHT;
       setLayout((old) =>
         old.offset === offset && old.height === height && old.rowHeight === rowHeight
           ? old
@@ -728,8 +889,17 @@ function ScaledRows(
       );
     };
     update();
-    return observeResize(node, update);
-  }, [first, atStart]);
+    return observeResize(atStart && row ? row : node, update);
+  }, [first, atStart, fixedRows]);
+  function layoutReady(content: HTMLElement) {
+    if (fixedRows || atStart) return true;
+    if (layout.height !== content.clientHeight) return false;
+    const firstRow = content.querySelector<HTMLElement>(`[data-preview-row="${first}"]`);
+    return (
+      layout.offset ===
+      (firstRow ? firstRow.getBoundingClientRect().top - content.getBoundingClientRect().top : 0)
+    );
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Correct the DOM scroll position once a requested worker row has loaded and its actual bounds are measurable.
   useLayoutEffect(() => {
     const node = ref.current;
@@ -747,17 +917,7 @@ function ScaledRows(
     )
       return;
     if (alignStart && !tailRowsReady(pending.row)) return;
-    const content = contentRef.current!;
-    const firstRow = content.querySelector<HTMLElement>(`[data-preview-row="${first}"]`);
-    if (
-      !atStart &&
-      (layout.height !== content.clientHeight ||
-        layout.offset !==
-          (firstRow
-            ? firstRow.getBoundingClientRect().top - content.getBoundingClientRect().top
-            : 0))
-    )
-      return;
+    if (!layoutReady(contentRef.current!)) return;
     const bounds = row.getBoundingClientRect();
     const viewport = node.getBoundingClientRect();
     const delta =
@@ -771,7 +931,7 @@ function ScaledRows(
       return;
     }
     const before = node.scrollTop;
-    node.scrollTop += delta * (nativeTail ? 1 : (scale * 29) / Math.max(29, bounds.height));
+    node.scrollTop += delta * (nativeTail ? 1 : step / Math.max(29, bounds.height));
     if (Math.abs(node.scrollTop - before) < 1) pendingReveal.current = null;
     else if (alignStart) pending.expectedTop = node.scrollTop;
     setTop(node.scrollTop);
@@ -781,22 +941,12 @@ function ScaledRows(
     const node = ref.current;
     const content = contentRef.current;
     if (!node) return;
-    pendingEnd.current = pendingEndAt(node, pendingEnd.current);
+    pendingEnd.current = fixedRows ? null : pendingEndAt(node, pendingEnd.current);
     if (pendingEnd.current === null || !nativeTail || !content || !props.count) return;
     const last = props.count - 1;
     if (!props.getRows(Math.floor(last / PREVIEW_PAGE_ROWS))?.[last % PREVIEW_PAGE_ROWS]) return;
     const row = content.querySelector<HTMLElement>(`[data-preview-row="${last}"]`);
-    const firstRow = content.querySelector<HTMLElement>(`[data-preview-row="${first}"]`);
-    if (
-      !row ||
-      (!atStart &&
-        (layout.height !== content.clientHeight ||
-          layout.offset !==
-            (firstRow
-              ? firstRow.getBoundingClientRect().top - content.getBoundingClientRect().top
-              : 0)))
-    )
-      return;
+    if (!row || !layoutReady(content)) return;
     node.scrollTop = node.scrollHeight;
     setTop(node.scrollTop);
     pendingEnd.current =
@@ -809,9 +959,18 @@ function ScaledRows(
     <div
       ref={ref}
       tabIndex={0}
-      aria-keyshortcuts="Space Shift+Space"
-      className="min-h-0 flex-1 overflow-auto"
+      data-file-content-focus
+      aria-keyshortcuts={
+        props.source && !props.indexing ? "Space Shift+Space Control+G" : "Space Shift+Space"
+      }
+      className="min-h-0 flex-1 overflow-auto overscroll-y-contain"
       onKeyDown={(event) => {
+        if (props.source && !props.indexing && isLineJumpShortcut(event.nativeEvent)) {
+          event.preventDefault();
+          event.stopPropagation();
+          setJumpOpen(true);
+          return;
+        }
         const modifiers =
           (event.altKey ? "Alt+" : "") +
           (event.ctrlKey ? "Control+" : "") +
@@ -825,9 +984,9 @@ function ScaledRows(
         const node = event.currentTarget;
         const delta =
           event.key === "ArrowDown"
-            ? 29
+            ? stride
             : event.key === "ArrowUp"
-              ? -29
+              ? -stride
               : event.key === "PageDown"
                 ? node.clientHeight
                 : event.key === "PageUp"
@@ -836,10 +995,8 @@ function ScaledRows(
                     ? (event.shiftKey ? -1 : 1) * node.clientHeight
                     : null;
         if (delta !== null) {
-          pendingEnd.current = null;
-          if (pendingReveal.current?.expectedTop !== undefined) pendingReveal.current = null;
           event.preventDefault();
-          node.scrollTop += delta * (nativeTail ? 1 : (scale * 29) / rowHeight());
+          scrollRows(node, delta, true);
         } else if (event.key === "Home" || event.key === "End") {
           event.preventDefault();
           pendingReveal.current = null;
@@ -850,8 +1007,7 @@ function ScaledRows(
       }}
       onScroll={(event) => {
         const node = event.currentTarget;
-        const scrolled = node.scrollTop;
-        setTop(scrolled);
+        const scrolled = readTop(node);
         pendingRestore.current = undefined;
         const atEnd = scrolled > 0 && node.scrollHeight - node.clientHeight - scrolled <= 1;
         // Native scrolling can move away from the last offset written by the End effects.
@@ -863,14 +1019,38 @@ function ScaledRows(
               ? "end"
               : Math.min(
                   props.count - 1,
-                  Math.floor(logicalScrollTop(scrolled, scrollModel.current) / 29) + headerRows,
+                  Math.floor(logicalRow(scrolled, scrollModel.current)) + headerRows,
                 ),
           revealKey: handledReveal.current,
         });
+        if (batchRows > 1) {
+          const batchHeight = stride * batchRows;
+          setTop(Math.floor(scrolled / batchHeight) * batchHeight);
+        } else if (!moveWithinRow(scrolled) || requestedTop.current !== top) {
+          setTop(scrolled);
+        }
       }}
     >
+      {jumpOpen && (
+        <LineJump
+          count={props.count}
+          onDismiss={() => setJumpOpen(false)}
+          onJump={(line) => {
+            setJumpOpen(false);
+            if (line !== undefined) {
+              if (recordJump && ref.current) {
+                const row = logicalRow(readTop(ref.current), scrollModel.current);
+                recordJump(line, Math.min(props.count, Math.floor(row) + 1));
+              }
+              setTarget(line);
+              goToLine(line);
+            }
+            ref.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
       <div className="relative" style={{ height: scrollHeight }}>
-        {props.source && <ReadingCaret container={ref} plain />}
+        {props.source && <ReadingCaret container={ref} plain scrollScale={scrollScale} />}
         {props.measureWrappedRows ? (
           <div
             ref={rowProbeRef}
@@ -880,25 +1060,17 @@ function ScaledRows(
         ) : null}
         <div
           ref={contentRef}
-          className="absolute inset-x-0"
-          style={{
-            top:
-              maxFirst === 0
-                ? 0
-                : nativeTail
-                  ? maxFirst * scale * 29 - layout.offset
-                  : position.top +
-                    (atStart
-                      ? 0
-                      : -layout.offset - ((position.top / scale / 29) % 1) * layout.rowHeight),
-          }}
+          className={unwrapped ? "absolute left-0 w-max min-w-full" : "absolute inset-x-0"}
+          style={{ top: contentTop(position.top) }}
         >
           {Array.from({ length: pageCount }, (_, offset) => (
             <RowPage
               key={page + offset}
               {...props}
+              revealLine={target ?? props.revealLine ?? null}
               page={page + offset}
               rowHeights={activeRowHeights}
+              skip={offset === 0 ? mountedStart % PREVIEW_PAGE_ROWS : 0}
               limit={visibleEnd - offset * PREVIEW_PAGE_ROWS}
             />
           ))}
@@ -1017,10 +1189,11 @@ function measureProbeEntries(
   results: Map<number, CachedRowHeight>,
 ): void {
   if (entries.length === 0) return;
-  const fragment = document.createDocumentFragment();
+  const doc = probe.ownerDocument;
+  const fragment = doc.createDocumentFragment();
   const nodes: Array<{ index: number; node: HTMLDivElement }> = [];
   for (const entry of entries) {
-    const node = document.createElement("div");
+    const node = doc.createElement("div");
     node.className = PROBE_CELL_CLASS_NAME;
     node.style.width = `${sizes[entry.column]}px`;
     node.textContent = entry.text;

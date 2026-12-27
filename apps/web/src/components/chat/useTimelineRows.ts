@@ -1,6 +1,15 @@
 import { useLocale, useMessages } from "gt-react";
 import { useState } from "react";
+import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
+import type { RunId } from "@t3tools/contracts";
 import type { MessageResolver } from "../../i18n/messages";
+import {
+  createRestartCardsProjector,
+  createTurnEditsProjector,
+  type RestartRun,
+  type TurnEdit,
+} from "../../lib/turnFiles";
+import type { TurnDiffSummary } from "../../types";
 import {
   computeStableMessagesTimelineRows,
   type MessagesTimelineRowsInput,
@@ -48,6 +57,23 @@ export function useStableHandoffRuns(
 ): ReadonlyArray<HandoffTimelineRun> {
   const [project] = useState(createHandoffRunsProjector);
   return project(runs);
+}
+
+export function useStableTurnEdits(
+  items: readonly ThreadStructureVisibleTurnItem[],
+  cwd?: string,
+): ReadonlyMap<RunId, readonly TurnEdit[]> {
+  const [project] = useState(createTurnEditsProjector);
+  return project(items, cwd);
+}
+
+export function useStableRestartCards(
+  runs: readonly RestartRun[],
+  summaries: readonly TurnDiffSummary[],
+  edits: ReadonlyMap<RunId, readonly TurnEdit[]> | undefined,
+): ReadonlyMap<RunId, TurnDiffSummary | null> | undefined {
+  const [project] = useState(createRestartCardsProjector);
+  return project(runs, summaries, edits);
 }
 
 type TimelineRowsEntry = ReturnType<typeof deriveMessagesTimelineRowsWithState> & {

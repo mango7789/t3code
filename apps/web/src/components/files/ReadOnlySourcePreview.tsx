@@ -59,6 +59,7 @@ const READ_ONLY_SOURCE_UNSAFE_CSS = `${FILE_LINK_REVEAL_UNSAFE_CSS}
 export default function ReadOnlySourcePreview(props: {
   readonly name: string;
   readonly text: string;
+  readonly mirror?: boolean;
   readonly cacheKey?: string;
   readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
@@ -224,6 +225,7 @@ export default function ReadOnlySourcePreview(props: {
         />
         <ReadingCaret container={scrollContainer} />
         <SourceTools
+          mirror={props.mirror}
           fileName={props.name}
           theme={resolvedTheme}
           folding={folding}

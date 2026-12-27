@@ -3,7 +3,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import type { Nodes } from "hast";
-import { useRef, type MouseEvent as ReactMouseEvent } from "react";
+import { useContext, useRef, type MouseEvent as ReactMouseEvent } from "react";
 
 import {
   githubHeadingSlug,
@@ -23,7 +23,7 @@ import {
 import { FileMarkdownPreview, fileMarkdownBaseDir } from "./FileMarkdownPreview";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
-import { createPositionMemory, previewPositionKey } from "./previewPosition";
+import { createPositionMemory, PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { buildFileLinkParentSuffixByPath, fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
@@ -278,17 +278,23 @@ export function ChunkedMarkdown(props: {
   }
   const containerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<LegendListRef | null>(null);
+  const navigation = useRef(0);
+  const cancelNavigation = () => {
+    navigation.current++;
+  };
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const homeDirectory = useAtomValue(
     serverEnvironment.configValueAtom(props.threadRef.environmentId),
     (config) => config?.homeDirectory,
   );
-  const positionKey = previewPositionKey(
-    props.threadRef.environmentId,
-    props.threadRef.threadId,
-    props.cwd,
-    props.relativePath,
-  );
+  const positionKey =
+    useContext(PreviewPositionKey) ??
+    previewPositionKey(
+      props.threadRef.environmentId,
+      props.threadRef.threadId,
+      props.cwd,
+      props.relativePath,
+    );
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
@@ -357,14 +363,21 @@ export function ChunkedMarkdown(props: {
 
   // Numbers repeated heading slugs across the whole file, as a single render would, and
   // returns the piece holding the target with the id that piece rendered for it.
-  const findDocumentFragment = (normalizedId: string) => {
+  const findDocumentFragment = async (normalizedId: string, current: () => boolean) => {
     const taken = new Set<string>();
-    const pieces = items.flatMap((item) =>
-      item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS
-        ? []
-        : [{ index: item.index, fragments: pieceFragments(item) }],
-    );
-    for (const { fragments } of pieces) {
+    const pieces: { index: number; fragments: readonly PieceFragment[] }[] = [];
+    let deadline = performance.now() + 5;
+    for (const item of items) {
+      if (item.kind !== "chunk" || item.chunk.text.length > LARGE_MARKDOWN_CHUNK_MAX_CHARS)
+        continue;
+      if (performance.now() >= deadline) {
+        if (typeof scheduler !== "undefined" && scheduler.yield) await scheduler.yield();
+        else await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        if (!current()) return null;
+        deadline = performance.now() + 5;
+      }
+      const fragments = pieceFragments(item);
+      pieces.push({ index: item.index, fragments });
       for (const fragment of fragments) {
         if (fragment.slug === null) taken.add(fragment.id);
       }
@@ -389,7 +402,7 @@ export function ChunkedMarkdown(props: {
     return null;
   };
 
-  const handleFragmentClickCapture = (event: ReactMouseEvent<HTMLDivElement>) => {
+  const handleFragmentClickCapture = async (event: ReactMouseEvent<HTMLDivElement>) => {
     if (
       event.defaultPrevented ||
       event.button !== 0 ||
@@ -411,6 +424,12 @@ export function ChunkedMarkdown(props: {
 
     const normalizedId = normalizeMarkdownFragmentId(href);
     if (!normalizedId) return;
+    // A missing target must not fall through to a matching id in another pane.
+    event.preventDefault();
+    event.stopPropagation();
+    const request = ++navigation.current;
+    const list = listRef.current;
+    const current = () => request === navigation.current && listRef.current === list;
     const isFootnoteTarget = Boolean(props.footnotes) && FOOTNOTE_TARGET_ID.test(normalizedId);
     const refMatch =
       props.footnotes && !isFootnoteTarget ? FOOTNOTE_REF_ID.exec(normalizedId) : null;
@@ -422,8 +441,6 @@ export function ChunkedMarkdown(props: {
       (piece && findScopedFragmentTarget(piece, normalizedId)) ??
       findScopedFragmentTarget(container, normalizedId);
     if (local && !HEADING_TAG.test(local.tagName.toLowerCase())) {
-      event.preventDefault();
-      event.stopPropagation();
       local.scrollIntoView({ block: "start" });
       return;
     }
@@ -438,18 +455,14 @@ export function ChunkedMarkdown(props: {
       const index = findFootnoteRefChunkIndex(props.footnotes, fnNumber, occurrence);
       if (index !== null) destination = { index, id: normalizedId };
     } else {
-      destination = findDocumentFragment(normalizedId);
+      destination = await findDocumentFragment(normalizedId, current);
+      if (!current()) return;
     }
     if (destination === null) {
-      if (!local) return;
-      event.preventDefault();
-      event.stopPropagation();
-      local.scrollIntoView({ block: "start" });
+      local?.scrollIntoView({ block: "start" });
       return;
     }
 
-    event.preventDefault();
-    event.stopPropagation();
     const { index, id } = destination;
     const findMounted = () => {
       const row = containerRef.current?.querySelector<HTMLElement>(
@@ -462,9 +475,8 @@ export function ChunkedMarkdown(props: {
       mounted.scrollIntoView({ block: "start" });
       return;
     }
-    void listRef.current
-      ?.scrollToIndex({ index, viewPosition: 0, animated: false })
-      .then(() => findMounted()?.scrollIntoView({ block: "start" }));
+    await list?.scrollToIndex({ index, viewPosition: 0, animated: false });
+    if (current()) findMounted()?.scrollIntoView({ block: "start" });
   };
 
   // Rows re-render only when this changes; a new workspace revision re-mints their images.
@@ -480,7 +492,10 @@ export function ChunkedMarkdown(props: {
       // Clicking the text focuses the preview, so Select All stays inside it.
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
-      onClickCapture={handleFragmentClickCapture}
+      onClickCapture={(event) => void handleFragmentClickCapture(event)}
+      onPointerDownCapture={cancelNavigation}
+      onWheelCapture={cancelNavigation}
+      onKeyDownCapture={cancelNavigation}
       onKeyDown={selectRenderedContentOnSelectAll}
       onCopy={(event) => {
         // Select All only reaches rendered pieces; copying all of it copies the whole file.

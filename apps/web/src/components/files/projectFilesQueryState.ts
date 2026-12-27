@@ -97,12 +97,16 @@ export function setProjectFileQueryData(
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
+  // Most editor snapshots are replaced before any preview needs their UTF-8 size.
+  let byteLength: number | undefined;
   appAtomRegistry.set(atom, {
     saved: false,
     data: {
       relativePath,
       contents,
-      byteLength: new TextEncoder().encode(contents).byteLength,
+      get byteLength() {
+        return (byteLength ??= new TextEncoder().encode(contents).byteLength);
+      },
       truncated: false,
     },
   });

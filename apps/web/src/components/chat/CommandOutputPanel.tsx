@@ -1,14 +1,15 @@
+import { useAtomValue } from "@effect/atom-react";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { T, Var, useGT } from "gt-react";
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 import { useViewportSize } from "../../hooks/useViewportSize";
 import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { useTheme } from "../../hooks/useTheme";
-import { useServerConfigs } from "../../state/entities";
+import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
@@ -24,7 +25,7 @@ export function renderDiffOutput(text: string) {
   let after = 0;
   let start = 0;
   let style = "";
-  const plain = text.replace(/\u001b\[[\d;:]*m/gu, "");
+  const plain = text.includes("\u001b") ? text.replace(/\u001b\[[\d;:]*m/gu, "") : text;
   for (const match of plain.matchAll(/[^\n]*\n|[^\n]+$/gu)) {
     const line = match[0];
     const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/u.exec(line);
@@ -75,8 +76,10 @@ export function renderDiffOutput(text: string) {
 }
 
 export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean {
-  return (
-    useServerConfigs().get(environmentId)?.environment.capabilities.commandOutputStreaming === true
+  return useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) =>
+      configs.get(environmentId)?.environment.capabilities.commandOutputStreaming === true,
   );
 }
 
@@ -187,13 +190,28 @@ function OutputResizeHandle({
   onResize: (height: number | undefined) => void;
 }) {
   const gt = useGT();
-  const drag = useRef<{ id: number; offset: number } | null>(null);
+  const drag = useRef<{
+    id: number;
+    offset: number;
+    y: number;
+    frame: number | null;
+    view: Window | null;
+  } | null>(null);
   const [height, setHeight] = useState(MIN_OUTPUT_HEIGHT);
   const [minHeight, setMinHeight] = useState(MIN_OUTPUT_HEIGHT);
   const viewport = useViewportSize();
   const maxHeight = Math.min(MAX_OUTPUT_HEIGHT, Math.floor(viewport.height * 0.6));
   const resize = (next: number) => onResize(Math.max(minHeight, Math.min(maxHeight, next)));
   const label = gt`Resize command output`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancel pending drag frame if unmounted mid-drag
+  useEffect(
+    () => () => {
+      const active = drag.current;
+      if (active?.frame !== null && active) active.view?.cancelAnimationFrame(active.frame);
+      drag.current = null;
+    },
+    [],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- track the actual panel size, including any horizontal scrollbar, for keyboard resizing
   useLayoutEffect(() => {
     const log = output.current;
@@ -205,6 +223,16 @@ function OutputResizeHandle({
     measure();
     return observeResize(log, measure);
   }, [output]);
+
+  const finishDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const active = drag.current;
+    if (!active || active.id !== event.pointerId) return;
+    drag.current = null;
+    if (active.frame !== null) active.view?.cancelAnimationFrame(active.frame);
+    if (event.type === "pointerup" && (active.frame !== null || active.y !== event.clientY)) {
+      resize(event.clientY - active.offset);
+    }
+  };
 
   return (
     <div
@@ -219,14 +247,32 @@ function OutputResizeHandle({
       onPointerDown={(event) => {
         if (event.button !== 0 || drag.current || !output.current) return;
         event.currentTarget.setPointerCapture(event.pointerId);
-        drag.current = { id: event.pointerId, offset: event.clientY - output.current.offsetHeight };
+        drag.current = {
+          id: event.pointerId,
+          offset: event.clientY - output.current.offsetHeight,
+          y: event.clientY,
+          frame: null,
+          view: event.currentTarget.ownerDocument.defaultView,
+        };
       }}
       onPointerMove={(event) => {
-        if (drag.current?.id === event.pointerId) resize(event.clientY - drag.current.offset);
+        const active = drag.current;
+        if (!active || active.id !== event.pointerId) return;
+        active.y = event.clientY;
+        if (active.frame !== null) return;
+        const view = active.view ?? event.currentTarget.ownerDocument.defaultView;
+        if (!view) {
+          resize(active.y - active.offset);
+          return;
+        }
+        active.frame = view.requestAnimationFrame(() => {
+          active.frame = null;
+          if (drag.current === active) resize(active.y - active.offset);
+        });
       }}
-      onLostPointerCapture={(event) => {
-        if (drag.current?.id === event.pointerId) drag.current = null;
-      }}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+      onLostPointerCapture={finishDrag}
       onDoubleClick={() => onResize(undefined)}
       onKeyDown={(event) => {
         switch (event.key) {

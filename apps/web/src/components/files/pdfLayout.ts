@@ -26,9 +26,15 @@ export function pdfPageOffsets(ratios: readonly number[], width: number) {
 }
 
 export function currentPdfPage(offsets: readonly number[], pageCount: number, scrollTop: number) {
-  for (let index = 0; index < pageCount; index++)
-    if (offsets[index + 1]! > scrollTop + PDF_PAGE_GAP + 1) return index;
-  return Math.max(0, pageCount - 1);
+  let low = 0;
+  let high = pageCount - 1;
+  const top = scrollTop + PDF_PAGE_GAP + 1;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (offsets[mid + 1]! <= top) low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 /** Pages within one viewport above and two below the visible area stay mounted. */
@@ -77,14 +83,14 @@ export function pdfRestoredScrollTop(
   );
 }
 
-/** Where the place at `from.top` lands after the page width changes from `from.width`. */
-export function pdfResizedScrollTop(
+/** Locate the old page before applying new measurements or a new fit width. */
+export function pdfReflowedScrollTop(
   ratios: readonly number[],
-  from: { top: number; width: number },
+  from: { top: number; width: number; ratios: readonly number[] },
   width: number,
 ) {
-  const offsets = pdfPageOffsets(ratios, from.width);
-  const page = currentPdfPage(offsets, ratios.length, from.top);
+  const offsets = pdfPageOffsets(from.ratios, from.width);
+  const page = currentPdfPage(offsets, from.ratios.length, from.top);
   const offset = from.top - (offsets[page]! - PDF_PAGE_GAP);
   return pdfRestoredScrollTop(ratios, width, { page, offset }, from.width);
 }
@@ -113,57 +119,62 @@ function foldPdfFindCharacters(text: string) {
  * hyphen that ends a line between letters dropped, as pdf.js's own find does. `owner` maps each
  * character back to the run it came from.
  */
-function pdfFindText(runs: readonly string[]) {
-  const chars = runs.flatMap((run, index) =>
-    Array.from(foldPdfFindCharacters(run), (char) => ({ char, run: index })),
-  );
+export function pdfFindText(runs: readonly string[]) {
+  const folded = runs.map(foldPdfFindCharacters);
+  const source = folded.join("");
+  const owner = new Uint32Array(source.length);
+  let run = 0;
+  let end = folded[0]?.length ?? 0;
   let text = "";
   let last = "";
-  const owner: number[] = [];
-  for (let index = 0; index < chars.length; index++) {
-    const { char, run } = chars[index]!;
+  for (let index = 0; index < source.length;) {
+    while (index >= end) end += folded[++run]!.length;
+    const char = String.fromCodePoint(source.codePointAt(index)!);
+    index += char.length;
     if (/\s/.test(char)) {
-      if (!text.endsWith(" ")) {
+      if (last !== " ") {
+        owner[text.length] = run;
         text += " ";
         last = " ";
-        owner.push(run);
       }
     } else if (
       char === "-" &&
-      chars[index + 1]?.char === "\n" &&
+      source[index] === "\n" &&
       /\p{L}/u.test(last) &&
-      /\p{L}/u.test(chars[index + 2]?.char ?? "")
+      /^\p{L}/u.test(source.slice(index + 1, index + 3))
     ) {
       index++;
     } else if (char === "\u0307" && last === "i") {
       // A PDF can put İ's base letter and its dot in separate runs, so the fold misses the pair.
       continue;
     } else {
+      owner[text.length] = run;
+      if (char.length === 2) owner[text.length + 1] = run;
       text += char;
       last = char;
-      for (let unit = 0; unit < char.length; unit++) owner.push(run);
     }
   }
-  return { text, owner };
+  return { text, owner, count: runs.length };
 }
 
-/** Whether a page's text holds the query, under the same rules as `pdfFindMatchRuns`, without
- * mapping characters back to runs: the page scan checks every page on each query. */
-export function pdfFindIncludes(text: string, query: string) {
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
-  if (!needle.trim()) return false;
+export function pdfFindPageText(text: string) {
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
-    .replace(/\s+/g, " ")
-    .includes(needle);
+    .replace(/\s+/g, " ");
+}
+
+export function pdfFindNeedle(query: string) {
+  return query.trim() ? foldPdfFindCharacters(query).replace(/\s+/g, " ") : null;
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
-export function pdfFindMatchRuns(runs: readonly string[], query: string) {
-  const { text, owner } = pdfFindText(runs);
-  const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
-  const hits = runs.map(() => false);
-  if (!needle.trim()) return hits;
+export function pdfFindMatchRuns(
+  { text, owner, count }: ReturnType<typeof pdfFindText>,
+  query: string,
+) {
+  const hits = Array<boolean>(count).fill(false);
+  const needle = pdfFindNeedle(query);
+  if (!needle) return hits;
   for (
     let match = text.indexOf(needle);
     match !== -1;

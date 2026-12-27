@@ -173,7 +173,12 @@ import {
   preloadIssueDetailPanel,
   preloadPullRequestDetailPanel,
 } from "./chat/rightPanelSurfacePreload";
-import { readThreadCheckpointSummaries, readThreadShell, useProjects } from "../state/entities";
+import {
+  readProjects,
+  readThreadCheckpointSummaries,
+  readThreadShell,
+  useProjects,
+} from "../state/entities";
 import { environmentServerConfigsAtom, serverEnvironment } from "../state/server";
 import { shellEnvironment } from "../state/shell";
 import { assetEnvironment } from "../state/assets";
@@ -833,8 +838,14 @@ function useChatMarkdownState(
           revealInFileManager === "files"
         ? revealInFileExplorerLabelForKind(revealInFileManager, messages)
         : revealInFileExplorerLabelForOs(revealInFileManager, messages);
-  const projects = useProjects();
-  const issueProjects = projects.filter((project) => project.environmentId === environmentId);
+  const needsProjects =
+    (pullRequestsEnabled || issuesEnabled) &&
+    (text.includes("://") || extensions?.changeRequest !== undefined);
+  const projects = useProjects(needsProjects);
+  const issueProjects =
+    needsProjects && issuesEnabled
+      ? projects.filter((project) => project.environmentId === environmentId)
+      : projects;
   const [preferredEditor] = usePreferredEditor(availableEditors);
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
@@ -1040,7 +1051,7 @@ function useChatMarkdownState(
     // An assistant's shortened path is scoped to its workspace and observed working folders.
     const otherRoots = agentDirectories
       ? []
-      : projects.flatMap((project) =>
+      : (needsProjects ? projects : readProjects()).flatMap((project) =>
           project.environmentId === environmentId &&
           project.id !== threadProjectId &&
           project.workspaceRoot !== cwd
@@ -1107,7 +1118,7 @@ function useChatMarkdownState(
     const shell = readThreadShell(ref);
     return (
       shell?.worktreePath ??
-      projects.find(
+      (needsProjects ? projects : readProjects()).find(
         (project) => project.environmentId === environmentId && project.id === shell?.projectId,
       )?.workspaceRoot
     );

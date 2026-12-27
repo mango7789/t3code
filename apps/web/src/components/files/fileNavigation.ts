@@ -9,7 +9,9 @@ export interface FileLocation {
   character: number;
 }
 
-export const RecordLineJump = createContext<((line: number) => void) | null>(null);
+export const RecordLineJump = createContext<((line: number, fromLine?: number) => void) | null>(
+  null,
+);
 
 export class FileNavigation {
   #back: FileLocation[] = [];

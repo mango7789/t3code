@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   currentPdfPage,
-  pdfFindIncludes,
+  pdfFindNeedle,
+  pdfFindPageText,
   pdfFindMatchRuns,
+  pdfFindText,
   pdfPageOffsets,
   pdfPageScrollTop,
   visiblePdfPages,
@@ -44,12 +46,15 @@ describe("mixed-height page layout", () => {
 });
 
 describe("pdfFindMatchRuns", () => {
+  function pdfFindIncludes(text: string, query: string) {
+    const needle = pdfFindNeedle(query);
+    return needle !== null && pdfFindPageText(text).includes(needle);
+  }
+
   it("highlights every run a match spans when a word is split across spans", () => {
-    expect(pdfFindMatchRuns(["Quarter", "ly outlook", " for Q3"], "quarterly OUTLOOK")).toEqual([
-      true,
-      true,
-      false,
-    ]);
+    expect(
+      pdfFindMatchRuns(pdfFindText(["Quarter", "ly outlook", " for Q3"]), "quarterly OUTLOOK"),
+    ).toEqual([true, true, false]);
   });
 
   it("finds the same pages the highlights do", () => {
@@ -60,13 +65,16 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes(page, " ")).toBe(false);
 
     expect(pdfFindIncludes("ΟΣ", "οσ")).toBe(true);
-    expect(pdfFindMatchRuns(["Ο", "Σ"], "ΟΣ")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(pdfFindText(["Ο", "Σ"]), "ΟΣ")).toEqual([true, true]);
+    const split = pdfFindText(["one-", "", "\n", "𝒜", "bc", " tail"]);
+    expect(pdfFindMatchRuns(split, "one𝒜")).toEqual([true, false, false, true, false, false]);
+    expect(pdfFindMatchRuns(split, "bc")).toEqual([false, false, false, false, true, false]);
   });
 
   it("finds a Turkish dotted capital I typed as a plain i", () => {
     expect(pdfFindIncludes("İSTANBUL Şubesi", "istanbul")).toBe(true);
-    expect(pdfFindMatchRuns(["Merkez: ", "İzmir"], "izmir")).toEqual([false, true]);
+    expect(pdfFindMatchRuns(pdfFindText(["Merkez: ", "İzmir"]), "izmir")).toEqual([false, true]);
     expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
-    expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
+    expect(pdfFindMatchRuns(pdfFindText(["I", "\u0307STANBUL"]), "İSTANBUL")).toEqual([true, true]);
   });
 });

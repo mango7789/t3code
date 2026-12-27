@@ -1,4 +1,5 @@
-import { absoluteDiffPath, indexTurnEdits, shortDiffPath } from "../lib/turnFiles";
+import { absoluteDiffPath, shortDiffPath } from "../lib/turnFiles";
+import { useStableTurnEdits } from "./chat/useTimelineRows";
 import { useTurnChanges } from "../state/recordedEdits";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -513,9 +514,8 @@ export default function DiffPanel({
     diffSelection.kind === "commit";
   const toolCallItems = useQuietThreadVisibleTurnItems(!isGitSelection ? threadRef : null);
   const selectedRunId = diffSelection.kind === "turn" ? diffSelection.turnId : null;
-  const turnEdits = selectedRunId
-    ? indexTurnEdits(toolCallItems, activeCwd).get(selectedRunId)
-    : undefined;
+  const indexedTurnEdits = useStableTurnEdits(toolCallItems, activeCwd);
+  const turnEdits = selectedRunId ? indexedTurnEdits.get(selectedRunId) : undefined;
   const toolCallTarget =
     toolCallSelection && threadRef
       ? {

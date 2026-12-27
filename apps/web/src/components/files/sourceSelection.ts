@@ -18,14 +18,6 @@ interface Mounted {
   readonly end: number;
 }
 
-/** Lines break where the renderer breaks them: at `\n`, `\r\n`, and a lone `\r`. */
-function lineStarts(text: string) {
-  const starts = [0];
-  const breaks = /\r\n?|\n/g;
-  while (breaks.test(text)) starts.push(breaks.lastIndex);
-  return starts;
-}
-
 function sameRange(a: StaticRange | undefined, b: StaticRange | undefined) {
   if (!a || !b) return a === b;
   return (
@@ -49,7 +41,8 @@ function rowOf(node: Node) {
  */
 export class SourceSelection {
   #text = "";
-  #lineStarts: number[] | undefined;
+  #starts = [0];
+  #indexedEnd = false;
   #ends: Ends | undefined;
   #pressed = false;
   /** A press that places a caret, where a collapsed selection is the click's and never a kept one. */
@@ -65,13 +58,25 @@ export class SourceSelection {
   #use(text: string) {
     if (text === this.#text) return;
     this.#text = text;
-    this.#lineStarts = undefined;
+    this.#starts = [0];
+    this.#indexedEnd = false;
     this.#ends = undefined;
     this.#parked = undefined;
   }
 
-  get #starts() {
-    return (this.#lineStarts ??= lineStarts(this.#text));
+  // Selection normally touches only the mounted prefix. Extend through the next line
+  // so a row's end excludes its LF, CRLF or lone CR.
+  #indexThrough(line: number) {
+    if (this.#indexedEnd || this.#starts.length > line) return;
+    const breaks = /\r\n?|\n/g;
+    breaks.lastIndex = this.#starts.at(-1)!;
+    while (this.#starts.length <= line) {
+      if (!breaks.test(this.#text)) {
+        this.#indexedEnd = true;
+        return;
+      }
+      this.#starts.push(breaks.lastIndex);
+    }
   }
 
   #lineEnd(line: number) {
@@ -81,6 +86,8 @@ export class SourceSelection {
   }
 
   #lineAt(offset: number) {
+    // Select All can extend beyond every row visited so far.
+    if (offset > this.#starts.at(-1)!) this.#indexThrough(Infinity);
     let low = 0;
     let high = this.#starts.length - 1;
     while (low < high) {
@@ -96,6 +103,7 @@ export class SourceSelection {
     const first = rows[0];
     const last = rows[rows.length - 1];
     if (!first || !last) return undefined;
+    this.#indexThrough(Number(last.dataset.line));
     const firstLine = Number(first.dataset.line) - 1;
     const start = this.#starts[firstLine];
     if (start === undefined) return undefined;
@@ -105,7 +113,7 @@ export class SourceSelection {
   /** `inRow` is false for a point between rows, which is where an unmounted row leaves one. */
   #offsetOf(point: Point, side: "start" | "end", mounted: Mounted) {
     const row = rowOf(point.node);
-    const range = document.createRange();
+    const range = mounted.rows[0]!.ownerDocument.createRange();
     if (row) {
       const line = Number(row.dataset.line) - 1;
       range.setStart(row, 0);
@@ -144,7 +152,7 @@ export class SourceSelection {
         : Array.from(mounted.rows).find((item) => Number(item.dataset.line) === line + 1);
     if (!row) return { node: mounted.rows[0]!, offset: 0 };
     let column = clamped - this.#starts[line]!;
-    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+    const walker = row.ownerDocument.createTreeWalker(row, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const length = node.nodeValue?.length ?? 0;
       if (column <= length) return { node, offset: column };
@@ -195,11 +203,10 @@ export class SourceSelection {
       "start",
       mounted,
     );
-    const end = this.#offsetOf(
-      { node: range.endContainer, offset: range.endOffset },
-      "end",
-      mounted,
-    );
+    const end =
+      range.collapsed && start.inRow
+        ? start
+        : this.#offsetOf({ node: range.endContainer, offset: range.endOffset }, "end", mounted);
     const backward = selection.direction === "backward";
     const previous = this.#ends;
     // Select All spans the shadow tree, so it holds every mounted row from outside them.
@@ -242,7 +249,8 @@ export class SourceSelection {
     this.#parked = undefined;
     if (!mounted || !this.#ends) return;
     const anchor = this.#pointAt(this.#ends.anchor, mounted);
-    const focus = this.#pointAt(this.#ends.focus, mounted);
+    const focus =
+      this.#ends.focus === this.#ends.anchor ? anchor : this.#pointAt(this.#ends.focus, mounted);
     const selection = root.ownerDocument.getSelection();
     const range = selection?.getComposedRanges({ shadowRoots: [root] })[0];
     const { anchor: anchorOffset, focus: focusOffset } = this.#ends;

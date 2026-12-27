@@ -9,6 +9,7 @@ import {
   isFileQuoteReviewComment,
   isUserAuthoredReviewComment,
 } from "@t3tools/shared/reviewCommentFormat";
+import { TextDocument } from "@pierre/diffs/edit";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -51,18 +52,21 @@ describe("review comment context parsing", () => {
       `\`\`\`\`ts\n${contents}\n\`\`\`\``,
     );
   });
-  it("quotes the commented lines of a file that breaks lines with a lone CR or CRLF", () => {
+  it("quotes the same lines from a file and its live editor across line endings", () => {
     const lines = ["const a = 1;", "const b = 2;", "const c = 3;"];
-    for (const lineBreak of ["\r", "\r\n"]) {
-      const comment = buildFileReviewComment({
+    for (const lineBreak of ["\n", "\r", "\r\n"]) {
+      const contents = `${lines.join(lineBreak)}${lineBreak}`;
+      const input = {
         id: "comment-cr",
         filePath: "src/server.ts",
         startLine: 2,
         endLine: 3,
         text: "Check these",
-        contents: `${lines.join(lineBreak)}${lineBreak}`,
-      });
+      };
+      const comment = buildFileReviewComment({ ...input, contents });
       expect(comment.diff).toBe("const b = 2;\nconst c = 3;");
+      const document = new TextDocument(input.filePath, contents);
+      expect(buildFileReviewComment({ ...input, contents: document })).toEqual(comment);
     }
   });
   it("does not render a file comment on a .diff file as a patch", () => {

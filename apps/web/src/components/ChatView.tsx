@@ -4,7 +4,7 @@ import { ThreadAutomationsPanel } from "./chat/ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./chat/ThreadRelationshipsControl";
 import { ThreadServersPanel } from "./chat/ThreadServersPanel";
 import { RepositoryActions } from "./chat/ThreadRepositorySections";
-import { indexTurnEdits } from "../lib/turnFiles";
+import { useStableTurnEdits } from "./chat/useTimelineRows";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
@@ -482,6 +482,9 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
   "waiting",
 ]);
 const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
+const EMPTY_SERVER_RUNS: ReadonlyArray<
+  NonNullable<ReturnType<typeof useQuietThreadProjection>>["projection"]["runs"][number]
+> = [];
 const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
@@ -2146,7 +2149,7 @@ export default function ChatView(props: ChatViewProps) {
   const activeProjectCwd = activeProject?.workspaceRoot ?? null;
   const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
   const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
-  const turnEdits = indexTurnEdits(serverVisibleTurnItems, activeWorkspaceRoot);
+  const turnEdits = useStableTurnEdits(serverVisibleTurnItems, activeWorkspaceRoot);
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
   const liveIsGitRepo = gitStatusQuery.data?.isRepo;
@@ -4229,9 +4232,12 @@ export default function ChatView(props: ChatViewProps) {
                     )
                   }
                   listRef={legendListRef}
-                  runs={serverProjection?.runs ?? []}
+                  runs={serverProjection?.runs ?? EMPTY_SERVER_RUNS}
                   latestRun={activeActivityRun}
-                  announcedRun={announcedRun(activeActivityRun, serverProjection?.runs ?? [])}
+                  announcedRun={announcedRun(
+                    activeActivityRun,
+                    serverProjection?.runs ?? EMPTY_SERVER_RUNS,
+                  )}
                   detailBehindShell={isDetailBehindShell(
                     activeLatestRun,
                     activeThreadShell?.latestRun ?? null,

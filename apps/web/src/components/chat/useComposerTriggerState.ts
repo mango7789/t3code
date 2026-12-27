@@ -5,6 +5,15 @@ import type { ComposerTrigger } from "../../composer-logic";
 const isSameTrigger = (a: ComposerTrigger | null, b: ComposerTrigger | null) =>
   a !== null && b !== null && a.kind === b.kind && a.rangeStart === b.rangeStart;
 
+const isEqualTrigger = (a: ComposerTrigger | null, b: ComposerTrigger | null) =>
+  a === b ||
+  (a !== null &&
+    b !== null &&
+    a.kind === b.kind &&
+    a.query === b.query &&
+    a.rangeStart === b.rangeStart &&
+    a.rangeEnd === b.rangeEnd);
+
 /** Edits open suggestions unless Escape dismissed the trigger; caret moves only close, resets can open. */
 export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | null) {
   const [trigger, setActiveTrigger] = useState(initialTrigger);
@@ -13,6 +22,7 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
   const dismissedTriggerRef = useRef<ComposerTrigger | null>(null);
 
   const activate = (next: ComposerTrigger | null) => {
+    if (isEqualTrigger(activeTriggerRef.current, next)) return;
     activeTriggerRef.current = next;
     setActiveTrigger(next);
   };

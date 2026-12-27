@@ -119,6 +119,32 @@ describe("ReadOnlySourcePreview", () => {
     );
   });
 
+  it("updates bracket colors when an edit above the viewport opens or closes a comment", async () => {
+    await getSyntaxHighlighterPromise("typescript");
+    const file = (prefix: string) => (
+      <div className="flex h-100 flex-col">
+        <ReadOnlySourcePreview
+          name="sample.ts"
+          text={prefix + "\nvalue;".repeat(300) + "\nrun();"}
+        />
+      </div>
+    );
+    await using screen = await render(file("// notes"));
+    const scroller = screen.container.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(5000));
+    scroller.scrollTop = scroller.scrollHeight;
+    const expectBrackets = (count: number) => {
+      const root = scroller.querySelector("diffs-container")!.shadowRoot!;
+      expect(root.querySelector('[data-line="302"]')?.textContent).toContain("run()");
+      expect(CSS.highlights.get("t3-bracket-0")?.size ?? 0).toBe(count);
+    };
+    await vi.waitFor(() => expectBrackets(2));
+    await screen.rerender(file("/* notes"));
+    await vi.waitFor(() => expectBrackets(0));
+    await screen.rerender(file("/* notes */"));
+    await vi.waitFor(() => expectBrackets(2));
+  });
+
   it("copies the whole file after Select All, wherever the preview is scrolled", async () => {
     // File paints nothing until the shared highlighter has loaded; once it has, mount renders synchronously.
     await getSyntaxHighlighterPromise("text");

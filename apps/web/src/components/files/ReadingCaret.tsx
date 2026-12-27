@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 
@@ -23,12 +23,17 @@ function endpoint(selection: Selection, root: ShadowRoot | null) {
 export function ReadingCaret({
   container,
   plain,
+  scrollScale = 1,
 }: {
   container: HTMLElement | null | RefObject<HTMLElement | null>;
   plain?: boolean;
+  scrollScale?: number;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
   const style = useClientSettings((settings) => settings.codeCursorStyle);
+  const scrollDistance = useEffectEvent(
+    (delta: number) => Math.sign(delta) * Math.ceil(Math.abs(delta) * scrollScale),
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirror the focused document selection as virtual rows move
   useEffect(() => {
     const scroller = container && "current" in container ? container.current : container;
@@ -37,6 +42,10 @@ export function ReadingCaret({
     const doc = scroller.ownerDocument;
     const view = doc.defaultView!;
     let frame = 0;
+    const textLeft = (row: HTMLElement, bounds: DOMRect) =>
+      plain
+        ? (row.previousElementSibling?.getBoundingClientRect().right ?? bounds.left)
+        : bounds.left;
     const current = () => {
       if (doc.activeElement !== scroller) return null;
       const root = plain ? null : scroller.querySelector("diffs-container")?.shadowRoot;
@@ -63,7 +72,10 @@ export function ReadingCaret({
       const y = rect?.top ?? fallback.top;
       const height = rect?.height || fallback.height;
       caret.hidden =
-        y < bounds.top || y + height > bounds.bottom || x < bounds.left || x >= bounds.right;
+        y < bounds.top ||
+        y + height > bounds.bottom ||
+        x < textLeft(row, bounds) ||
+        x >= bounds.right;
       if (caret.hidden) return;
       const parent = caret.offsetParent?.getBoundingClientRect() ?? bounds;
       caret.style.height = height + "px";
@@ -110,8 +122,9 @@ export function ReadingCaret({
         range.collapse(true);
         const rect = range.getClientRects()[0] ?? next.row.getBoundingClientRect();
         const bounds = scroller.getBoundingClientRect();
-        if (rect.left < bounds.left || rect.right + 8 > bounds.right) {
-          let horizontal = next.row.parentElement;
+        const left = textLeft(next.row, bounds);
+        if (rect.left < left || rect.right + 8 > bounds.right) {
+          let horizontal = plain ? scroller : next.row.parentElement;
           while (
             horizontal &&
             horizontal !== scroller &&
@@ -120,11 +133,12 @@ export function ReadingCaret({
             horizontal = horizontal.parentElement;
           }
           (horizontal ?? scroller).scrollLeft +=
-            rect.left < bounds.left ? rect.left - bounds.left : rect.right + 8 - bounds.right;
+            rect.left < left ? Math.floor(rect.left - left) : rect.right + 8 - bounds.right;
         }
         if (rect.top < bounds.top || rect.bottom > bounds.bottom) {
-          scroller.scrollTop +=
-            rect.top < bounds.top ? rect.top - bounds.top : rect.bottom - bounds.bottom;
+          scroller.scrollTop += scrollDistance(
+            rect.top < bounds.top ? rect.top - bounds.top : rect.bottom - bounds.bottom,
+          );
         }
       }
       schedule();

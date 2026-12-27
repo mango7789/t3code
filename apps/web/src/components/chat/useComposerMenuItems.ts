@@ -9,6 +9,7 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { useState } from "react";
 import type {
   EnvironmentId,
@@ -68,6 +69,8 @@ const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
+const EMPTY_COMPOSER_ITEMS: ComposerCommandItem[] = [];
+const FALSE_ATOM = Atom.make(false);
 
 /** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
@@ -135,7 +138,7 @@ export function useComposerMenuItems({
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
-  const projects = useProjects();
+  const projects = useProjects(isPathTrigger);
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -143,10 +146,12 @@ export function useComposerMenuItems({
     pathTriggerQuery,
     { titlesOnly: true },
   );
-  // The user's machines feed `@` machine matches; the catalog summary is cheap and stable.
-  const environmentIdentities = useEnvironmentIdentities();
-  const environmentMachines = useEnvironmentMachines();
-  const offersMachines = useAtomValue(offersLinkedEnvironmentsAtom(environmentId));
+  // The user's machines feed `@` machine matches; subscribe only while `@` is active.
+  const environmentIdentities = useEnvironmentIdentities(isPathTrigger);
+  const environmentMachines = useEnvironmentMachines(isPathTrigger);
+  const offersMachines = useAtomValue(
+    isPathTrigger ? offersLinkedEnvironmentsAtom(environmentId) : FALSE_ATOM,
+  );
   const workspaceEntries = useComposerPathSearch(
     {
       environmentId,
@@ -210,17 +215,19 @@ export function useComposerMenuItems({
   );
 
   const linkedPullRequests =
-    pullRequestProjectId === null
+    composerTriggerKind !== "pull-request" || pullRequestProjectId === null
       ? []
       : composerPullRequestsFromLinks(threadPullRequests ?? [], pullRequestProjectId);
 
-  const mentionableEnvironments = environmentIdentities.map((identity) => ({
-    ...identity,
-    machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
-  }));
+  const mentionableEnvironments = isPathTrigger
+    ? environmentIdentities.map((identity) => ({
+        ...identity,
+        machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
+      }))
+    : [];
 
   const items = ((): ComposerCommandItem[] => {
-    if (!composerTrigger) return [];
+    if (!composerTrigger) return EMPTY_COMPOSER_ITEMS;
     if (composerTrigger.kind === "path") {
       return [
         ...matchComposerThreadItems(

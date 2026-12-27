@@ -37,13 +37,15 @@ import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
-  pdfFindIncludes,
+  pdfFindNeedle,
+  pdfFindPageText,
   pdfFindMatchRuns,
+  pdfFindText,
   pdfPageOffsets,
   pdfPageScrollTop,
   pdfPageText,
   pdfPageWidth,
-  pdfResizedScrollTop,
+  pdfReflowedScrollTop,
   pdfRestoredScrollTop,
   PDF_MAX_ZOOM,
   PDF_MIN_ZOOM,
@@ -82,6 +84,39 @@ export type PdfViewState = {
   left: number;
 };
 
+// Each completed text layer owns its spans until pdf.js replaces them on resize.
+function createPdfHighlighter(node: HTMLDivElement) {
+  let layer: {
+    elements: Element[];
+    index: ReturnType<typeof pdfFindText>;
+    hits: boolean[];
+  } | null = null;
+  return (query: string) => {
+    if (!query.trim()) {
+      if (layer) {
+        for (const hit of node.querySelectorAll(".pdf-find-match"))
+          hit.classList.remove("pdf-find-match");
+        layer = null;
+      }
+      return;
+    }
+    if (!layer) {
+      const elements = Array.from(node.querySelectorAll('span[role="presentation"], br'));
+      const index = pdfFindText(
+        elements.map((element) => (element.tagName === "BR" ? "\n" : (element.textContent ?? ""))),
+      );
+      layer = { elements, index, hits: [] };
+    }
+    const previous = layer.hits;
+    const hits = pdfFindMatchRuns(layer.index, query);
+    layer.elements.forEach((element, index) => {
+      if (hits[index] !== Boolean(previous[index]))
+        element.classList.toggle("pdf-find-match", hits[index]);
+    });
+    layer.hits = hits;
+  };
+}
+
 function PdfPage(props: {
   document: PDFDocumentProxy;
   index: number;
@@ -98,6 +133,11 @@ function PdfPage(props: {
   const [links, setLinks] = useState<readonly PdfLink[]>([]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const text = useRef<HTMLDivElement>(null);
+  const highlight = useRef<((query: string) => void) | null>(null);
+  const textReady = useEffectEvent((node: HTMLDivElement) => {
+    highlight.current = createPdfHighlighter(node);
+    highlight.current(props.query);
+  });
   const painted = useRef<PDFDocumentProxy>(null);
   const { document: pdf, index, width, onSize, onError } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Render the PDF page canvas and text layer, cancelling tasks and releasing pdf.js page resources on cleanup.
@@ -135,6 +175,7 @@ function PdfPage(props: {
         transform: [ratio, 0, 0, ratio, 0, 0],
         background: "white",
       });
+      highlight.current = null;
       text.current.replaceChildren();
       text.current.style.setProperty("--total-scale-factor", String(viewport.scale));
       layer = new TextLayer({
@@ -174,7 +215,10 @@ function PdfPage(props: {
       });
       // A page whose annotations cannot be read still renders, without links.
       const linkedOrNone = linked.catch(() => undefined);
-      await Promise.all([shown, layer.render(), linkedOrNone]);
+      const rendered = layer.render().then(() => {
+        if (!cancelled && text.current) textReady(text.current);
+      });
+      await Promise.all([shown, rendered, linkedOrNone]);
     })().catch((cause: unknown) => {
       if (!cancelled)
         onError(
@@ -191,27 +235,9 @@ function PdfPage(props: {
       void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
     };
   }, [pdf, index, width, onSize, onError]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Highlight pdf.js-owned text nodes and observe asynchronous text layer mutations for the current search query.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keep the current pdf.js text layer in sync with Find.
   useEffect(() => {
-    const node = text.current;
-    if (!node) return;
-    if (!props.query.trim()) {
-      for (const hit of node.querySelectorAll(".pdf-find-match"))
-        hit.classList.remove("pdf-find-match");
-      return;
-    }
-    const mark = () => {
-      const elements = Array.from(node.querySelectorAll('span[role="presentation"], br'));
-      const hits = pdfFindMatchRuns(
-        elements.map((element) => (element.tagName === "BR" ? "\n" : (element.textContent ?? ""))),
-        props.query,
-      );
-      elements.forEach((element, index) => element.classList.toggle("pdf-find-match", hits[index]));
-    };
-    mark();
-    const observer = new MutationObserver(mark);
-    observer.observe(node, { childList: true, subtree: true });
-    return () => observer.disconnect();
+    highlight.current?.(props.query);
   }, [props.query]);
   return (
     <>
@@ -313,7 +339,8 @@ export default function PdfViewer(props: {
   const [zoom, setZoom] = useState(initialView.zoom);
   const [pageWidth, setPageWidth] = useState(612);
   const [viewport, setViewport] = useState({ width: 600, height: 800 });
-  const [scrolled, setScrolled] = useState({ top: 0, width: 0, pdf });
+  const [scrolled, setScrolled] = useState({ top: 0, width: 0, pdf, ratios });
+  const lastTop = useRef(0);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<number[]>([]);
@@ -327,7 +354,13 @@ export default function PdfViewer(props: {
     setSelectionContainer(node);
   });
   const find = useRef<HTMLInputElement>(null);
-  const findText = useRef<{ pdf: PDFDocumentProxy; pages: string[] } | null>(null);
+  const findText = useRef<{
+    pdf: PDFDocumentProxy;
+    pages: string[];
+    sizes: number[];
+    size: number;
+    measured: number;
+  } | null>(null);
   const zoomAnchor = useRef<{
     page: number;
     offset: number;
@@ -397,22 +430,23 @@ export default function PdfViewer(props: {
             ),
           );
         const first = (await document.getPage(1)).getViewport({ scale: 1 });
-        const sizes = await Promise.all(
-          Array.from({ length: Math.min(initialPage + 1, document.numPages) }, async (_, index) => {
-            const size = (await document.getPage(index + 1)).getViewport({ scale: 1 });
-            return size.height / size.width;
-          }),
-        );
+        let sizes = savedPosition?.ratios;
+        if (sizes?.length !== document.numPages) {
+          const estimates = Array.from(
+            { length: document.numPages },
+            () => first.height / first.width,
+          );
+          const target = Math.min(initialPage, document.numPages - 1);
+          if (target > 0) {
+            const page = await document.getPage(target + 1);
+            const size = page.getViewport({ scale: 1 });
+            estimates[target] = size.height / size.width;
+          }
+          sizes = estimates;
+        }
         if (controller.signal.aborted) return;
         setPageWidth(first.width);
-        setRatios(
-          savedPosition?.ratios.length === document.numPages
-            ? savedPosition.ratios
-            : Array.from(
-                { length: document.numPages },
-                (_, index) => sizes[index] ?? first.height / first.width,
-              ),
-        );
+        setRatios(sizes);
         setPdf(document);
       })
       .catch((cause: unknown) => {
@@ -449,15 +483,32 @@ export default function PdfViewer(props: {
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node) return;
-    const update = () => setViewport({ width: node.clientWidth, height: node.clientHeight });
+    const update = () => {
+      const top = node.scrollTop;
+      const width = node.clientWidth;
+      const height = node.clientHeight;
+      // A fit-width resize needs the precise old offset, even between page changes.
+      setScrolled((old) => (old.top === top ? old : { ...old, top }));
+      setViewport((old) =>
+        old.width === width && old.height === height ? old : { width, height },
+      );
+    };
     update();
     return observeResize(node, update);
   }, []);
   const { scale, width } = pdfPageWidth(viewport.width, pageWidth, zoom);
   const offsets = pdfPageOffsets(ratios, width);
-  // A new page width moves every page, so the place in view has a new offset before the DOM scrolls.
-  const resized = pdf !== null && scrolled.pdf === pdf && scrolled.width !== width;
-  const scrollTop = resized ? pdfResizedScrollTop(ratios, scrolled, width) : scrolled.top;
+  const reflowed =
+    pdf !== null &&
+    scrolled.pdf === pdf &&
+    (scrolled.width !== width || scrolled.ratios !== ratios);
+  // Mount the saved page window directly, before starting PDF.js work for offscreen pages.
+  const scrollTop =
+    pdf && scrolled.pdf !== pdf
+      ? pdfRestoredScrollTop(ratios, width, initialView, savedPosition?.width)
+      : reflowed
+        ? pdfReflowedScrollTop(ratios, scrolled, width)
+        : scrolled.top;
   const current = currentPdfPage(offsets, ratios.length, scrollTop);
   const visible = visiblePdfPages(ratios, offsets, scrollTop, viewport.height);
   // Stable callbacks let page canvases survive scroll and find updates.
@@ -471,11 +522,13 @@ export default function PdfViewer(props: {
     scroll.current?.scrollTo({ top: pdfPageScrollTop(offsets, index) });
   });
   const saveView = (node: HTMLDivElement, notify = true) => {
-    const page = currentPdfPage(offsets, ratios.length, node.scrollTop);
     if (!pdf) return;
+    const top = node.scrollTop;
+    lastTop.current = top;
+    const page = currentPdfPage(offsets, ratios.length, top);
     const view = {
       page,
-      offset: Math.max(0, node.scrollTop - (offsets[page]! - 16)),
+      offset: Math.max(0, top - (offsets[page]! - 16)),
       zoom,
       left: node.scrollLeft,
     };
@@ -486,15 +539,29 @@ export default function PdfViewer(props: {
       const oldest = positions.keys().next();
       if (positions.size > MAX_POSITIONS && !oldest.done) positions.delete(oldest.value);
     }
+    return page;
+  };
+  const handleScroll = (node: HTMLDivElement) => {
+    const page = saveView(node);
+    if (page === undefined) return;
+    const top = node.scrollTop;
+    setScrolled((previous) => {
+      if (previous.pdf === pdf && previous.width === width) {
+        if (previous.top === top) return previous;
+        if (previous === scrolled && current === page) {
+          const next = visiblePdfPages(ratios, offsets, top, viewport.height);
+          if (next.length === visible.length && next[0]?.index === visible[0]?.index)
+            return previous;
+        }
+      }
+      return { top, width, pdf, ratios };
+    });
   };
   const restoreView = useEffectEvent(() => {
     const node = scroll.current;
     if (!pdf || !node) return;
-    node.scrollTo({
-      top: pdfRestoredScrollTop(ratios, width, initialView, savedPosition?.width),
-      left: initialView.left,
-    });
-    setScrolled({ top: node.scrollTop, width, pdf });
+    node.scrollTo({ top: scrollTop, left: initialView.left });
+    setScrolled({ top: node.scrollTop, width, pdf, ratios });
     saveView(node);
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore the saved PDF scroll position after the loaded document's page layout commits.
@@ -600,7 +667,7 @@ export default function PdfViewer(props: {
     if (atLimit) scroll.current?.focus({ preventScroll: true });
     changeZoom(next);
   };
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore the DOM scroll anchor after a zoom or resize has committed the new page width.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore the DOM scroll anchor after zoom, resize or a page above the viewport reports its size.
   useLayoutEffect(() => {
     const anchor = zoomAnchor.current;
     zoomAnchor.current = null;
@@ -620,10 +687,21 @@ export default function PdfViewer(props: {
             }
           : { top: offsets[anchor.page]! - 16 + anchor.offset * ratio },
       );
-      // A parent re-render from onViewChange can land before the scroll event; without this it reads
-      // the old width as a resize and moves back to the old top.
-      setScrolled({ top: node.scrollTop, width, pdf });
-    } else if (resized) node.scrollTo({ top: scrollTop });
+    } else if (reflowed) {
+      // The DOM may already have clamped scrollTop to the shorter document after a resize.
+      const top = scrolled.width === width ? lastTop.current : scrolled.top;
+      node.scrollTo({
+        top:
+          top === scrolled.top
+            ? scrollTop
+            : pdfReflowedScrollTop(ratios, { ...scrolled, top }, width),
+      });
+    }
+    // Commit the exact offset before a parent update or a new page measurement can reuse
+    // the previous window's scroll position.
+    if (reflowed || (scrolled.pdf === pdf && scrolled.top !== node.scrollTop)) {
+      setScrolled({ top: node.scrollTop, width, pdf, ratios });
+    }
     saveView(node, anchor !== null);
   });
   const firstMatch = matches[0];
@@ -633,7 +711,8 @@ export default function PdfViewer(props: {
   }, [firstMatch]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Debounce pdf.js text extraction and cancel obsolete searches when the query or document changes.
   useEffect(() => {
-    if (!pdf || !query.trim()) {
+    const needle = pdfFindNeedle(query);
+    if (!pdf || !needle) {
       findText.current = null;
       // oxlint-disable-next-line react/set-state-in-effect -- A blank query cancels the previous search.
       setFinding(false);
@@ -646,35 +725,48 @@ export default function PdfViewer(props: {
       setMatches([]);
       setMatch(0);
       void (async () => {
-        if (findText.current?.pdf !== pdf) findText.current = { pdf, pages: [] };
-        const { pages } = findText.current;
+        if (findText.current?.pdf !== pdf)
+          findText.current = { pdf, pages: [], sizes: [], size: 0, measured: 0 };
+        const cache = findText.current;
         const found: number[] = [];
-        const sizes: number[] = [];
-        let size = 0;
+        const commitSizes = () => {
+          if (cache.measured === cache.sizes.length) return;
+          const sizes = cache.sizes.slice();
+          cache.measured = sizes.length;
+          setRatios((old) =>
+            sizes.every((size, index) => size === old[index])
+              ? old
+              : [...sizes, ...old.slice(sizes.length)],
+          );
+        };
         for (let index = 0; index < pdf.numPages; index++) {
-          const page = await pdf.getPage(index + 1);
-          const pageSize = page.getViewport({ scale: 1 });
-          sizes.push(pageSize.height / pageSize.width);
-          if (cancelled) return;
-          const text = pages[index] ?? pdfPageText((await page.getTextContent()).items);
-          if (cancelled) return;
-          size += text.length;
-          if (size > MAX_FIND_TEXT)
-            throw new Error(
-              readMessages()(
-                msg("This PDF has too much text to search. Save it to search in another app."),
-              ),
-            );
-          pages[index] = text;
-          if (!pdfFindIncludes(text, query)) continue;
+          let normalized = cache.pages[index];
+          if (normalized === undefined) {
+            const page = await pdf.getPage(index + 1);
+            if (cancelled) return;
+            const content = await page.getTextContent();
+            if (cancelled) return;
+            const text = pdfPageText(content.items);
+            if (cache.size + text.length > MAX_FIND_TEXT)
+              throw new Error(
+                readMessages()(
+                  msg("This PDF has too much text to search. Save it to search in another app."),
+                ),
+              );
+            const pageSize = page.getViewport({ scale: 1 });
+            normalized = pdfFindPageText(text);
+            cache.pages.push(normalized);
+            cache.sizes.push(pageSize.height / pageSize.width);
+            cache.size += text.length;
+          }
+          if (!normalized.includes(needle)) continue;
           found.push(index);
           if (found.length > 1) continue;
           // Pages up to the first hit are measured, so its jump lands before the scan finishes.
-          setRatios((old) => [...sizes, ...old.slice(sizes.length)]);
+          commitSizes();
           setMatches([index]);
         }
-        if (cancelled) return;
-        setRatios(sizes);
+        commitSizes();
         setMatches(found);
       })()
         .catch((cause: unknown) => {
@@ -906,13 +998,10 @@ export default function PdfViewer(props: {
           }}
           data-workspace-focus-default
           className={cn(
-            "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40",
+            "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40 [overflow-anchor:none]",
             !ready && "flex flex-col",
           )}
-          onScroll={(event) => {
-            setScrolled({ top: event.currentTarget.scrollTop, width, pdf });
-            saveView(event.currentTarget);
-          }}
+          onScroll={(event) => handleScroll(event.currentTarget)}
           onKeyDown={ready ? selectRenderedContentOnSelectAll : undefined}
         >
           {error ? (

@@ -8,12 +8,15 @@ import {
   type TextPreviewResult,
 } from "./largeTextProtocol";
 
-async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open" }>, "type">) {
+async function openWorker(
+  input: Omit<Extract<TextPreviewRequest, { type: "open" }>, "type">,
+  onPage?: (rows: string[][]) => void,
+) {
   const worker = new EventTarget();
   let resolvePage = (_rows: string[][]) => {};
+  let resolveCopy = (_text: string) => {};
   let rejectPage = (_cause: Error) => {};
   let pageIndex = 0;
-  let complete = false;
   const loaded = Promise.withResolvers<void>();
   vi.stubGlobal(
     "self",
@@ -23,9 +26,10 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
           loaded.reject(new Error(result.code ?? result.message));
           rejectPage(new Error(result.code ?? result.message));
         }
-        if (result.type === "meta") complete = result.complete;
+        if (result.type === "meta" && result.complete) loaded.resolve();
+        if (result.type === "copy") resolveCopy(result.text);
         if (result.type === "page") {
-          if (complete) loaded.resolve();
+          onPage?.(result.rows);
           if (result.index === pageIndex) resolvePage(result.rows);
         }
       },
@@ -36,7 +40,7 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
   worker.dispatchEvent(new MessageEvent("message", { data: { type: "open", ...input } }));
   await loaded.promise;
   let revision = 0;
-  return (index: number, query?: TableQuery) =>
+  const page = (index: number, query?: TableQuery) =>
     new Promise<string[][]>((resolve, reject) => {
       pageIndex = index;
       resolvePage = resolve;
@@ -46,6 +50,13 @@ async function openWorker(input: Omit<Extract<TextPreviewRequest, { type: "open"
         : { type: "page", index };
       worker.dispatchEvent(new MessageEvent("message", { data }));
     });
+  page.copyView = () =>
+    new Promise<string>((resolve, reject) => {
+      resolveCopy = resolve;
+      rejectPage = reject;
+      worker.dispatchEvent(new MessageEvent("message", { data: { type: "copy", view: true } }));
+    });
+  return page;
 }
 
 it.each([["without a file BOM", `${"a\tb\n".repeat(PREVIEW_PAGE_ROWS)}\uFEFF"kept"\tlast\n`]])(
@@ -89,6 +100,28 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
     ]);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it("publishes a complete first page once and fills a short streamed page at EOF", async () => {
+  const encoder = new TextEncoder();
+  for (const count of [PREVIEW_PAGE_ROWS, 2]) {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode("line\n".repeat(count)));
+        controller.enqueue(encoder.encode("last"));
+        controller.close();
+      },
+    });
+    vi.stubGlobal("fetch", async () => new Response(body));
+    try {
+      const pages: string[][][] = [];
+      await openWorker({ src: "/stream.txt", delimiter: null }, (rows) => pages.push(rows));
+      const first = Array.from({ length: count }, () => ["line"]);
+      expect(pages).toEqual(count === PREVIEW_PAGE_ROWS ? [first] : [first, [...first, ["last"]]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   }
 });
 
@@ -164,10 +197,32 @@ it("keeps the header and original row boundaries across sorted and filtered page
       ["A\n4", "", "Rome"],
       ["A\n68", "-1.5", "Rome"],
     ]);
+    await page(0, {
+      sort: { column: 1, direction: "descending" },
+      filters: { 1: ["", "69", "-1.5"] },
+    });
+    expect(await page.copyView()).toBe(
+      'Name,Value,City\r\n"A\n69",69,Paris\n"A\n68",-1.5,Rome\r\n"A\n4",,Rome\r\n',
+    );
     expect(await page(0, { sort: null, filters: { 1: "absent" } })).toEqual([header]);
     expect(await page(0, { sort: null, filters: {} })).toEqual(
       parseDelimitedPreview(text, ",").rows.slice(0, PREVIEW_PAGE_ROWS),
     );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("keeps blank LF records after a standalone CR when copying a filtered or sorted view", async () => {
+  try {
+    const page = await openWorker({ text: "id,value\rskip,2\n\nkeep,1\r", delimiter: "," });
+    for (const query of [
+      { sort: null, filters: { 1: ["", "1"] } },
+      { sort: { column: 1, direction: "descending" }, filters: {} },
+    ] satisfies TableQuery[]) {
+      const rows = await page(0, query);
+      expect(parseDelimitedPreview(await page.copyView(), ",").rows).toEqual(rows);
+    }
   } finally {
     vi.unstubAllGlobals();
   }
@@ -192,6 +247,14 @@ it("keeps blank and missing fields separate from literal NULL and supports exact
       "7",
       "8",
     ]);
+    const filters = { 1: ["NULL", "", "zero"] };
+    await page(0, { sort: { column: 1, direction: "ascending" }, filters });
+    const copying = page.copyView();
+    await page(0, { sort: { column: 1, direction: "descending" }, filters });
+    expect(await copying).toBe("id,value\n1,null\n3,Null\n6,NULL\n8,zero\n2,\n4\n7,  \n");
+    expect(await page.copyView()).toBe("id,value\n8,zero\n1,null\n3,Null\n6,NULL\n2,\n4\n7,  \n");
+    await page(0, { sort: null, filters });
+    expect(await page.copyView()).toBe("id,value\n1,null\n2,\n3,Null\n4\n6,NULL\n7,  \n8,zero");
   } finally {
     vi.unstubAllGlobals();
   }

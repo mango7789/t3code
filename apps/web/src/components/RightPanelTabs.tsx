@@ -150,6 +150,7 @@ import { resolvePullRequestReferenceHost } from "./pullRequest/pullRequestDetail
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -1392,7 +1393,10 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const secondaryList = useRef<HTMLDivElement>(null);
   const split = files.split;
   const secondary = split ? props.surfaces.find((tab) => tab.id === split.secondary) : undefined;
-  const secondaryActive = secondary !== undefined && focusedSurface?.id === secondary.id;
+  const secondaryActive =
+    secondary !== undefined &&
+    focusedSurface?.id === secondary.id &&
+    (split?.primary !== secondary.id || split.mirrorSecondaryActive === true);
   const primary = split
     ? !secondaryActive && canSplitFile(focusedSurface)
       ? focusedSurface
@@ -1540,6 +1544,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const selectedIds = selectedSurfaces.map((surface) => surface.id);
   const clearSelection = useStableCallback(() => setSelection(null));
   const mirrorId = divided && secondary.id === primary.id ? secondary.id : null;
+  const activateMirror = (side: boolean) => {
+    if (split && side !== secondaryActive) {
+      updateFiles({ split: { ...split, mirrorSecondaryActive: side } });
+    }
+  };
   const onCloseTab = useStableCallback((surface: RightPanelSurface) => {
     if (surface.id === mirrorId) updateFiles({ split: null });
     else props.onCloseSurface(surface);
@@ -1559,12 +1568,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const updateTabScrollState = useStableCallback(
     (viewport: HTMLDivElement, availableWidth: number) => {
       // The arrows take up space in the strip only while the tabs overflow.
-      const hasOverflow = viewport.scrollWidth - availableWidth > TAB_SCROLL_EDGE_TOLERANCE;
-      const canScrollLeft = hasOverflow && viewport.scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
+      const { scrollWidth, scrollLeft } = viewport;
+      const hasOverflow = scrollWidth - availableWidth > TAB_SCROLL_EDGE_TOLERANCE;
+      const canScrollLeft = hasOverflow && scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
       const canScrollRight =
-        hasOverflow &&
-        viewport.scrollLeft + viewport.clientWidth <
-          viewport.scrollWidth - TAB_SCROLL_EDGE_TOLERANCE;
+        hasOverflow && scrollLeft + viewport.clientWidth < scrollWidth - TAB_SCROLL_EDGE_TOLERANCE;
       setTabScrollState((current) => {
         if (
           current.hasOverflow === hasOverflow &&
@@ -1970,16 +1978,22 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       (event.key === "PageUp" || event.key === "PageDown");
     const bracket =
       mod && event.shiftKey && (event.code === "BracketLeft" || event.code === "BracketRight");
-    const focusGroup = (side: boolean) => {
-      const group = panel.querySelector<HTMLElement>(
-        side ? '[data-file-group="secondary"]' : '[data-file-group="primary"]',
-      );
-      const content = group?.querySelector<HTMLElement>(
-        "[data-file-content-focus], .file-preview-virtualizer",
-      );
-      (content ?? group?.querySelector<HTMLElement>("[data-file-text-host]"))?.focus({
-        preventScroll: true,
-      });
+    const focusGroup = (side: boolean, replacing = false) => {
+      const group = side ? '[data-file-group="secondary"]' : '[data-file-group="primary"]';
+      const pane = panel.querySelector<HTMLElement>(group);
+      if (!pane) return;
+      const selector =
+        ":is([data-file-content-focus], [data-workspace-focus-default], .file-preview-virtualizer)";
+      const content = replacing ? null : pane.querySelector<HTMLElement>(selector);
+      const host = pane.querySelector<HTMLElement>("[data-file-preview-host]");
+      (content ?? host)?.focus({ preventScroll: true });
+      // Keep shortcuts working while the new tab loads, then hand keyboard navigation
+      // to its contents unless the user has moved on.
+      if (!content && host && host.ownerDocument.activeElement === host)
+        requestWorkspaceFocus(
+          { area: "panel", selector: `${group} [data-file-preview-host] ${selector}` },
+          view.document,
+        );
     };
     if (tab || page || bracket) {
       if (visibleTabs.length < 2) return false;
@@ -1990,13 +2004,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       const target =
         visibleTabs[(index + (previous ? -1 : 1) + visibleTabs.length) % visibleTabs.length];
       if (!target) return false;
-      panel
-        .querySelector<HTMLElement>(
-          divided && target.id === secondary.id
-            ? '[data-file-group="secondary"] [data-file-text-host]'
-            : '[data-file-group="primary"] [data-file-text-host]',
-        )
-        ?.focus({ preventScroll: true });
+      const side = !!divided && target.id === secondary.id;
+      focusGroup(side, !side && target.id !== primary?.id);
       onActivateTab(target, false);
     } else if (
       mod &&
@@ -2017,7 +2026,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       const reversed = split.edge === "left" || split.edge === "top";
       const second = (event.code === "Digit2") !== reversed;
       const tab = second ? secondary : primary;
-      if (tab) onActivateTab(tab, false);
+      if (mirrorId) activateMirror(second);
+      else onActivateTab(tab, false);
       focusGroup(second);
     } else if (mod && event.shiftKey && event.code === "KeyE" && explorer) {
       if (!explorer.visible) explorer.toggle();
@@ -2044,6 +2054,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     },
   );
 
+  const activeMainTabId = divided ? primary.id : props.activeSurfaceId;
   // Flex tabs can start overflowing without resizing their viewport or its content box.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measure the new scroll extent after tabs are added or removed
   useLayoutEffect(() => {
@@ -2051,16 +2062,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     const viewport = tabScrollViewport(list);
     if (!viewport || !list?.parentElement) return;
     updateTabScrollState(viewport, list.parentElement.clientWidth);
-    if (
-      visibleTabs.length === 0 ||
-      !props.activeSurfaceId ||
-      viewport.scrollWidth <= viewport.clientWidth
-    )
+    if (mainTabs.length === 0 || !activeMainTabId || viewport.scrollWidth <= viewport.clientWidth)
       return;
     list
       .querySelector<HTMLElement>("[data-active-tab='true']")
       ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [props.activeSurfaceId, visibleTabs.length, updateTabScrollState]);
+  }, [activeMainTabId, mainTabs.length, updateTabScrollState]);
 
   const attachTabStrip = (strip: HTMLDivElement | null) => {
     const list = strip?.querySelector<HTMLDivElement>("[data-right-panel-tab-list]");
@@ -2078,10 +2085,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) delta *= viewport.clientWidth;
 
       const previousScrollLeft = viewport.scrollLeft;
-      viewport.scrollLeft += delta;
+      viewport.scrollLeft = previousScrollLeft + delta;
       if (viewport.scrollLeft === previousScrollLeft) return;
       event.preventDefault();
-      update();
     };
 
     let previousWidth = viewport.clientWidth;
@@ -2308,6 +2314,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           primaryPending: props.pendingSurfaceIds.has(primary.id),
           secondaryPending: props.pendingSurfaceIds.has(secondary.id),
           activate: (side) => {
+            if (mirrorId) return activateMirror(side);
             const tab = side ? secondary : primary;
             if (tab.id !== focusedSurface?.id) props.onActivate(tab);
           },
