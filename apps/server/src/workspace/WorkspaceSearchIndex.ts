@@ -518,11 +518,18 @@ function mapContentMatchRanges(
   rawLine?: Buffer,
 ): Array<{ readonly start: number; readonly end: number }> {
   const lineBytes = rawLine ?? Buffer.from(line);
-  const toStringIndex = (byteOffset: number) =>
-    Math.min(
-      line.length,
-      lineBytes.subarray(0, Math.max(0, Math.min(lineBytes.length, byteOffset))).toString().length,
-    );
+  let decodedBytes = 0;
+  let decodedLength = 0;
+  const toStringIndex = (byteOffset: number) => {
+    const end = Math.max(0, Math.min(lineBytes.length, byteOffset));
+    // Reuse the previous prefix only at a UTF-8 boundary. A partial character decodes as U+FFFD.
+    if (end < decodedBytes || (end < lineBytes.length && (lineBytes[end]! & 0xc0) === 0x80)) {
+      return Math.min(line.length, lineBytes.toString("utf8", 0, end).length);
+    }
+    decodedLength += lineBytes.toString("utf8", decodedBytes, end).length;
+    decodedBytes = end;
+    return Math.min(line.length, decodedLength);
+  };
   return byteRanges.map(([startByte, endByte]) => ({
     start: toStringIndex(startByte),
     end: toStringIndex(endByte),
