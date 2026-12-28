@@ -133,6 +133,7 @@ function MarkdownCodeBlockTitleContent({
 
 export function MarkdownCodeBlock({
   code,
+  getCopyCode,
   language,
   fenceTitle,
   theme,
@@ -144,6 +145,7 @@ export function MarkdownCodeBlock({
   children,
 }: {
   code: string;
+  getCopyCode?: (() => string) | undefined;
   language: string;
   fenceTitle: string | null;
   theme: "light" | "dark";
@@ -184,7 +186,10 @@ export function MarkdownCodeBlock({
     // make the rendered command differ from what the terminal would receive.
     !/[\p{Cc}\p{Cf}]/u.test(code.slice(0, -1));
 
-  const handleCopy = () => copyToClipboard(code.endsWith("\n") ? code.slice(0, -1) : code);
+  const handleCopy = () => {
+    const source = getCopyCode?.() ?? code;
+    copyToClipboard(source.endsWith("\n") ? source.slice(0, -1) : source);
+  };
 
   const copyButton = (
     <SharedTooltipTrigger

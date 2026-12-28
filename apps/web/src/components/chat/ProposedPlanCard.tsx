@@ -226,6 +226,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           {showPreview ? (
             <ChatMarkdown
               text={collapsedPreview ?? ""}
+              codeCopySource={displayedPlanMarkdown}
               cwd={cwd}
               environmentId={environmentId}
               threadRef={threadRef}

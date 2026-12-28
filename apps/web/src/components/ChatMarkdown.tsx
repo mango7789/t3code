@@ -227,13 +227,17 @@ import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPre
 import { FoldableCode } from "./chat/FoldableCode";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { createMarkdownRenderer } from "./chat/markdownRenderer";
-import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
+import {
+  markdownTree,
+  type MarkdownExtensions,
+  type WordsHastOptions,
+} from "../markdown/wordsHast";
 import {
   type MarkdownIslandOptions,
   renderHastWithIslands,
   withProperties,
 } from "./chat/markdownIslands";
-import type { Element as HastElement } from "hast";
+import type { Element as HastElement, Root as HastRoot } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
@@ -271,6 +275,8 @@ const isAssetNotFoundError = Schema.is(AssetWorkspaceAssetNotFoundError);
 interface ChatMarkdownProps {
   renderInsights?: boolean;
   previewMarkdownFences?: boolean;
+  /** Original Markdown when a short preview can end inside a code block. */
+  codeCopySource?: string;
   /** Compact markdown transforms remove blocks before rendering inside a label. */
   inline?: boolean;
   text: string;
@@ -674,6 +680,7 @@ function useChatMarkdownState(
     onTaskListChange,
     isStreaming = false,
     previewMarkdownFences = false,
+    codeCopySource,
     skills = EMPTY_MARKDOWN_SKILLS,
     onUseArtifactTemplate,
     onRunShellCommand,
@@ -1350,6 +1357,7 @@ function useChatMarkdownState(
 
   const componentState = {
     assistantMessage: extensions?.assistantMessage,
+    codeCopySource,
     userMessage: extensions?.userMessage,
     allowSshHome: allowSshHome && !agentSshHost,
     agentDirectories,
@@ -2302,6 +2310,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       isStreaming,
       onRunShellCommand,
       previewMarkdownFences,
+      codeCopySource,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
@@ -2309,6 +2318,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return <pre {...props}>{children}</pre>;
     }
 
+    const start = node?.position?.start.offset;
+    const getCopyCode =
+      codeCopySource !== undefined && start !== undefined
+        ? () => codeAtOffset(codeCopySource, start) ?? codeBlock.code
+        : undefined;
     const language = extractFenceLanguage(codeBlock.className);
     const fenceTitle = extractFenceTitle(extractPreCodeMeta(node));
     const source = (
@@ -2336,6 +2350,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (language === "mermaid") {
       return (
         <MarkdownMermaidCodeBlock
+          getCopyCode={getCopyCode}
           code={codeBlock.code}
           fenceTitle={fenceTitle}
           theme={resolvedTheme}
@@ -2365,6 +2380,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     return (
       <MarkdownCodeBlock
+        getCopyCode={getCopyCode}
         code={codeBlock.code}
         language={language}
         fenceTitle={fenceTitle}
@@ -2381,6 +2397,22 @@ const CHAT_MARKDOWN_COMPONENTS = {
     );
   },
 } satisfies MarkdownComponents;
+
+// Parse only on copy. Matching the opening offset keeps identical samples in a plan distinct.
+function codeAtOffset(markdown: string, start: number): string | undefined {
+  function find(node: HastElement | HastRoot): string | undefined {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "pre" && child.position?.start.offset === start) {
+        return hastPlainTextDeep(child);
+      }
+      const code = find(child);
+      if (code !== undefined) return code;
+    }
+    return undefined;
+  }
+  return find(markdownTree(markdown));
+}
 
 function PreviewableMarkdownFence({
   code,
