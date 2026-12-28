@@ -927,7 +927,7 @@ describe("EnvironmentSupervisor", () => {
 
   const makeSilentSocketHarness = (options?: {
     readonly probe?: (attempt: number) => Effect.Effect<void, ConnectionAttemptError>;
-    readonly checkHost?: (check: number) => ConnectionDriver.RouteCheck;
+    readonly checkHost?: (check: number) => Effect.Effect<ConnectionDriver.RouteCheck>;
     readonly awaitingReply?: (attempt: number) => boolean;
     readonly replacement?: "fails";
   }) =>
@@ -945,7 +945,10 @@ describe("EnvironmentSupervisor", () => {
           Effect.succeed(options?.awaitingReply?.(attempt) ?? attempt === 1),
         checkHost: (prepared) =>
           Ref.updateAndGet(hostChecks, (checks) => [...checks, prepared.target._tag]).pipe(
-            Effect.map((checks) => options?.checkHost?.(checks.length) ?? "answered"),
+            Effect.flatMap(
+              (checks) =>
+                options?.checkHost?.(checks.length) ?? Effect.succeed("answered" as const),
+            ),
           ),
       });
       return { ...harness, hostChecks };
@@ -1042,28 +1045,41 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect("replaces a remote socket only after 2.5 seconds of silence", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeSilentSocketHarness({ replacement: "fails" });
-      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
-        initiallyDesired: true,
-      }).pipe(Effect.provide(harness.dependencies));
+  it.effect.each([
+    { latencyMs: 0, silenceMs: 1000 },
+    { latencyMs: 100, silenceMs: 1500 },
+    { latencyMs: 400, silenceMs: 2500 },
+  ])(
+    "replaces a silent remote socket after $silenceMs ms for a $latencyMs ms host check",
+    ({ latencyMs, silenceMs }) =>
+      Effect.gen(function* () {
+        const harness = yield* makeSilentSocketHarness({
+          replacement: "fails",
+          // The speculative replacement checks first. Only the socket check sets the deadline.
+          checkHost: (check) =>
+            check === 1
+              ? Effect.succeed("answered")
+              : Effect.sleep(latencyMs).pipe(Effect.as("answered")),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
 
-      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-      yield* harness.wake("application-active-probe");
-      yield* TestClock.adjust("2499 millis");
-      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active-probe");
+        yield* TestClock.adjust(silenceMs - 1);
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
 
-      yield* TestClock.adjust("1 millis");
-      yield* awaitState(
-        supervisor.state,
-        (state) => state.phase === "connected" && state.generation === 2,
-      );
-      expect(yield* Ref.get(harness.hostChecks)).toEqual([
-        "RelayConnectionTarget",
-        "RelayConnectionTarget",
-      ]);
-    }).pipe(Effect.provide(TestClock.layer())),
+        yield* TestClock.adjust("1 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(yield* Ref.get(harness.hostChecks)).toEqual([
+          "RelayConnectionTarget",
+          "RelayConnectionTarget",
+        ]);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 
   // A socket stalls in the foreground (no wakeup, retry or network
@@ -1127,7 +1143,7 @@ describe("EnvironmentSupervisor", () => {
       const harness = yield* makeSilentSocketHarness({
         replacement: "fails",
         // The replacement makes checks 1, 2 and 4, and the socket check 3 and 5.
-        checkHost: (check) => (check <= 4 ? "silent" : "answered"),
+        checkHost: (check) => Effect.succeed(check <= 4 ? "silent" : "answered"),
       });
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
@@ -1225,7 +1241,7 @@ describe("EnvironmentSupervisor", () => {
         const harness = yield* makeSilentSocketHarness({
           replacement: "fails",
           probe: (attempt) => (attempt === 1 ? Effect.sleep("4 seconds") : Effect.void),
-          checkHost: () => "silent",
+          checkHost: () => Effect.succeed("silent"),
         });
         const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
           initiallyDesired: true,

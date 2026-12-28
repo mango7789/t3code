@@ -10,6 +10,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 - **远程与基线**：`origin/main` 为 [mango7789/t3code](https://github.com/mango7789/t3code)，`upstream/main` 为 [官方 T3 Code](https://github.com/pingdotgg/t3code)，首次分叉点 `8e055e0507494e70c037387f438346031e7343be`。同步前先执行 `git status --short --branch`，分别 fetch 两侧 `main`，用 `git merge-base HEAD upstream/main` 与 `git log --left-right --oneline HEAD...upstream/main` 核对范围；按提交来源、补丁等价性与当前实现去重，不只靠共同基线。
 - **移植方式**：默认按官方 commit diff 选择性移植（完整补丁用 `git cherry-pick -x`，局部移植在 commit 说明记录来源 SHA 与取舍）。不自动整合并、不改写已发布历史或强推；仅在获准后推送到 `origin`。
+- **选择性同步记录**：2026-12-28 从官方截至 `331f31e11` 的历史中选取 47 条提交，本地范围为 `40006329a..bdc1dc7ac`。后续同步按提交说明中的原始 SHA 去重，仍需检查此前未选的补丁。复测计划预览截断时的完整复制、长代码吸顶、输入法组词、重启续聊和定时任务恢复。
 - **冲突与验证**：按文件逐处合并，禁止整文件选一侧；确实无法兼容时列出取舍由用户拍板。无文本冲突时也需复测重叠功能（尤其侧栏、输入框、桌面启动）。同步后同步更新本节长期约定。
 - **范围裁剪**：保留 GitHub、通用 Git、旧记录识别、访客分享、iPhone 远程连接；**不引入** Jira、Linear、其他托管平台驱动、1Password、手机设备控制及其依赖；保留删除依赖 Blacksmith 的 `.github/workflows/ci.yml`（本地跑 `vp run check:changed`，打包发布工作流单独维护）。
 
