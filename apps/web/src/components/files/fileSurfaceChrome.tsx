@@ -1,4 +1,5 @@
 import { Input } from "~/components/ui/input";
+import { parseLineJump } from "./fileLineReveal";
 import {
   useEffect,
   useState,
@@ -219,12 +220,14 @@ export function isLineJumpShortcut(event: KeyboardEvent) {
 
 export function LineJump({
   count,
+  lines,
   onDismiss,
   onJump,
 }: {
   count: number;
+  lines?: readonly string[] | undefined;
   onDismiss: () => void;
-  onJump: (line?: number) => void;
+  onJump: (line?: number, character?: number) => void;
 }) {
   const gt = useGT();
   const label = gt`Go to line`;
@@ -234,10 +237,10 @@ export function LineJump({
         nativeInput
         autoFocus
         size="sm"
-        inputMode="numeric"
+        inputMode={lines ? "text" : "numeric"}
         type="text"
         aria-label={label}
-        placeholder={`${label} · 1–${count}`}
+        placeholder={lines ? gt`Line:column · 1–${{ count }}` : `${label} · 1–${count}`}
         onBlur={onDismiss}
         onChange={(event) => event.currentTarget.removeAttribute("aria-invalid")}
         onKeyDown={(event) => {
@@ -250,8 +253,8 @@ export function LineJump({
           }
           if (event.key !== "Enter") return;
           event.preventDefault();
-          const text = event.currentTarget.value.trim();
-          if (/^\d+$/.test(text) && Number(text) > 0 && Number(text) <= count) onJump(Number(text));
+          const target = parseLineJump(event.currentTarget.value, count, lines);
+          if (target) onJump(target.line, target.character);
           else event.currentTarget.setAttribute("aria-invalid", "true");
         }}
       />

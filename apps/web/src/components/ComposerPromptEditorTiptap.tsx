@@ -252,6 +252,8 @@ export interface ComposerPromptEditorProps {
     fromHistory?: boolean,
   ) => void;
   onVisibleSelectionChange?: () => void;
+  /** An automatic draft switch can restore the saved caret without reporting an edit. */
+  onRestoreDraftCursor?: (value: string, cursor: number) => void;
   onCommandKeyDown?: (key: string, event: KeyboardEvent, isTaskItem?: boolean) => boolean;
   onPageScrollKeyDown?: (key: TimelineScrollKey, repeat: boolean) => boolean;
   onPageScrollKeyUp?: (key: string) => void;
@@ -1293,6 +1295,7 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   const restoreFocusRef = useRef(false);
   const { onChange: onPromptChange, literalText = false } = props;
   const [selection, setSelection] = useState<{
+    draftKey: string | undefined;
     value: string;
     cursor: number;
     expandedCursor: number;
@@ -1304,11 +1307,12 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
     expandedCursor,
     ...rest
   ) => {
-    setSelection({ value, cursor, expandedCursor, literalText });
+    setSelection({ draftKey: props.draftKey, value, cursor, expandedCursor, literalText });
     onPromptChange(value, cursor, expandedCursor, ...rest);
   };
   const echoedSelection =
     selection?.value === props.value &&
+    selection.draftKey === props.draftKey &&
     selection.cursor === props.cursor &&
     selection.literalText === literalText
       ? selection
@@ -1501,6 +1505,7 @@ function ComposerPromptEditorTiptapInner(
     placeholderClassName,
     placeholderSuffix,
     onChange,
+    onRestoreDraftCursor,
     onVisibleSelectionChange,
     onCommandKeyDown,
     onPageScrollKeyDown,
@@ -1875,6 +1880,34 @@ function ComposerPromptEditorTiptapInner(
       editorProps: {
         attributes: editorAttributes,
         handleDOMEvents: {
+          blur: (view, event) => {
+            // An arrow key immediately followed by Quick Open can move the DOM caret before
+            // Chromium dispatches selectionchange. Focus is about to leave the document selection.
+            if (
+              view.composing ||
+              !isElementOfAnyWindow(event.relatedTarget) ||
+              !event.relatedTarget.closest("[data-command-palette]")
+            )
+              return false;
+            const selection = view.dom.ownerDocument.getSelection();
+            if (
+              !selection?.isCollapsed ||
+              !selection.focusNode ||
+              !view.dom.contains(selection.focusNode)
+            )
+              return false;
+            const pos = view.posAtDOM(selection.focusNode, selection.focusOffset);
+            const { doc, selection: current } = view.state;
+            if (
+              pos !== current.head &&
+              pos >= 0 &&
+              pos <= doc.content.size &&
+              doc.resolve(pos).parent.inlineContent
+            ) {
+              view.dispatch(view.state.tr.setSelection(TextSelection.create(doc, pos)));
+            }
+            return false;
+          },
           click: (view, event) => {
             if (event.button !== 0 || !isElementOfAnyWindow(event.target)) return false;
             const link = event.target.closest<HTMLAnchorElement>(
@@ -2426,23 +2459,11 @@ function ComposerPromptEditorTiptapInner(
     ) {
       return;
     }
-    const normalizedExpandedCursor = initialSelection
+    let normalizedExpandedCursor = initialSelection
       ? initialExpandedCursor
       : expandEditorCursor(value, cursor);
-    snapshotRef.current = {
-      value,
-      cursor,
-      expandedCursor: normalizedExpandedCursor,
-      contextIds: collectInlineContextIds(value),
-    };
-    selectionRangeRef.current = {
-      start: normalizedExpandedCursor,
-      end: normalizedExpandedCursor,
-    };
-    setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
     const isFocused = rootElement.ownerDocument.activeElement === rootElement;
-    if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
 
     const restoreSavedDraftState = (localSetAside: { key: string; state: EditorState } | null) => {
       if (isPersistentDraftKey(draftKey)) {
@@ -2459,7 +2480,10 @@ function ComposerPromptEditorTiptapInner(
         localSetAside?.key === draftKey &&
         serializeEditorDoc(localSetAside.state.doc).value === value
       ) {
-        return localSetAside.state.reconfigure({ plugins: editor.state.plugins });
+        return {
+          state: localSetAside.state.reconfigure({ plugins: editor.state.plugins }),
+          scrollTop: 0,
+        };
       }
       return null;
     };
@@ -2477,8 +2501,8 @@ function ComposerPromptEditorTiptapInner(
       !draftChanged && citationRequestRef.current?.value === value
         ? citationRequestRef.current
         : null;
+    const localSetAside = draftChanged ? draftSetAsideRef.current : null;
     if (draftChanged) {
-      const localSetAside = draftSetAsideRef.current;
       draftSetAsideRef.current = null;
       citationRequestRef.current = null;
       const keepsLocalSetAside =
@@ -2490,32 +2514,22 @@ function ComposerPromptEditorTiptapInner(
         isPersistentDraftKey(previousDraftKey) || keepsLocalSetAside ? "state" : "none",
       );
       if (isPersistentDraftKey(previousDraftKey)) {
-        saveComposerDraftEditorState(previousDraftKey, outgoingState, editorMode);
+        saveComposerDraftEditorState(
+          previousDraftKey,
+          outgoingState,
+          editorMode,
+          previousSnapshot.value ? rootElement.scrollTop : 0,
+        );
       } else if (keepsLocalSetAside) {
         draftSetAsideRef.current = { key: previousDraftKey, state: outgoingState };
       }
-      const restoredState = restoreSavedDraftState(localSetAside);
-      if (restoredState) {
-        applyRestoredHistoryState(restoredState);
-      } else {
-        editor.view.updateState(
-          EditorState.create({
-            doc: editor.schema.nodeFromJSON(
-              buildDocJson(value, skillLabelFor, {
-                styling: richText,
-                literalText,
-                isKnownModel,
-              }),
-            ),
-            plugins: editor.state.plugins,
-          }),
-        );
-      }
-    } else if (initialSelection) {
-      const restoredState = restoreSavedDraftState(null);
-      if (restoredState) {
-        applyRestoredHistoryState(restoredState);
-      } else if (value.length > 0) {
+    }
+    let nextCursor = cursor;
+    const restored = initialSelection ? restoreSavedDraftState(localSetAside) : null;
+    if (initialSelection) {
+      if (restored) {
+        applyRestoredHistoryState(restored.state);
+      } else if (draftChanged || value.length > 0) {
         // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
         editor.view.updateState(
           EditorState.create({
@@ -2530,6 +2544,22 @@ function ComposerPromptEditorTiptapInner(
           }),
         );
       }
+      if (
+        onRestoreDraftCursor &&
+        isPersistentDraftKey(draftKey) &&
+        value.length > 0 &&
+        (restored || draftChanged)
+      ) {
+        // Only a matching draft can supply a caret. A fresh draft starts after its text.
+        normalizedExpandedCursor = value.length;
+        if (restored) {
+          const { doc, selection } = editor.state;
+          const map = serializeEditorDoc(doc);
+          normalizedExpandedCursor = flatToMarkdown(map, pmToFlat(map, selection.head));
+        }
+        nextCursor = collapseExpandedComposerCursor(value, normalizedExpandedCursor, literalText);
+        onRestoreDraftCursor(value, nextCursor);
+      }
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value, draftKey);
       editor.commands.setContent(
@@ -2539,16 +2569,42 @@ function ComposerPromptEditorTiptapInner(
         },
       );
     }
-    selectMarkdownOffset(editor, value, normalizedExpandedCursor);
-    const map = serializeEditorDoc(editor.state.doc);
-    if (isFocused) scrollTiptapCaretIntoView(editor);
-    // A redraw later in this commit drops the editor's scroll offset, so reveal on the next frame.
-    else if (initialSelection) {
-      rootElement.ownerDocument.defaultView?.requestAnimationFrame(() => {
-        if (!editor.isDestroyed) revealCaretInEditor(editor);
-      });
+    snapshotRef.current = {
+      value,
+      cursor: nextCursor,
+      expandedCursor: normalizedExpandedCursor,
+      contextIds: collectInlineContextIds(value),
+    };
+    selectionRangeRef.current = {
+      start: normalizedExpandedCursor,
+      end: normalizedExpandedCursor,
+    };
+    setIsEmpty(value.length === 0);
+    if (
+      (isFocused || initialSelection || previousSnapshot.value !== value) &&
+      !atEmptyCaret(editor, value)
+    ) {
+      selectMarkdownOffset(editor, value, normalizedExpandedCursor);
+      if (isFocused) scrollTiptapCaretIntoView(editor);
+      // The composer resizes after the draft swap. Restore its viewport only while that caret is current.
+      const scrollTop = restored?.scrollTop ?? 0;
+      if (initialSelection && (!isFocused || scrollTop > 0)) {
+        const { doc, selection } = editor.state;
+        rootElement.ownerDocument.defaultView?.requestAnimationFrame(() => {
+          if (
+            editor.isDestroyed ||
+            appliedDraftKeyRef.current !== draftKey ||
+            editor.state.doc !== doc ||
+            !editor.state.selection.eq(selection)
+          )
+            return;
+          if (scrollTop > 0) rootElement.scrollTop = scrollTop;
+          if (scrollTop > 0 || !editor.view.hasFocus()) revealCaretInEditor(editor);
+        });
+      }
     }
     if (pendingCitation) {
+      const map = serializeEditorDoc(editor.state.doc);
       citationRequestRef.current = null;
       const target = map.runs.find(
         (run) =>
@@ -2580,6 +2636,7 @@ function ComposerPromptEditorTiptapInner(
     editorMode,
     expandEditorCursor,
     initialExpandedCursor,
+    onRestoreDraftCursor,
     literalText,
     richText,
     skillLabelFor,
@@ -2610,7 +2667,12 @@ function ComposerPromptEditorTiptapInner(
       isPersistentDraftKey(outgoingKey) ? "state" : "none",
     );
     if (isPersistentDraftKey(outgoingKey)) {
-      saveComposerDraftEditorState(outgoingKey, outgoingState, editorMode);
+      saveComposerDraftEditorState(
+        outgoingKey,
+        outgoingState,
+        editorMode,
+        snapshotRef.current.value ? current.view.dom.scrollTop : 0,
+      );
     }
   });
 
@@ -2662,6 +2724,7 @@ function ComposerPromptEditorTiptapInner(
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
     if (snapshotRef.current.value !== latestValueRef.current) return;
+    if (atEmptyCaret(editor, snapshotRef.current.value)) return;
     const boundedCursor = clampCollapsedComposerCursor(
       snapshotRef.current.value,
       nextCursor,
@@ -2945,6 +3008,20 @@ function indentListItems(node: JSONContent, indent: string): JSONContent {
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */
+// A fresh empty paragraph already has its only possible caret. Selecting and revealing it again
+// would dispatch two transactions and force a layout on each thread switch.
+function atEmptyCaret(editor: TiptapEditor, source: string) {
+  if (source !== "") return false;
+  const { doc, selection, storedMarks } = editor.state;
+  return (
+    doc.content.size === 2 &&
+    doc.firstChild?.type.name === "paragraph" &&
+    selection.empty &&
+    selection.from === 1 &&
+    !storedMarks?.length
+  );
+}
+
 function selectMarkdownOffset(editor: TiptapEditor, source: string, offset: number): void {
   for (let pass = 0; pass < 2; pass += 1) {
     const map = serializeEditorDoc(editor.state.doc);
@@ -2953,6 +3030,7 @@ function selectMarkdownOffset(editor: TiptapEditor, source: string, offset: numb
       markdownToFlat(map, serializedMarkdownOffset(source, map.value, offset)),
     );
     const { selection } = editor.state;
+    // The first transaction lets Markdown reveal formatting at a restored caret.
     if (pass > 0 && selection.empty && selection.from === pos) return;
     editor.commands.setTextSelection(pos);
   }

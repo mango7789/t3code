@@ -18,6 +18,7 @@ import { AppRoot } from "~/AppRoot";
 // The route loads ChatView lazily, and its first transform (React Compiler over ~4k lines)
 // takes 6-11s; importing it here keeps that out of the test's timeout.
 import "~/components/ChatView";
+import { openCommandPalette } from "~/commandPaletteBus";
 import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { useRightPanelStore } from "~/rightPanelStore";
@@ -363,6 +364,44 @@ it.each(["new", "existing"] as const)(
     launch.release();
   },
 );
+
+it("returns to the middle of a single-line draft after searching commands on a narrow screen", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(440, 860);
+  const thread = threadWithHistory("narrow-palette-draft", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  await userEvent.click(editor);
+  await expect.element(editor).toHaveFocus();
+  await insertText("甲乙");
+  await userEvent.keyboard("{ArrowLeft}");
+  openCommandPalette();
+  await expect.element(page.getByTestId("command-palette").getByRole("combobox")).toHaveFocus();
+  await userEvent.keyboard("theme");
+  // A hidden contenteditable cannot reliably restore its DOM selection.
+  expect(editor.element().closest("[data-chat-composer-mobile-collapsed]")).toHaveAttribute(
+    "data-chat-composer-mobile-collapsed",
+    "false",
+  );
+  await userEvent.keyboard("{Escape}");
+  await insertText("中");
+  await expect.element(editor).toHaveTextContent("甲中乙");
+  (editor.element() as HTMLElement).blur();
+  await expect.element(page.getByRole("button", { name: "Expand composer" })).toBeVisible();
+});
 
 it("a file picked after the phone composer collapses still attaches", async () => {
   const thread = threadWithHistory("thread-40993", 1);

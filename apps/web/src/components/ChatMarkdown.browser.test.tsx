@@ -750,6 +750,28 @@ describe("ChatMarkdown details", () => {
 });
 
 describe("ChatMarkdown streaming", () => {
+  it("keeps the selection in a finished table row when more rows arrive", async () => {
+    setup();
+    const reply = (tail: string, isStreaming = true) => (
+      <ChatMarkdown
+        cwd={undefined}
+        streamingId="growing-table"
+        text={`| Name | Value |\n| :--- | ---: |\n| Alpha | 1 |\n${tail}`}
+        isStreaming={isStreaming}
+      />
+    );
+    await using screen = await render(reply("| Beta |"));
+    const selection = document.getSelection()!;
+    const cell = screen.container.querySelector("td")!;
+    selection.selectAllChildren(cell);
+    await screen.rerender(reply("| Beta | 2 |\n| Gamma | 3 |"));
+    expect(selection.toString()).toBe("Alpha");
+    await screen.rerender(reply("| Beta | 2 |\n| Gamma | 3 |\n\nDone", false));
+    expect(selection.toString()).toBe("Alpha");
+    expect(screen.container.querySelectorAll("tbody tr")).toHaveLength(3);
+    selection.removeAllRanges();
+  });
+
   it("runs only a complete single-line shell block after a click", async () => {
     setup();
     const onRunShellCommand = vi.fn();

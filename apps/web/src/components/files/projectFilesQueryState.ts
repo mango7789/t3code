@@ -228,7 +228,7 @@ export function useProjectEntriesQuery(
 export function useProjectFilePickerQuery(
   environmentId: EnvironmentId,
   cwd: string,
-  query: string,
+  query: string | null,
   limit: number,
   options?: { readonly imageOnly?: boolean },
   providedResolve?: MessageResolver,

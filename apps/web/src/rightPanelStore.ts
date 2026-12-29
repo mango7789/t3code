@@ -89,6 +89,8 @@ export type RightPanelSurface =
       kind: "file";
       relativePath: string;
       revealLine: number | null;
+      /** One-based source column, only for a request that moves the caret. */
+      revealColumn?: number;
       revealRequestId: number;
       tabMode?: "preview";
       openedFrom?: string;
@@ -244,7 +246,7 @@ interface RightPanelStoreState {
   openFile: (
     ref: ScopedThreadRef,
     relativePath: string,
-    line?: number,
+    position?: number | { readonly line: number; readonly column: number },
     tabMode?: FileTabMode,
     sshPreview?: string | DesktopSshDirectory,
   ) => void;
@@ -501,8 +503,11 @@ export function pullRequestSurface(target: {
 /** A pending link belongs to the click that made it, not to a reload or a reopen. */
 const withoutReveal = (surface: RightPanelSurface): RightPanelSurface => {
   // Remote file contents and listings must not enter local storage or the recently closed list.
-  if (surface.kind === "file" && (surface.sshText !== undefined || surface.sshDirectory)) {
-    const { sshText: _text, sshDirectory: _directory, ...rest } = surface;
+  if (
+    surface.kind === "file" &&
+    (surface.revealColumn !== undefined || surface.sshText !== undefined || surface.sshDirectory)
+  ) {
+    const { sshText: _text, sshDirectory: _directory, revealColumn: _column, ...rest } = surface;
     return rest;
   }
   if (surface.kind !== "pull-request" || surface.revealUrl === undefined) return surface;
@@ -816,7 +821,8 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         surface.revealRequestId >= 0
                           ? surface.revealRequestId
                           : 0;
-                      const { tabMode, ...rest } = surface;
+                      // Reloading a saved tab should restore the reader's position, not move the caret.
+                      const { tabMode, revealColumn: _revealColumn, ...rest } = surface;
                       return [
                         {
                           ...rest,
@@ -1249,7 +1255,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept", sshPreview) =>
+      openFile: (ref, requestedPath, position, tabMode = "kept", sshPreview) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -1264,10 +1270,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
             const surface = fileSurface(
               relativePath,
-              normalizeRevealLine(line),
+              normalizeRevealLine(typeof position === "object" ? position.line : position),
               ++lastFileRevealRequestId,
               preview ? "preview" : "kept",
             );
+            if (typeof position === "object" && surface.revealLine !== null) {
+              surface.revealColumn = normalizeRevealLine(position.column) ?? 1;
+            }
             if (typeof sshPreview === "string") surface.sshText = sshPreview;
             else if (sshPreview) surface.sshDirectory = sshPreview;
             const previewIndex = preview ? current.surfaces.findIndex(isPreviewFileSurface) : -1;

@@ -462,12 +462,21 @@ describe("source file focus", () => {
       const scroller = screen.container.querySelector<HTMLElement>(".file-preview-virtualizer")!;
       const editor = scroller.getBoundingClientRect();
       const overview = map()!.getBoundingClientRect();
-      // The map floats over the upper-right corner without reserving a column.
+      // Keep a full-width scroll target, but never cover the end of a source line.
       expect(editor.width).toBe(scroller.parentElement!.getBoundingClientRect().width);
+      expect(
+        scroller.querySelector("diffs-container")!.getBoundingClientRect().right,
+      ).toBeLessThanOrEqual(overview.left);
       expect(overview.right).toBeLessThanOrEqual(editor.right);
       expect(overview.width).toBeGreaterThanOrEqual(40);
       expect(overview.left).toBeGreaterThan(editor.left + editor.width / 2);
       expect(overview.bottom).toBeLessThan(editor.top + editor.height / 2);
+      const pane = scroller.parentElement!;
+      pane.style.maxWidth = "260px";
+      await vi.waitFor(() => expect(map()?.parentElement?.hidden).toBe(true));
+      expect(getComputedStyle(scroller).paddingRight).toBe("0px");
+      pane.style.maxWidth = "";
+      await vi.waitFor(() => expect(map()?.clientHeight).toBeGreaterThan(0));
       await userEvent.click(row(2)!);
       if (relativePath.startsWith("src/")) {
         await vi.waitFor(() => {
@@ -1385,7 +1394,8 @@ describe("live mirror reading anchor", () => {
       const inserted = Array.from({ length: 60 }, (_, i) => `const inserted${i} = foo();`);
       for (const place of ["middle", "end"] as const) {
         const prevTransform = thumb().style.transform;
-        scroll.scrollTop = place === "end" ? scroll.scrollHeight : 2971;
+        // The number of wrapped rows depends on the available width beside the minimap.
+        scroll.scrollTop = place === "end" ? scroll.scrollHeight : scroll.scrollHeight / 3;
         await vi.waitFor(() => {
           expect(anchorIndex()).toBeGreaterThanOrEqual(place === "end" ? 1100 : 80);
           expect(thumb().style.transform).not.toBe(prevTransform);

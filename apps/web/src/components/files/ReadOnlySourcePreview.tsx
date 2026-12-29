@@ -1,10 +1,9 @@
-import { WordHighlights } from "./useFileLineReveal";
+import { type FilePostRender, WordHighlights } from "./useFileLineReveal";
 import { includeLanguage } from "./sourceDecorations";
 import { ReadingCaret } from "./ReadingCaret";
-import { SourceTools } from "./SourceTools";
+import { SOURCE_PANE_CLASS, SourceTools } from "./SourceTools";
 import { useFileFolding } from "./fileFolding";
 import type { CodeViewItem, File as FileInstance, FileDiff, PostRenderPhase } from "@pierre/diffs";
-import type { FileOptions } from "@pierre/diffs/react";
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
@@ -61,7 +60,7 @@ export default function ReadOnlySourcePreview(props: {
   readonly text: string;
   readonly mirror?: boolean;
   readonly cacheKey?: string;
-  readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
+  readonly onPostRender?: FilePostRender | undefined;
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
   readonly wordWrap?: boolean;
   readonly pointerEventsOnScroll?: boolean;
@@ -150,7 +149,7 @@ export default function ReadOnlySourcePreview(props: {
     else words.update(node.shadowRoot, selection.selectedWord(), true);
     if ("file" in instance) {
       if (phase !== "unmount") renderFolds(node, instance);
-      return onPostRender?.(node, instance, phase);
+      return onPostRender?.(node, instance, phase, folding);
     }
   };
   const items: CodeViewItem<unknown>[] = [
@@ -202,7 +201,7 @@ export default function ReadOnlySourcePreview(props: {
       <div
         // Not keyed on the text: a file that grows or finishes downloading keeps its scroll position.
         key={`${props.name}:${resolvedTheme}`}
-        className="relative flex min-h-0 min-w-0 flex-1"
+        className={SOURCE_PANE_CLASS}
       >
         <StyledDiffCodeView<unknown>
           // Mounts after the diff worker pool is ready, which can be after this component commits.

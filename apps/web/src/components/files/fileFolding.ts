@@ -62,6 +62,7 @@ export class FileFolding {
     this.highlight();
   }
   scrollTo?: (line: number, container: HTMLElement) => void;
+  onJump: (() => void) | undefined;
   linePosition?: (line: number) => { top: number; height: number } | undefined;
   target: number | null = null;
   decorations = new SourceDecorations();
@@ -122,6 +123,7 @@ export class FileFolding {
     if (draftLine && this.hidden.has(draftLine)) instance.revealLine(draftLine);
     this.linePosition = (line) => instance.getLinePosition(line);
     this.scrollTo = (line, container) => {
+      this.onJump?.();
       this.target = line;
       instance.scrollToLine(line, "center", (result) => {
         if (result !== "settled" || this.target !== line || !container.isConnected) return;

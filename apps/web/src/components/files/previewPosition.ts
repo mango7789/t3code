@@ -1,3 +1,4 @@
+import type { Editor } from "@pierre/diffs/edit";
 import { createContext } from "react";
 
 /** Names the open workspace file per environment and thread, so viewers outlive remounts. */
@@ -22,4 +23,43 @@ export function createPositionMemory<T>(limit = 100) {
       if (positions.size > limit && !oldest.done) positions.delete(oldest.value);
     },
   };
+}
+
+const fileCarets = createPositionMemory<{
+  requestId: number;
+  point: { line: number; character: number };
+  scrollLeft: number;
+}>();
+
+export function rememberFileCaret<L>(
+  key: string | null,
+  requestId: number,
+  editor: Editor<"file", L, undefined>,
+) {
+  if (key === null) return;
+  const { selections, view } = editor.getViewState();
+  const primary = selections?.at(-1);
+  if (!primary) return;
+  // Keep only the active end. Restoring a range could make the next keystroke replace text.
+  fileCarets.set(key, {
+    requestId,
+    point: primary.direction === -1 ? primary.start : primary.end,
+    scrollLeft: view?.scrollLeft ?? 0,
+  });
+}
+
+export function restoreFileCaret<L>(
+  key: string | null,
+  requestId: number,
+  editor: Editor<"file", L, undefined>,
+) {
+  const saved = fileCarets.get(key);
+  if (!saved || saved.requestId !== requestId) return;
+  const point = editor.getEditState()?.document.normalizePosition(saved.point);
+  if (!point) return;
+  // Vertical scroll belongs to the file virtualizer. Restoring a tab should not take focus.
+  editor.setViewState({
+    selections: [{ start: point, end: point, direction: 0 }],
+    view: { scrollLeft: saved.scrollLeft },
+  });
 }

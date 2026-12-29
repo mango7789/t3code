@@ -2,6 +2,7 @@ import { T } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, type RefObject, useRef } from "react";
 
+import type { PendingInputSelection } from "./CommandPalette.logic";
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
 
@@ -19,11 +20,17 @@ function claimFocusInOpenDialog(input: HTMLInputElement, disabled: boolean, isMo
   }
 }
 
-export interface PendingInputSelection {
-  readonly value: string;
-  readonly start: number | null;
-  readonly end: number | null;
-  readonly direction: "forward" | "backward" | "none" | null;
+export function capturePaletteInput(
+  value: string,
+  source: EventTarget | null,
+): PendingInputSelection {
+  const input = source instanceof HTMLInputElement ? source : null;
+  return {
+    value,
+    start: input?.selectionStart ?? value.length,
+    end: input?.selectionEnd ?? value.length,
+    direction: input?.selectionDirection ?? null,
+  };
 }
 
 function restorePendingSelection(

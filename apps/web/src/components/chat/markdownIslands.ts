@@ -18,6 +18,14 @@ const VOID_ELEMENTS = new Set(
   "area base br col embed hr img input link meta source track wbr".split(" "),
 );
 
+// Match hast-util-to-jsx-runtime: source indentation between rows and cells is not table content.
+const TABLE_PARENTS = new Set(["table", "thead", "tbody", "tfoot", "tr"]);
+function contentChildren(node: Element) {
+  return TABLE_PARENTS.has(node.tagName)
+    ? node.children.filter((child) => child.type !== "text" || /[^\t\n\f\r ]/.test(child.value))
+    : node.children;
+}
+
 const jsxOptions = (components: Partial<Components>) =>
   ({
     Fragment,
@@ -54,7 +62,7 @@ function innerHtml(node: Element, options: MarkdownIslandOptions): string {
   const cached = innerHtmlCache.get(node);
   if (cached?.variant === options.variant) return cached.html;
   let html = "";
-  for (const child of node.children) {
+  for (const child of contentChildren(node)) {
     html += serialize(transformStatic(child, options.staticElement));
   }
   innerHtmlCache.set(node, { variant: options.variant, html });
@@ -118,12 +126,13 @@ function serialize(node: ElementContent, inSvg = false): string {
   }
   html += ">";
   if (VOID_ELEMENTS.has(node.tagName)) return html;
-  for (const child of node.children) html += serialize(child, svg);
+  for (const child of contentChildren(node)) html += serialize(child, svg);
   return `${html}</${node.tagName}>`;
 }
 
 /** React props for an element, converted as hast-util-to-jsx-runtime converts them. */
 function shallowProps(node: Element, components: Partial<Components>): Record<string, unknown> {
+  if (Object.keys(node.properties).length === 0) return {};
   const element = toJsxRuntime(
     { ...node, children: [] },
     { ...jsxOptions(components), components: {}, passNode: false },
@@ -146,7 +155,12 @@ function renderContent(
 ): ReactNode {
   if (node.type === "text") return node.value;
   if (node.type !== "element") return null;
-  if (plan.islands.has(node)) {
+  // Keep the table's scroll and copy controls mounted without mounting a component per plain cell.
+  const table =
+    node.tagName === "table" && typeof options.components.table === "function"
+      ? options.components.table
+      : undefined;
+  if (plan.islands.has(node) && !table) {
     return createElement(
       ReactFragment,
       { key },
@@ -156,16 +170,13 @@ function renderContent(
   const element = options.staticElement(node);
   const props: Record<string, unknown> = { ...shallowProps(element, options.components), key };
   if (plan.ancestors.has(node)) {
-    return createElement(
-      element.tagName,
-      props,
-      ...element.children.map((child, index) => renderContent(child, index, options, plan)),
+    props.children = contentChildren(element).map((child, index) =>
+      renderContent(child, index, options, plan),
     );
-  }
-  if (element.children.length > 0 && !VOID_ELEMENTS.has(element.tagName)) {
+  } else if (element.children.length > 0 && !VOID_ELEMENTS.has(element.tagName)) {
     props.dangerouslySetInnerHTML = { __html: innerHtml(node, options) };
   }
-  return createElement(element.tagName, props);
+  return createElement(table ?? element.tagName, props);
 }
 
 /**
@@ -185,9 +196,10 @@ export function renderHastWithIslands(tree: Root, options: MarkdownIslandOptions
       if (island) {
         plan.islands.add(child);
         below = true;
-        continue;
+        if (child.tagName !== "table") continue;
       }
-      if (visit(child)) {
+      // Keep row identity as a table streams. Replacing a whole tbody drops selections in earlier rows.
+      if (visit(child) || (TABLE_PARENTS.has(child.tagName) && child.tagName !== "tr")) {
         plan.ancestors.add(child);
         below = true;
       }

@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { createStore, useStore } from "zustand";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
@@ -230,6 +231,7 @@ import {
   type CommandPaletteReturnContext,
   type CommandPaletteSubmenuItem,
   type CommandPaletteView,
+  type PendingInputSelection,
   filterCommandPaletteGroups,
   buildNestedSearchItems,
   filterPinnedBrowseEntries,
@@ -250,7 +252,7 @@ import {
   type SearchOverlayMode,
 } from "./CommandPalette.logic";
 import { resolveEnvironmentOptionLabel } from "./BranchToolbar.logic";
-import { CommandPaletteContent, type PendingInputSelection } from "./CommandPaletteContent";
+import { capturePaletteInput, CommandPaletteContent } from "./CommandPaletteContent";
 import {
   selectCommandPaletteClientSettings,
   useEnvironmentLookups,
@@ -339,6 +341,7 @@ function openIntentView(
         addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
         groups: [{ value: "themes", label: resolve(msg("Change theme")), items: [] }],
       };
+    case "quick-access":
     case "search":
     case "change-workspace-folder":
     case undefined:
@@ -366,6 +369,10 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   return (
     <ComposerHandleContext value={composerHandleRef}>
       <ThreadContextDragGhost />
+      {/* Workspace sheets sit behind the palette. Nesting them in its dialog gives them Escape. */}
+      <div className="contents" inert={state.open}>
+        {children}
+      </div>
       <CommandDialog
         open={state.open}
         onOpenChange={(open, eventDetails) => {
@@ -382,17 +389,18 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           setOpen(open);
         }}
       >
-        <div className="contents" inert={state.open}>
-          {children}
-        </div>
-        <CommandPaletteDialog
-          mode={state.mode}
-          session={state.session}
-          openIntent={state.openIntent}
-          setOpen={setOpen}
-          openChildSearch={openChildSearch}
-          initialContext={state.restoredSearch}
-        />
+        {/* Waiting even one frame to unmount can send the next keystroke to the closing input. */}
+        {state.open ? (
+          <CommandPaletteDialog
+            mode={state.mode}
+            hasParentSearch={state.parentSearch !== undefined}
+            session={state.session}
+            openIntent={state.openIntent}
+            setOpen={setOpen}
+            openChildSearch={openChildSearch}
+            initialContext={state.restoredSearch}
+          />
+        ) : null}
       </CommandDialog>
     </ComposerHandleContext>
   );
@@ -404,6 +412,7 @@ function CommandPalettePopupMountMarker() {
 }
 
 function CommandPaletteDialog(props: {
+  readonly hasParentSearch: boolean;
   readonly mode: SearchOverlayMode;
   readonly session: number;
   readonly openIntent: CommandPaletteOpenIntent | null;
@@ -419,6 +428,7 @@ function CommandPaletteDialog(props: {
 
   return (
     <CommandDialogPopup
+      instant
       aria-label={
         props.mode === "files"
           ? gt`File picker`
@@ -434,10 +444,27 @@ function CommandPaletteDialog(props: {
         if (restoreWorkspaceFocusFromPalette()) return false;
         const returnFocus = getCommandPaletteReturnFocus();
         if (returnFocus === false) return false;
+        // The editor's shadow host cannot restore the caret itself. Use the same handoff as F6.
+        if (returnFocus !== true && returnFocus.matches("diffs-container")) {
+          const target = returnFocus
+            .closest("[data-file-view]")
+            ?.querySelector<HTMLElement>("[data-file-content-focus]");
+          if (target) return target;
+        }
         const composer = composerHandleRef?.current;
         // Behind the Settings modal the composer is inert and cannot take focus.
         if (!composer || document.querySelector("[data-app-modal]")) return returnFocus;
-        composer.focusAtEnd();
+        // The popup unmounts before React removes inert from the workspace. Let that commit
+        // finish, respecting any command that moved focus or navigated in the meantime.
+        queueMicrotask(() => {
+          if (
+            composerHandleRef.current === composer &&
+            document.activeElement === document.body &&
+            !useCommandPaletteStore.getState().open &&
+            getCommandPaletteReturnFocus() !== false
+          )
+            composer.focus();
+        });
         return false;
       }}
       onBackdropPointerDown={() => {
@@ -446,7 +473,15 @@ function CommandPaletteDialog(props: {
     >
       <CommandPalettePopupMountMarker />
       {props.mode === "files" ? (
-        <ProjectFilePicker setOpen={props.setOpen} />
+        <ProjectFilePicker
+          setOpen={props.setOpen}
+          escapeLabel={
+            props.hasParentSearch
+              ? gt({ context: "button, leaves the file picker" })`Back`
+              : undefined
+          }
+          initialInput={props.openIntent?.kind === "quick-access" ? props.openIntent.input : null}
+        />
       ) : props.mode === "content" ? (
         <ProjectContentSearchDialog onOpenChange={props.setOpen} />
       ) : (
@@ -482,10 +517,12 @@ function OpenCommandPaletteDialog(props: {
   const [workspaceFolder] = useState(() =>
     props.openIntent?.kind === "change-workspace-folder" ? props.openIntent.target : null,
   );
-  // Keyed by palette session: the intent and restored search only seed this
-  // mount, and closing must not change what the closing palette shows.
+  // The intent and restored search only seed the current palette session.
   const [initialSearch] = useState(() => {
     if (props.initialContext) return props.initialContext;
+    if (props.openIntent?.kind === "quick-access") {
+      return { query: props.openIntent.input.value, linkedThreadSearch: null };
+    }
     if (props.openIntent?.kind === "search") {
       return { query: props.openIntent.query, linkedThreadSearch: props.openIntent };
     }
@@ -519,13 +556,16 @@ function OpenCommandPaletteDialog(props: {
   const deferredQuery = useDeferredValue(query);
   const pendingEnter = useRef<HTMLInputElement | null>(null);
   const isActionsOnly = deferredQuery.startsWith(">");
-  const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  const [highlight] = useState(() => createStore<string | null>(() => null));
+  const setHighlightedItemValue = highlight.setState;
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // A pushed view drops the typed highlight until the user moves it again.
   const highlightClearedRef = useRef(viewStack.length > 0);
   // Entering or leaving browse mode remounts the input; carry the caret across it.
-  const remountSelectionRef = useRef<PendingInputSelection | null>(null);
+  const remountSelectionRef = useRef<PendingInputSelection | null>(
+    props.openIntent?.kind === "quick-access" ? props.openIntent.input : null,
+  );
   function clearTypedHighlight(): void {
     highlightClearedRef.current = true;
     setHighlightedItemValue(null);
@@ -658,12 +698,8 @@ function OpenCommandPaletteDialog(props: {
   });
   const currentView = viewStack.at(-1)?.view ?? null;
   const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
-  const [previousThreadSearchQuery, setPreviousThreadSearchQuery] = useState(threadSearchQuery);
-  if (previousThreadSearchQuery !== threadSearchQuery) {
-    setPreviousThreadSearchQuery(threadSearchQuery);
-    if (interactedSearchQuery !== null) {
-      setInteractedSearchQuery(null);
-    }
+  if (interactedSearchQuery !== null && interactedSearchQuery !== threadSearchQuery) {
+    setInteractedSearchQuery(null);
   }
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
@@ -1225,6 +1261,13 @@ function OpenCommandPaletteDialog(props: {
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     pendingEnter.current = null;
+    if (props.openIntent?.kind === "quick-access" && !currentView && !nextQuery.startsWith(">")) {
+      dispatchCommandPalette({
+        _tag: "SwitchQuickAccess",
+        input: capturePaletteInput(nextQuery, source),
+      });
+      return;
+    }
     browseNavigation.invalidate();
     clearTypedHighlight();
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
@@ -1239,12 +1282,7 @@ function OpenCommandPaletteDialog(props: {
       (canBrowsePaths && isFilesystemBrowseQuery(resolvedQuery, browseEnvironmentPlatform)) !==
         isBrowsing
     ) {
-      remountSelectionRef.current = {
-        value: resolvedQuery,
-        start: source.selectionStart,
-        end: source.selectionEnd,
-        direction: source.selectionDirection,
-      };
+      remountSelectionRef.current = capturePaletteInput(resolvedQuery, source);
     }
     setQuery(resolvedQuery);
     if (nextQuery === "" && currentView?.initialQuery) {
@@ -3091,7 +3129,11 @@ function OpenCommandPaletteDialog(props: {
         : (remoteProjectInputPlaceholder(addProjectCloneFlow, messages) ??
           getCommandPaletteInputPlaceholder(paletteMode, messages));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
-  const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
+  // Keyboard navigation only changes the surrounding palette when the footer action changes.
+  const hasHighlightedBrowseItem = useStore(
+    highlight,
+    (value) => value?.startsWith("browse:") ?? false,
+  );
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
     AuthSourceControlWriteScope,
@@ -3130,7 +3172,10 @@ function OpenCommandPaletteDialog(props: {
           ? gt`Create & Add`
           : gt`Add`;
   const addShortcutLabel = hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter";
-  const hasHighlightedNewProjectItem = newProjectFlow !== null && highlightedItemValue !== null;
+  const highlightedNewProjectItem = useStore(highlight, (value) =>
+    newProjectFlow !== null ? value : null,
+  );
+  const hasHighlightedNewProjectItem = highlightedNewProjectItem !== null;
   const createShortcutLabel = hasHighlightedNewProjectItem
     ? `${submitModifierLabel} Enter`
     : "Enter";
@@ -3188,6 +3233,7 @@ function OpenCommandPaletteDialog(props: {
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
     pendingEnter.current = null;
+    const highlightedItemValue = highlight.getState();
     if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
       // Confirming an IME candidate must not submit a path or select a row.
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
@@ -3636,9 +3682,9 @@ function OpenCommandPaletteDialog(props: {
 
   const footerActionLabel =
     newProjectFlow !== null
-      ? highlightedItemValue === null
+      ? highlightedNewProjectItem === null
         ? gt`Create`
-        : highlightedItemValue === newProjectPublishToggleValue
+        : highlightedNewProjectItem === newProjectPublishToggleValue
           ? gt`Toggle`
           : gt`Select`
       : addProjectCloneFlow?.step === "repository"
@@ -3767,7 +3813,7 @@ function OpenCommandPaletteDialog(props: {
         <CommandPaletteVirtualizedResults
           rows={resultRows.rows}
           listRef={resultListRef}
-          highlightedItemValue={highlightedItemValue}
+          highlight={highlight}
           isActionsOnly={isActionsOnly}
           keybindings={keybindings}
           onExecuteItem={executeItem}

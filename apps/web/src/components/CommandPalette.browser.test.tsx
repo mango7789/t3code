@@ -10,6 +10,7 @@ import { removeLocalStorageItem } from "../hooks/useLocalStorage";
 import { makeThreadFixture } from "../test-fixtures";
 import type { Project, Thread } from "../types";
 import { CommandPalette } from "./CommandPalette";
+import { RightPanelSheet } from "./RightPanelSheet";
 
 const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
@@ -74,6 +75,33 @@ function makeProject(title: string): Project {
 }
 
 describe("CommandPalette open intents", () => {
+  it("dismisses the palette before the workspace sheet underneath it", async () => {
+    setup();
+    const closeSheet = vi.fn();
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    // The first search opens a preview while its dialog is closing. Then search from the preview.
+    openCommandPalette();
+    await expect.element(page.getByRole("combobox")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await screen.rerender(
+      <CommandPalette>
+        <RightPanelSheet open onClose={closeSheet} animationDurationMs={0}>
+          <button type="button">Source preview</button>
+        </RightPanelSheet>
+      </CommandPalette>,
+    );
+    const preview = page.getByRole("button", { name: "Source preview" });
+    (preview.element() as HTMLButtonElement).focus();
+    await expect.element(preview).toHaveFocus();
+    openCommandPalette();
+    await expect.element(page.getByRole("combobox")).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(closeSheet).not.toHaveBeenCalled();
+    await expect.element(preview).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(closeSheet).toHaveBeenCalledTimes(1);
+  });
+
   it("opens a searched project's latest listed thread, not a newer subagent, delegated task, or parked thread", async () => {
     const environmentId = EnvironmentId.make("local");
     const projectId = ProjectId.make("acme");

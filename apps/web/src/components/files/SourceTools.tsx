@@ -135,6 +135,11 @@ function paintMap(
   return targets;
 }
 
+// The map and the editor share a gutter. Keep the scroller itself full width so
+// its scrollbar stays at the edge and a hidden map gives all the space back.
+export const SOURCE_PANE_CLASS =
+  "relative flex min-h-0 min-w-0 flex-1 [--source-map-width:clamp(40px,10%,88px)] [--source-map-gutter:calc(var(--source-map-width)+--spacing(3))] [&:has(>[data-source-map]:not([hidden]))>.file-preview-virtualizer]:pr-(--source-map-gutter)";
+
 export function SourceTools({
   fileName,
   changes,
@@ -150,7 +155,7 @@ export function SourceTools({
   container: HTMLElement | null;
   folding: FileFolding;
   mirror?: boolean | undefined;
-  focusEditor?: (line?: number) => void;
+  focusEditor?: (line?: number, character?: number) => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const thumb = useRef<HTMLDivElement>(null);
@@ -212,7 +217,7 @@ export function SourceTools({
     };
     const update = () => {
       frame = 0;
-      const { scrollHeight, clientHeight, scrollTop } = container;
+      const { scrollHeight, clientHeight, clientWidth, scrollTop } = container;
       syncPending();
       const track = scrollTop > 0 || pending !== undefined;
       const top = track ? container.getBoundingClientRect().top : 0;
@@ -273,7 +278,10 @@ export function SourceTools({
         setScope(active);
       }
       const shown =
-        clientHeight > 0 && scrollHeight > clientHeight * 1.35 && folding.source.lines.length > 1;
+        clientWidth >= 300 &&
+        clientHeight > 0 &&
+        scrollHeight > clientHeight * 1.35 &&
+        folding.source.lines.length > 1;
       if (rail.hidden === shown) rail.hidden = !shown;
       if (!shown) return;
       const railHeight = rail.clientHeight;
@@ -354,11 +362,11 @@ export function SourceTools({
   }, [container, folding, changes, theme, mirror]);
 
   const recordJump = useContext(RecordLineJump);
-  const navigate = (line?: number) => {
-    if (line !== undefined) recordJump?.(line);
+  const navigate = (line?: number, character = 0) => {
+    if (line !== undefined) recordJump?.(line, undefined, character);
     setJump(null);
     if (line !== undefined && container) folding.scrollTo?.(line, container);
-    if (focusEditor) focusEditor(line);
+    if (focusEditor) focusEditor(line, character);
     else container?.focus({ preventScroll: true });
   };
   const move = (clientY: number, offset: number) => {
@@ -386,7 +394,7 @@ export function SourceTools({
       <div
         hidden
         data-source-map=""
-        className="peer group absolute top-1.5 right-2 z-20 h-[45%] max-h-[360px] w-[clamp(56px,14%,104px)] overflow-hidden rounded-md text-(--code-foreground) select-none hover:bg-code active:bg-code"
+        className="peer group absolute top-1.5 right-2 z-20 h-[45%] max-h-[360px] w-(--source-map-width) overflow-hidden rounded-md text-(--code-foreground) select-none hover:bg-code active:bg-code"
       >
         <canvas
           ref={canvas}
@@ -440,7 +448,7 @@ export function SourceTools({
           type="button"
           data-sticky-scope=""
           onClick={() => navigate(scope.start)}
-          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-28 pl-2.5 text-left font-mono text-foreground shadow-xs peer-[[hidden]]:pr-2"
+          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-(--source-map-gutter) pl-2.5 text-left font-mono text-foreground shadow-xs peer-[[hidden]]:pr-2"
         >
           <span
             className="shrink-0 text-right text-muted-foreground"
@@ -470,7 +478,14 @@ export function SourceTools({
           </span>
         </button>
       )}
-      {jump !== null && <LineJump count={jump} onDismiss={() => setJump(null)} onJump={navigate} />}
+      {jump !== null && (
+        <LineJump
+          count={jump}
+          lines={focusEditor ? folding.source.lines : undefined}
+          onDismiss={() => setJump(null)}
+          onJump={navigate}
+        />
+      )}
     </>
   );
 }

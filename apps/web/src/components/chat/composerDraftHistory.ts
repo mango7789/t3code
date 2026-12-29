@@ -127,19 +127,20 @@ export function saveComposerDraftEditorState(
   draftKey: string,
   state: EditorState,
   mode: ComposerEditorMode,
+  scrollTop: number,
 ): void {
   if (draftKey.length === 0) return;
   if (!hasComposerHistory(state)) {
     deleteEntry(draftKey);
-    return;
+    // A prefilled draft can have a caret worth restoring before its first edit.
+    if (state.doc.content.size <= 2 || state.selection.head === Selection.atEnd(state.doc).head)
+      return;
   }
   const entry: CachedComposerDraftEntry = draftHistoryByKey.get(draftKey) ?? {
-    editorState: null,
-    mode: null,
+    editor: null,
     retained: null,
   };
-  entry.editorState = state;
-  entry.mode = mode;
+  entry.editor = { state, mode, scrollTop };
   touchEntry(draftKey, entry);
   evictOverflowEntries();
 }
@@ -151,37 +152,34 @@ export function restoreComposerDraftEditorState(input: {
   serialize: (state: EditorState) => string;
   targetSchema: Schema;
   targetPlugins: readonly Plugin[];
-}): EditorState | null {
+}): { state: EditorState; scrollTop: number } | null {
   const entry = draftHistoryByKey.get(input.draftKey);
-  if (!entry?.editorState) {
+  if (!entry?.editor) {
     // No history to undo into, so deleted chips can no longer come back.
     entry?.retained?.clear();
     return null;
   }
 
-  const savedState = entry.editorState;
-  const matchesDraft =
-    entry.mode === input.mode && input.serialize(savedState) === input.expectedValue;
+  const { state: savedState, mode, scrollTop } = entry.editor;
+  const matchesDraft = mode === input.mode && input.serialize(savedState) === input.expectedValue;
   if (!matchesDraft) {
     // Drop the stale state and release old chip payloads in place while keeping the active slot attached.
-    entry.editorState = null;
-    entry.mode = null;
+    entry.editor = null;
     entry.retained?.clear();
     return null;
   }
 
   touchEntry(input.draftKey, entry);
   if (savedState.schema === input.targetSchema) {
-    return savedState.reconfigure({ plugins: input.targetPlugins });
+    return { state: savedState.reconfigure({ plugins: input.targetPlugins }), scrollTop };
   }
 
   const rehydrated = rehydrateEditorState(savedState, input.targetSchema, input.targetPlugins);
   if (!rehydrated) {
-    entry.editorState = null;
-    entry.mode = null;
+    entry.editor = null;
     entry.retained?.clear();
     return null;
   }
-  entry.editorState = rehydrated;
-  return rehydrated;
+  entry.editor.state = rehydrated;
+  return { state: rehydrated, scrollTop };
 }

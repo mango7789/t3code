@@ -753,8 +753,8 @@ describe("rightPanelStore", () => {
     ]);
   });
 
-  it("updates line reveal requests when reopening a file surface", () => {
-    useRightPanelStore.getState().openFile(refA, "src/index.ts", 42);
+  it("updates line requests without replaying a caret move when reopening a file surface", async () => {
+    useRightPanelStore.getState().openFile(refA, "src/index.ts", { line: 42, column: 13 });
     const requestId = () => {
       const surface = selectActiveRightPanelSurface(
         useRightPanelStore.getState().byThreadKey,
@@ -764,6 +764,12 @@ describe("rightPanelStore", () => {
       return surface.revealRequestId;
     };
     const first = requestId();
+    const active = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA);
+    expect(active()).toMatchObject({ revealLine: 42, revealColumn: 13 });
+    await reloadRightPanelStore();
+    expect(active()).not.toHaveProperty("revealColumn");
+    expect(requestId()).toBe(first);
     useRightPanelStore.getState().openFile(refA, "src/index.ts", 87);
     expect(requestId()).toBeGreaterThan(first);
 

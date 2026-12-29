@@ -7,6 +7,9 @@ import { isModelPickerOpen } from "../../modelPickerVisibility";
 // previous render's, so every thread copy ChatView showed stayed alive until it unmounted.
 export function useComposerFocus(composerRef: ComposerHandleRef) {
   const view = useOwnerWindow();
+  const restoreComposerFocus = useStableCallback(() => {
+    composerRef.current?.focus();
+  });
   const focusComposer = useStableCallback(() => {
     composerRef.current?.focusAtEnd();
   });
@@ -16,5 +19,5 @@ export function useComposerFocus(composerRef: ComposerHandleRef) {
       if (!isModelPickerOpen(view.document)) focusComposer();
     });
   });
-  return { focusComposer, scheduleComposerFocus };
+  return { focusComposer, restoreComposerFocus, scheduleComposerFocus };
 }

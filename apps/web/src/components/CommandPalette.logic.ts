@@ -84,12 +84,20 @@ export function browseInputEndPaddingClass(input: {
 
 export type SearchOverlayMode = "command" | "files" | "content";
 
+export interface PendingInputSelection {
+  readonly value: string;
+  readonly start: number | null;
+  readonly end: number | null;
+  readonly direction: "forward" | "backward" | "none" | null;
+}
+
 export interface WorkspaceFolderPickerTarget {
   readonly thread: ScopedThreadRef;
   readonly mode: "directory" | "project-directory";
 }
 
 export type CommandPaletteOpenIntent =
+  | { readonly kind: "quick-access"; readonly input: PendingInputSelection }
   | { readonly kind: "new-thread-in" | "change-theme" }
   | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
   | {
@@ -115,6 +123,7 @@ export interface CommandPaletteUiState {
 }
 
 export type CommandPaletteUiAction =
+  | { readonly _tag: "SwitchQuickAccess"; readonly input: PendingInputSelection }
   | { readonly _tag: "SetOpen"; readonly open: boolean }
   | { readonly _tag: "ToggleMode"; readonly mode: SearchOverlayMode }
   | {
@@ -158,6 +167,13 @@ export function reduceCommandPaletteUiState(
       return state.open && state.mode === action.mode
         ? { open: false, mode: state.mode, openIntent: null, session }
         : { open: true, mode: action.mode, openIntent: null, session: session + 1 };
+    case "SwitchQuickAccess":
+      return {
+        ...state,
+        openIntent: { kind: "quick-access", input: action.input },
+        mode: action.input.value.startsWith(">") ? "command" : "files",
+        session: session + 1,
+      };
     case "OpenChildSearch":
       return {
         open: true,
@@ -167,6 +183,10 @@ export function reduceCommandPaletteUiState(
         parentSearch: action.context,
       };
     case "BackToCommand":
+      // A shortcut opened the picker directly. Only a nested file search has a parent to restore.
+      if (state.open && state.mode === "files" && !state.parentSearch) {
+        return { open: false, mode: state.mode, openIntent: null, session };
+      }
       return state.open && state.mode !== "command"
         ? {
             open: true,

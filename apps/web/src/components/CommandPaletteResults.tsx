@@ -4,7 +4,8 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
-import { Fragment, memo, type RefObject, useState } from "react";
+import { Fragment, memo, type RefObject, useState, useSyncExternalStore } from "react";
+import type { StoreApi } from "zustand";
 import { T } from "gt-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
@@ -117,9 +118,16 @@ function commandPaletteRowsAreEqual(previous: CommandPaletteRow, next: CommandPa
   return previous.item === next.item && previous.itemIndex === next.itemIndex;
 }
 
-interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResultsProps, "groups"> {
+type PaletteHighlight = StoreApi<number> | StoreApi<string | null>;
+const noopSubscribe = () => () => {};
+
+interface CommandPaletteVirtualizedResultsProps extends Omit<
+  CommandPaletteResultsProps,
+  "groups" | "highlightedItemValue"
+> {
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
+  highlight: PaletteHighlight;
 }
 
 /** Pass flat items with virtualized to Command, scroll highlights via listRef, and handle Enter for
@@ -141,7 +149,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   const scrollRef = useLegendListRef(listRef, updateScrollFade);
   // Kept rows re-render only when this changes, so it holds everything rows read besides their item.
   const rowInputs = {
-    highlightedItemValue: props.highlightedItemValue,
+    highlight: props.highlight,
     keybindings: props.keybindings,
   };
 
@@ -171,7 +179,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
               index={row.itemIndex}
               item={row.item}
               keybindings={props.keybindings}
-              isActive={props.highlightedItemValue === row.item.value}
+              highlight={props.highlight}
               onExecuteItem={onExecuteItem}
             />
           )
@@ -303,10 +311,23 @@ function DisabledCommandPaletteResultRow(props: {
 const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   index?: number;
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
-  isActive: boolean | undefined;
+  isActive?: boolean | undefined;
+  highlight?: PaletteHighlight;
   keybindings: ResolvedKeybindingsConfig;
   onExecuteItem: (item: CommandPaletteActionItem | CommandPaletteSubmenuItem) => void;
 }) {
+  // Putting the live highlight in LegendList extraData invalidates every mounted positioner.
+  // Virtualized rows subscribe to just their own active state. Plain lists pass it directly.
+  const readActive = () => {
+    const current = props.highlight?.getState();
+    if (current === undefined) return props.isActive;
+    return typeof current === "number" ? current === props.index : current === props.item.value;
+  };
+  const isActive = useSyncExternalStore(
+    props.highlight?.subscribe ?? noopSubscribe,
+    readActive,
+    readActive,
+  );
   const shortcutLabel = props.item.shortcutCommand
     ? shortcutLabelForCommand(props.keybindings, props.item.shortcutCommand)
     : null;
@@ -315,7 +336,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
     <CommandItem
       {...(props.index === undefined ? {} : { index: props.index })}
       value={props.item.value}
-      {...(props.isActive === undefined ? {} : { active: props.isActive })}
+      {...(isActive === undefined ? {} : { active: isActive })}
       aria-current={props.item.current || undefined}
       {...(props.item.kind === "action" && props.item.checked !== undefined
         ? { "aria-checked": props.item.checked }
@@ -346,7 +367,7 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
           pinned={props.item.pin.pinned}
           onToggle={props.item.pin.toggle}
           shortcutLabel={shortcutLabelForCommand(props.keybindings, "thread.pin")}
-          active={!!props.isActive}
+          active={!!isActive}
         />
       ) : null}
       {shortcutLabel ? <CommandShortcut>{shortcutLabel}</CommandShortcut> : null}

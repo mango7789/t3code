@@ -1,6 +1,7 @@
 import type { ProjectContentMatch } from "@t3tools/contracts";
 import { VirtualizedFile, type File as FileInstance, type PostRenderPhase } from "@pierre/diffs";
 import { useState } from "react";
+import type { FileFolding } from "./fileFolding";
 import { FILE_LINK_REVEAL_ATTRIBUTE } from "./fileSurfaceChrome";
 import { createPositionMemory } from "./previewPosition";
 import { resolveFileLineScrollTop } from "./fileLineReveal";
@@ -9,6 +10,7 @@ export type FilePostRender = <LAnnotation>(
   fileContainer: HTMLElement,
   instance: FileInstance<LAnnotation, undefined>,
   phase: PostRenderPhase,
+  folding?: FileFolding,
 ) => void;
 
 /** Clamps to the file's last line; null while a file still loading has not reached the line. */
@@ -223,6 +225,7 @@ const REVEAL_GUARD_FRAMES = 20;
 const REVEAL_GUARD_TOLERANCE_PX = 2;
 
 interface FileRevealState {
+  dismissed?: boolean;
   markedRow: HTMLElement | null;
   resolved: { contents: string; line: number; complete: boolean; target: number | null } | null;
   highlights: {
@@ -269,11 +272,12 @@ export function useFileLineReveal(
   revealLine: number | null,
   revealRequestId: number,
   matches?: readonly ProjectContentMatch[],
+  onSourceLineRevealed?: (line: number) => void,
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
   const byLine = matches?.[0]?.path === relativePath ? indexMatches(matches) : null;
 
-  return (scroller, complete) => (fileContainer, instance, phase) => {
+  return (scroller, complete) => (fileContainer, instance, phase, folding) => {
     if (relativePath === null) return;
 
     const stateKey = positionKey ?? relativePath;
@@ -315,6 +319,7 @@ export function useFileLineReveal(
       state.highlights = null;
     }
     if (phase === "unmount") {
+      if (folding) folding.onJump = undefined;
       state.resolved = null;
       updateFileLinkReveal(state, fileContainer, null);
       // A view torn down before its restore ran never showed the saved offset, so keep it.
@@ -335,8 +340,29 @@ export function useFileLineReveal(
       return;
     }
 
+    // Link reveals and in-editor jumps share one destination, even when the same file stays open.
+    if (state.latestRequestId !== revealRequestId) {
+      cancelPendingReveal();
+      state.latestRequestId = revealRequestId;
+      state.handledRequestId = null;
+      state.dismissed = false;
+      folding?.clearTarget();
+    }
+    if (folding) {
+      folding.onJump =
+        revealLine === null || state.dismissed
+          ? undefined
+          : () => {
+              cancelPendingReveal();
+              state.dismissed = true;
+              state.revealedScrollTop = null;
+              updateFileLinkReveal(state, fileContainer, null);
+            };
+    }
     const contents = instance.file?.contents;
-    const targetLine = resolveTarget(state, contents, revealLine, complete);
+    const targetLine = state.dismissed
+      ? null
+      : resolveTarget(state, contents, revealLine, complete);
     updateFileLinkReveal(state, fileContainer, targetLine);
     if (byLine) {
       if (state.highlights?.current !== targetLine) {
@@ -347,12 +373,6 @@ export function useFileLineReveal(
     }
 
     if (!(instance instanceof VirtualizedFile)) return;
-
-    if (state.latestRequestId !== revealRequestId) {
-      cancelPendingReveal();
-      state.latestRequestId = revealRequestId;
-      state.handledRequestId = null;
-    }
 
     if (scrollContainer && state.scrollContainer !== scrollContainer) {
       state.scrollContainer = scrollContainer;
@@ -380,7 +400,7 @@ export function useFileLineReveal(
       }
     }
 
-    if (revealLine === null) {
+    if (revealLine === null || state.dismissed) {
       fileContainer.style.minHeight = "";
       return;
     }
@@ -399,6 +419,7 @@ export function useFileLineReveal(
     if (targetLine === null && contents !== undefined && complete === false) return;
 
     const isCurrent = () =>
+      !state.dismissed &&
       state.latestRequestId === revealRequestId &&
       state.scrollContainer === scrollContainer &&
       fileContainer.isConnected;
@@ -516,6 +537,7 @@ export function useFileLineReveal(
           return;
         }
         scrollContainer.scrollTop = targetTop;
+        onSourceLineRevealed?.(line);
         guardScrollTarget(line);
       });
     };

@@ -1148,7 +1148,9 @@ function useChatMarkdownState(
           cwd && panelRoot !== undefined && cwd !== panelRoot
             ? resolveWorkspaceFilePath(path, cwd)
             : path,
-          fileLinkMeta.line,
+          fileLinkMeta.line && fileLinkMeta.column
+            ? { line: fileLinkMeta.line, column: fileLinkMeta.column }
+            : fileLinkMeta.line,
         );
     if (
       fileLinkMeta.workspaceLookupPath === null ||
@@ -2527,12 +2529,14 @@ function hastClassName(node: HastElement): string | undefined {
   return Array.isArray(className) ? className.join(" ") : (className as string | undefined);
 }
 
-// Paragraphs and list items turn skill and model mentions in their text into chips, except in
+// Paragraphs, list items and cells turn skill and model mentions in their text into chips, except in
 // code and links, as SkillInlineText does.
 function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ServerProviderSkill>): boolean {
   return node.children.some((child) =>
     child.type === "text"
-      ? (skills.length > 0 && !matchInlineSkills(child.value, skills).next().done) ||
+      ? (skills.length > 0 &&
+          /\p{Sc}/u.test(child.value) &&
+          !matchInlineSkills(child.value, skills).next().done) ||
         collectComposerModelMentions(child.value).length > 0
       : child.type === "element" &&
         child.tagName !== "code" &&
@@ -2592,6 +2596,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         case "p":
           return (state.allowSshHome && hasServerHeading(node)) || hastTextHasChip(node, skills);
         case "li":
+        case "td":
+        case "th":
           return hastTextHasChip(node, skills);
         default:
           return false;
@@ -2605,6 +2611,17 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           : node;
       }
       switch (node.tagName) {
+        case "td":
+        case "th": {
+          // React's hast renderer promotes cell alignment to CSS. Copying to Markdown reads it too.
+          const { align, style } = node.properties;
+          if (typeof align !== "string" || !/^(left|center|right|justify|start|end)$/i.test(align))
+            return node;
+          return withProperties(node, {
+            align: undefined,
+            style: `${typeof style === "string" ? style + ";" : ""}text-align:${align}`,
+          });
+        }
         case "ol": {
           const itemValues = node.children.flatMap((child) =>
             child.type === "element" && child.tagName === "li" ? [child.properties.value] : [],

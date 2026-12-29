@@ -91,9 +91,11 @@ function CommandDialogPopup({
   className,
   children,
   finalFocus,
+  instant,
   onBackdropPointerDown,
   ...props
 }: CommandDialogPrimitive.Popup.Props & {
+  instant?: boolean;
   onBackdropPointerDown?: React.PointerEventHandler<HTMLDivElement>;
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
@@ -122,7 +124,11 @@ function CommandDialogPopup({
   return (
     <CommandDialogPortal>
       <CloseOpenPopups triggerRef={triggerRef} />
-      <CommandDialogBackdrop onPointerDown={onBackdropPointerDown} />
+      <CommandDialogBackdrop
+        // Let the input paint before the full-window blur. The palette unmounts on close.
+        className={instant ? "transition-opacity duration-100 motion-reduce:duration-0" : undefined}
+        onPointerDown={onBackdropPointerDown}
+      />
       <CommandDialogViewport>
         <CommandDialogPrimitive.Popup
           // The first tabbable can be an input addon, such as a submenu's Back button.
@@ -138,6 +144,7 @@ function CommandDialogPopup({
             DIALOG_POPUP_CLASS,
             COMMAND_POPUP_CLASS,
             "data-ending-style:pointer-events-none",
+            instant && "transition-none duration-0",
             className,
           )}
           data-slot="command-dialog-popup"

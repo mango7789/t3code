@@ -1,6 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { DEFAULT_TOKENIZE_MAX_LENGTH } from "@pierre/diffs";
-import type { FileOptions } from "@pierre/diffs/react";
 import { useGT } from "gt-react";
 import { lazy, Suspense, useImperativeHandle, type RefObject } from "react";
 
@@ -9,6 +8,7 @@ import { FileSurfaceLoading } from "./fileSurfaceChrome";
 import { countLineBreaks, useFullFileMarkdown, useFullFileText } from "./fullFileText";
 import { FULL_TEXT_MAX_BYTES } from "./largeTextProtocol";
 import SourceFilePreview, { type ReadOnlySourceQuoteSelection } from "./ReadOnlySourcePreview";
+import type { FilePostRender } from "./useFileLineReveal";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
 
@@ -29,9 +29,7 @@ export default function LargeFilePreview(props: {
   readonly workspaceMutationId: string | null;
   readonly copyContents: RefObject<(() => Promise<string>) | null>;
   readonly onRetry: () => void;
-  readonly onPostRender?:
-    | ((complete: boolean) => FileOptions<unknown, undefined>["onPostRender"])
-    | undefined;
+  readonly onPostRender?: ((complete: boolean) => FilePostRender) | undefined;
   readonly revealLine: number | null;
   readonly revealRequestId: number;
   readonly wordWrap: boolean;

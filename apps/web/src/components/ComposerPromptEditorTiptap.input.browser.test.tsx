@@ -778,6 +778,7 @@ describe("composer context undo lifetime", () => {
       });
       const payloads = useRetainedContextPayloads(targetKey);
       const draft = drafts[targetKey]!;
+      const [cursor, setCursor] = useState(0);
       useEffect(() => {
         current = draft;
         retained = payloads;
@@ -792,7 +793,8 @@ describe("composer context undo lifetime", () => {
         editorRef,
         richTextEnabled,
         value: draft.value,
-        cursor: 0,
+        cursor,
+        onRestoreDraftCursor: (_, nextCursor) => setCursor(nextCursor),
         contextRecords: new Map(
           draft.files.map((entry) => [
             fileContextReference(entry).contextId,
@@ -802,7 +804,8 @@ describe("composer context undo lifetime", () => {
         skills: [],
         disabled,
         placeholder: "",
-        onChange: (value, _cursor, _expandedCursor, _adjacent, contextIds) => {
+        onChange: (value, nextCursor, _expandedCursor, _adjacent, contextIds) => {
+          setCursor(nextCursor);
           const changes = reconcileAttachmentContextReferences({
             referencedContextIds: new Set(contextIds),
             files: draft.files,
@@ -949,11 +952,12 @@ describe("composer context undo lifetime", () => {
     await composer.insertText(" z");
     await composer.undo();
     await caretInsideBold();
+    const before = composer.editor().state.selection.head;
 
     // The remounted editor has a new schema, so the history is rebuilt rather than reused.
     await composer.show("a", "draft-a");
     await composer.show("b", "draft-b");
-    await caretInsideBold();
+    expect(composer.editor().state.selection.head).toBe(before);
     await composer.redo();
     expect(composer.draft().value).toBe("**bold** x y z");
   });
@@ -997,8 +1001,16 @@ describe("composer context undo lifetime", () => {
 
     await composer.show("a");
     expect(retainedA.files.size).toBe(0);
+    expect(composer.editor().state.selection.head).toBe("Externally updated".length + 1);
     await composer.undo();
     expect(composer.draft()).toEqual({ value: "Externally updated", files: [] });
+    // Reading a prefilled draft can move the caret without generating an undo step.
+    await act(async () => {
+      composer.editor().commands.setTextSelection(4);
+    });
+    await composer.show("b");
+    await composer.show("a");
+    expect(composer.editor().state.selection.head).toBe(4);
   });
 });
 

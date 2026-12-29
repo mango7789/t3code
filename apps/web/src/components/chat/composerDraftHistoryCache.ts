@@ -10,8 +10,7 @@ interface CachedDraftPayloads {
 }
 
 export interface CachedComposerDraftEntry {
-  editorState: EditorState | null;
-  mode: ComposerEditorMode | null;
+  editor: { state: EditorState; mode: ComposerEditorMode; scrollTop: number } | null;
   retained: CachedDraftPayloads | null;
 }
 
@@ -55,8 +54,7 @@ export function getOrCreateComposerDraftPayloads<T>(
   }
   const payloads = create();
   const entry: CachedComposerDraftEntry = existing ?? {
-    editorState: null,
-    mode: null,
+    editor: null,
     retained: null,
   };
   entry.retained = { value: payloads, clear: () => clear(payloads) };
@@ -83,8 +81,7 @@ export function clearComposerDraftHistory(draftKey: string): void {
 export function forgetComposerDraftEditorState(draftKey: string): void {
   const entry = draftHistoryByKey.get(draftKey);
   if (!entry) return;
-  entry.editorState = null;
-  entry.mode = null;
+  entry.editor = null;
 }
 
 export function clearComposerDraftHistoryWhere(matches: (draftKey: string) => boolean): void {

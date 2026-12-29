@@ -5,6 +5,7 @@ import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
+import { useCommandPaletteStore } from "../../commandPaletteStore";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import {
@@ -378,6 +379,7 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
 }
 
 export interface ChatComposerHandle {
+  focus: () => void;
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
@@ -1770,6 +1772,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const answeringPendingQuestion = activePendingProgress !== null;
+  const restoreDraftCursor = useStableCallback((value: string, cursor: number) => {
+    // The editor restored an existing draft. Do not treat it as a newly inserted handoff.
+    promptRef.current = value;
+    setComposerCursor(cursor);
+    resetComposerTrigger(null);
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shared prompt ref in step with the committed draft prompt for imperative handlers
   useEffect(() => {
     if (isLiteralPendingAnswer) return;
@@ -4062,9 +4070,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     composerBlurFrameRef.current = window.requestAnimationFrame(() => {
       composerBlurFrameRef.current = null;
-      if (mobileComposerExpandInFlightRef.current) {
-        return;
-      }
+      if (mobileComposerExpandInFlightRef.current) return;
+      // Hiding the editor while the palette borrows focus loses the draft's DOM selection.
+      if (view === window && useCommandPaletteStore.getState().open) return;
       const composerSurface = composerSurfaceRef.current;
       const composerForm = composerFormRef.current;
       const activeElement = document.activeElement;
@@ -4082,6 +4090,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
   };
   const scheduleComposerCollapseCheckStable = useStableCallback(scheduleComposerCollapseCheck);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the focused phone composer listens for palette dismissal to recheck DOM focus after a command moves it elsewhere
+  useEffect(() => {
+    if (view !== window || !isMobileViewport || !isComposerFocused) return;
+    return useCommandPaletteStore.subscribe((next, previous) => {
+      if (previous.open && !next.open) scheduleComposerCollapseCheckStable();
+    });
+  }, [view, isMobileViewport, isComposerFocused, scheduleComposerCollapseCheckStable]);
 
   // Question dismissal unmounts focused controls without firing blur.
   const activePendingUserInputRequestId = activePendingUserInput?.requestId ?? null;
@@ -4124,6 +4140,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useImperativeHandle(
     composerRef,
     () => ({
+      focus: () => {
+        composerEditorRef.current?.focus();
+      },
       focusAtEnd: () => {
         composerEditorRef.current?.focusAtEnd();
       },
@@ -4893,6 +4912,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       skills={selectedProviderSkills}
                       className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
                       onChange={onPromptChangeStable}
+                      onRestoreDraftCursor={restoreDraftCursor}
                       onCommandKeyDown={onComposerCommandKeyStable}
                       onPageScrollKeyDown={onPageScrollKeyDown}
                       onPageScrollKeyUp={onPageScrollKeyUp}

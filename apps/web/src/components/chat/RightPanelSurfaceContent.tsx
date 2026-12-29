@@ -331,6 +331,7 @@ export function RightPanelSurfaceContent(props: {
             }
             {...(attachment ? { attachment } : {})}
             revealLine={surface.kind === "file" ? (surface.revealLine ?? null) : null}
+            revealColumn={surface.kind === "file" ? surface.revealColumn : undefined}
             revealRequestId={surface.kind === "file" ? surface.revealRequestId : 0}
             onOpenFile={files.onOpenFile}
             onAttachFile={files.onAttachFile}

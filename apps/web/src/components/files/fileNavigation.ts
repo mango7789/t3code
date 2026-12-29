@@ -1,5 +1,9 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
+import {
+  selectActiveRightPanelSurface,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { createContext, use, useState } from "react";
 import { isMacPlatform } from "~/lib/utils";
 
@@ -9,15 +13,35 @@ export interface FileLocation {
   character: number;
 }
 
-export const RecordLineJump = createContext<((line: number, fromLine?: number) => void) | null>(
-  null,
-);
+export const RecordLineJump = createContext<
+  ((line: number, fromLine?: number, character?: number) => void) | null
+>(null);
 
 export class FileNavigation {
   #back: FileLocation[] = [];
   #forward: FileLocation[] = [];
   #current: FileLocation | undefined;
   #pending: FileLocation | undefined;
+
+  /** Capture the outgoing caret before a quick-open or link reveal replaces its editor. */
+  trackReveals(ref: ScopedThreadRef, path: string, location: () => FileLocation) {
+    return useRightPanelStore.subscribe((next, previous) => {
+      const to = selectActiveRightPanelSurface(next.byThreadKey, ref);
+      if (to?.kind !== "file" || to.revealColumn === undefined || to.revealLine === null) return;
+      const from = selectActiveRightPanelSurface(previous.byThreadKey, ref);
+      if (from?.kind !== "file" || from.relativePath !== path || from === to) return;
+      // Merely activating a tab reuses its old request. Back and forward use open() below.
+      const existing = selectThreadRightPanelState(previous.byThreadKey, ref).surfaces.find(
+        (tab) => tab.id === to.id,
+      );
+      if (existing?.kind === "file" && existing.revealRequestId === to.revealRequestId) return;
+      this.jump(location(), {
+        path: to.relativePath,
+        line: to.revealLine,
+        character: to.revealColumn - 1,
+      });
+    });
+  }
 
   open(threadRef: ScopedThreadRef, target: FileLocation, sshText?: string) {
     this.#pending = target;
@@ -44,20 +68,20 @@ export class FileNavigation {
   }
 
   jump(from: FileLocation, to: FileLocation) {
-    if (from.path === to.path && from.line === to.line) return;
+    if (from.path === to.path && from.line === to.line && from.character === to.character) return;
     this.#back.push(from);
     if (this.#back.length > 100) this.#back.shift();
     this.#forward = [];
     this.#current = to;
   }
 
-  move(direction: "back" | "forward", from: FileLocation) {
+  move(direction: "back" | "forward", from: FileLocation, source: "editor" | "reader" = "reader") {
     const back = direction === "back";
     const target = (back ? this.#back : this.#forward).pop();
     if (!target) return;
-    (back ? this.#forward : this.#back).push(
-      this.#current?.path === from.path ? this.#current : from,
-    );
+    // Readers report a visible row. Only an editor knows where the caret moved after a jump.
+    const origin = source === "reader" && this.#current?.path === from.path ? this.#current : from;
+    (back ? this.#forward : this.#back).push(origin);
     this.#current = target;
     return target;
   }

@@ -1,7 +1,69 @@
 import type { ProjectEntry } from "@t3tools/contracts";
+import { isHostPath } from "@t3tools/shared/path";
 import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
+import type { ThreadRightPanelState } from "~/rightPanelStore";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
+
+/** An empty picker can switch tabs before the workspace index answers. */
+export function filePickerEntries(
+  panel: ThreadRightPanelState | null,
+  inCurrentFile: boolean,
+  results: readonly ProjectEntry[],
+  pending: boolean,
+): { entries: readonly ProjectEntry[]; openCount: number } {
+  if (!panel) return { entries: results, openCount: 0 };
+  if (inCurrentFile) {
+    const tab = panel.surfaces.find((entry) => entry.id === panel.activeSurfaceId);
+    const path = tab?.kind === "file" && !tab.attachment ? tab.relativePath : null;
+    return {
+      entries: path && !path.startsWith("ssh://") ? [{ kind: "file", path }] : [],
+      openCount: 0,
+    };
+  }
+
+  const paths = new Map<string, string>();
+  for (const tab of panel.surfaces) {
+    if (tab.kind !== "file" || tab.attachment) continue;
+    const path = tab.relativePath;
+    if (isHostPath(path) || path.startsWith("ssh://") || path.split("/").includes("..")) continue;
+    paths.set(tab.id, path);
+  }
+  if (!paths.size) return { entries: results, openCount: 0 };
+  const recent = new Set<string>();
+  const active = panel.activeSurfaceId && paths.get(panel.activeSurfaceId);
+  // Offer the previous file first when already looking at an editor.
+  if (active && !panel.isOpen) recent.add(active);
+  for (const id of panel.groupHistory ?? []) {
+    const path = paths.get(id);
+    if (path) recent.add(path);
+  }
+  if (active) recent.add(active);
+  for (const path of paths.values()) recent.add(path);
+  const entries: ProjectEntry[] = Array.from(recent, (path) => ({ kind: "file", path }));
+  // Pending results can still belong to a previous query.
+  if (!pending) {
+    for (const entry of results) if (!recent.has(entry.path)) entries.push(entry);
+  }
+  return { entries, openCount: recent.size };
+}
+
+/** Keep the file search stable while typing a line and column, including the separators. */
+export function parseProjectFileQuery(input: string) {
+  const value = input.trim();
+  // Locations can come from a diagnostic, a GitHub link or a partially typed position.
+  // A range opens at its start. Keep earlier colons (including a drive letter) in the path.
+  const suffix =
+    /(?::(?:line )?|#L?|\()(\d+)(?:[:,#C] *(\d*))?(?:-L?\d+(?:[:,#C]\d+)?)?\)?:?$/i.exec(value);
+  if (suffix) {
+    const line = Number(suffix[1]);
+    const column = Number(suffix[2] || 1);
+    if (line > 0 && column > 0 && Number.isSafeInteger(line) && Number.isSafeInteger(column)) {
+      return { path: value.slice(0, suffix.index).trimEnd(), position: { line, column } };
+    }
+  }
+  return { path: value.replace(/(?::|#L?)$/i, "").trimEnd(), position: undefined };
+}
 
 export interface ProjectFilePickerMatch {
   readonly name: string;

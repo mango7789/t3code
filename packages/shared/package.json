@@ -65,6 +65,10 @@
       "types": "./src/themePreview.ts",
       "import": "./src/themePreview.ts"
     },
+    "./characterWidth": {
+      "types": "./src/characterWidth.ts",
+      "import": "./src/characterWidth.ts"
+    },
     "./textDirection": {
       "types": "./src/textDirection.ts",
       "import": "./src/textDirection.ts"

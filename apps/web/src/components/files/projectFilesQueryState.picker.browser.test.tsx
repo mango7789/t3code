@@ -42,7 +42,7 @@ vi.mock(import("../../state/projects"), async (original) => {
 });
 
 import { render } from "../../../test/render";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { ProjectFilePicker } from "./ProjectFilePicker";
 
 function searchAtom(query: string) {
@@ -67,11 +67,40 @@ function resetSearches() {
 }
 
 describe("useProjectFilePickerQuery", () => {
+  it("switches to the previous project file while indexing, without replaying its reveal", async () => {
+    const registry = resetSearches();
+    searchAtom("");
+    const store = useRightPanelStore.getState();
+    using _restore = { [Symbol.dispose]: () => useRightPanelStore.setState(store) };
+    const active = () =>
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, activeThreadRef);
+    store.openFile(activeThreadRef, "src/one.ts", { line: 12, column: 3 });
+    const original = active();
+    store.openFile(activeThreadRef, "ssh://test/home/outside.ts", 1, "kept", "remote");
+    store.openFile(activeThreadRef, "/outside/other.ts");
+    store.openFile(activeThreadRef, "src/two.ts");
+    const setOpen = vi.fn();
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <ProjectFilePicker setOpen={setOpen} />
+      </RegistryContext.Provider>,
+      { router: false },
+    );
+    await expect
+      .element(screen.getByRole("option", { name: /one\.ts/ }))
+      .toHaveAttribute("data-active", "true");
+    expect(screen.container.querySelectorAll('[role="option"]')).toHaveLength(2);
+    await userEvent.keyboard("{Enter}");
+    expect(active()).toBe(original);
+    expect(setOpen).toHaveBeenCalledWith(false);
+  });
+
   it("opens the highlighted file on Enter after navigating while a narrower search loads", async () => {
     const registry = resetSearches();
     const initial = searchAtom("");
     const narrowedMulti = searchAtom("d");
     const narrowedSingle = searchAtom("de");
+    const reordered = searchAtom("delta-next");
     const setOpen = vi.fn();
 
     // Isolated picker test; no router navigation is exercised.
@@ -99,17 +128,46 @@ describe("useProjectFilePickerQuery", () => {
       .element(screen.getByRole("option", { name: /delta\.ts/ }))
       .toHaveAttribute("data-active", "true");
 
-    await userEvent.type(search, "e");
+    // A position refines the destination without resetting the selected file.
+    await userEvent.keyboard(":42:7");
+    await expect
+      .element(screen.getByRole("option", { name: /delta\.ts/ }))
+      .toHaveAttribute("data-active", "true");
+    await userEvent.keyboard("{Enter}");
+    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts", { line: 42, column: 7 });
+    openFile.mockClear();
+    setOpen.mockClear();
+
+    await userEvent.fill(search, "de");
     await userEvent.keyboard("{ArrowDown}");
     await vi.waitFor(() => expect(searches.requested).toContain("de"));
+    await userEvent.keyboard("{Enter}");
+    expect(openFile).not.toHaveBeenCalled();
+    expect(setOpen).not.toHaveBeenCalled();
 
     registry.set(narrowedSingle, fileResults("src/delta.ts"));
     await expect
       .element(screen.getByRole("option", { name: /delta\.ts/ }))
       .toHaveAttribute("data-active", "true");
 
-    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(1));
     expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta.ts");
     expect(setOpen).toHaveBeenCalledWith(false);
+
+    // The previous default is still a fuzzy match but now ranks below the exact match.
+    openFile.mockClear();
+    registry.set(narrowedSingle, fileResults("src/delta.ts", "src/denmark.ts"));
+    await expect.element(screen.getByRole("option", { name: /denmark\.ts/ })).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.fill(search, "delta-next:19:3");
+    await vi.waitFor(() => expect(searches.requested).toContain("delta-next"));
+    await userEvent.keyboard("{Enter}");
+    expect(openFile).not.toHaveBeenCalled();
+    registry.set(reordered, fileResults("src/delta-next.ts", "src/delta.ts"));
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(1));
+    expect(openFile).toHaveBeenCalledWith(activeThreadRef, "src/delta-next.ts", {
+      line: 19,
+      column: 3,
+    });
   });
 });

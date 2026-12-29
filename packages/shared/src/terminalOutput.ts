@@ -1,4 +1,4 @@
-import { eastAsianWidth } from "get-east-asian-width";
+import { characterWidth } from "./characterWidth.ts";
 
 export interface TerminalOutputScreenState {
   readonly truncated: boolean;
@@ -73,7 +73,6 @@ function lineLength(line: Line): number {
 }
 
 const lineWidths = new WeakMap<Line, number>();
-const ZERO_WIDTH = /[\p{Mark}\p{Default_Ignorable_Code_Point}]/u;
 const ASCII = /^[\x00-\x7f]*$/u;
 const LEADING_MARKS = /^[\p{Mark}\p{Default_Ignorable_Code_Point}]*/u;
 
@@ -132,10 +131,6 @@ function* previousRunCharacters(runs: Line, index: number, end: number): Generat
     const { text } = runs[previous]!;
     yield* previousCharacters(text, previous === index ? end : text.length);
   }
-}
-
-function characterWidth(character: string): number {
-  return ZERO_WIDTH.test(character) ? 0 : eastAsianWidth(character.codePointAt(0)!);
 }
 
 function textWidth(text: string): number {

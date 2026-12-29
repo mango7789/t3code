@@ -8,7 +8,7 @@ import {
 import { takeThumbButtonNavigation } from "../preview/thumbButtons";
 import { FILE_EXPLORER_ROW_CLASS, FilePanelLayoutContext } from "./filePanelLayout";
 import { includeLanguage } from "./sourceDecorations";
-import { SourceTools } from "./SourceTools";
+import { SOURCE_PANE_CLASS, SourceTools } from "./SourceTools";
 import { useFileFolding } from "./fileFolding";
 import { useGitGutter, withChangeBlock, InlineChange } from "./useGitGutter";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -87,6 +87,7 @@ import { MediaActions, type MediaActionSource } from "~/components/media/MediaAc
 import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
+import { sourceCharacter } from "./fileLineReveal";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
@@ -126,7 +127,12 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
-import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
+import {
+  PreviewPositionKey,
+  previewPositionKey,
+  rememberFileCaret,
+  restoreFileCaret,
+} from "./previewPosition";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import {
   type FileCommentAnnotationEntry,
@@ -203,6 +209,7 @@ interface FilePreviewPanelProps {
   availableEditors: ReadonlyArray<EditorId>;
   openInShortcutEnabled: boolean;
   revealLine: number | null;
+  revealColumn?: number | undefined;
   revealRequestId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onNavigateFolder: (relativePath: string, resolved?: boolean) => void;
@@ -769,6 +776,11 @@ function EditableFileSurface({
   const { ready: editable, onPostRender: onEditablePostRender } =
     useEditableAfterHighlight(externalFile);
   const editorRef = useRef<FileEditor | null>(null);
+  const positionKey = useContext(PreviewPositionKey);
+  const rememberCaret = useStableCallback(() => {
+    const editor = editorRef.current;
+    if (editor) rememberFileCaret(positionKey, revealRequestId, editor);
+  });
   const [words] = useState(() => new WordHighlights());
   const highlightSelection = (redraw = false) => {
     const editor = editorRef.current;
@@ -793,9 +805,11 @@ function EditableFileSurface({
     },
     onAttach: (editor) => {
       editorRef.current = editor;
+      restoreFileCaret(positionKey, revealRequestId, editor);
       onEditorChange(editor);
     },
     onComplete: () => {
+      rememberCaret();
       words.clear();
       cursorMotion.current?.disconnect();
       editorRef.current = null;
@@ -952,9 +966,13 @@ function EditableFileSurface({
       root,
       editor: { setSelections: (selections) => editorRef.current?.setSelections(selections) },
       isBlocked: () => hasOpenCommentForm,
-      onDismiss: () => setSelectedRange(null),
+      onDismiss: () => {
+        // A click on another tab clears Pierre's selection before the editor detaches.
+        rememberCaret();
+        setSelectedRange(null);
+      },
     });
-  }, [hasOpenCommentForm, setSelectedRange]);
+  }, [hasOpenCommentForm, rememberCaret, setSelectedRange]);
   const openSelectionMenu = useSourceSelectionMenu();
   const quoteSelectedRange = ({ startLine, endLine }: FileLineSelectionRange) => {
     addReviewComment(
@@ -1010,7 +1028,7 @@ function EditableFileSurface({
     if (host) decorate(host);
   }, [scrollContainer, decorate]);
   const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
-    onPostRender(fileContainer, instance, phase);
+    onPostRender(fileContainer, instance, phase, folding);
     onEditablePostRender(instance.file, phase);
     if (phase === "unmount") return;
     highlightSelection(true);
@@ -1022,7 +1040,7 @@ function EditableFileSurface({
     <EditProvider createEditor={createFileEditor}>
       <div
         ref={setSurfaceElement}
-        className="relative flex min-h-0 min-w-0 flex-1"
+        className={SOURCE_PANE_CLASS}
         onContextMenuCapture={showSelectionMenu}
         onPointerDownCapture={(event) => {
           if (!selectedRange || event.button !== 0 || event.ctrlKey || hasOpenCommentForm) return;
@@ -1116,10 +1134,10 @@ function EditableFileSurface({
           theme={resolvedTheme}
           folding={folding}
           container={scrollContainer}
-          focusEditor={(line) =>
+          focusEditor={(line, character = 0) =>
             editorRef.current?.focus({
-              preventScroll: true,
-              ...(line !== undefined ? { lineNumber: line } : {}),
+              preventScroll: line === undefined,
+              ...(line !== undefined ? { lineNumber: line, character } : {}),
             })
           }
         />
@@ -1209,6 +1227,7 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
       {...props}
       relativePath={primary.relativePath}
       revealLine={primary.revealLine}
+      revealColumn={primary.revealColumn}
       revealRequestId={primary.revealRequestId}
       selectedFilePending={split.primaryPending}
       openInShortcutEnabled={props.openInShortcutEnabled && !split.secondaryActive}
@@ -1220,6 +1239,7 @@ export default function FilePreviewPanel(props: FilePreviewPanelProps) {
             mirror={secondary.id === primary.id}
             relativePath={secondary.relativePath}
             revealLine={secondary.revealLine}
+            revealColumn={secondary.revealColumn}
             revealRequestId={secondary.revealRequestId}
             selectedFilePending={split.secondaryPending}
             openInShortcutEnabled={props.openInShortcutEnabled && split.secondaryActive}
@@ -1279,6 +1299,7 @@ function FilePreviewPanelContent({
   availableEditors,
   openInShortcutEnabled,
   revealLine,
+  revealColumn,
   revealRequestId,
   onOpenFile,
   onNavigateFolder,
@@ -1518,43 +1539,69 @@ function FilePreviewPanelContent({
   const caret = useStableCallback(
     () => fileEditorRef.current?.getViewState().selections?.[0]?.start,
   );
-  const currentLocation = (): FileLocation => {
+  const currentLocation = useStableCallback((): FileLocation => {
     const position = caret();
+    if (position)
+      return { path: relativePath ?? "", line: position.line + 1, character: position.character };
     const host = definitionHost.current;
     const top = host?.getBoundingClientRect().top ?? 0;
-    const visible =
-      !position &&
-      host
-        ?.querySelector("diffs-container")
-        ?.shadowRoot?.querySelectorAll<HTMLElement>("[data-line]");
+    const visible = host
+      ?.querySelector("diffs-container")
+      ?.shadowRoot?.querySelectorAll<HTMLElement>("[data-line]");
     const first =
       visible && Array.from(visible).find((row) => row.getBoundingClientRect().top >= top);
     return {
       path: relativePath ?? "",
-      line: position ? position.line + 1 : Number(first && first.dataset.line) || revealLine || 1,
-      character: position?.character ?? 0,
+      line: Number(first?.dataset.line) || revealLine || 1,
+      character: 0,
     };
-  };
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- record position requests while this editor is the active source of navigation
+  useEffect(() => {
+    if (mirror || !relativePath || attachment || !mayOpenEditor) return;
+    return navigation.trackReveals(threadRef, relativePath, currentLocation);
+  }, [mirror, relativePath, attachment, mayOpenEditor, navigation, threadRef, currentLocation]);
   const openLocation = (target: FileLocation) => {
     definitionHost.current?.focus({ preventScroll: true });
     navigation.open(threadRef, target);
   };
   const moveInHistory = (direction: "back" | "forward") => {
     if (!relativePath) return;
-    const target = navigation.move(direction, currentLocation());
+    const target = navigation.move(
+      direction,
+      currentLocation(),
+      fileEditorRef.current ? "editor" : "reader",
+    );
     if (target) openLocation(target);
   };
+  // The line can be revealed before highlighting finishes and the editor attaches.
+  const pendingCaret = useRef<{ requestId: number; line: number; character: number } | null>(null);
   const restoreCaret = useStableCallback(() => {
     const editor = fileEditorRef.current;
     const host = definitionHost.current;
     if (!host || !file.data || (mayOpenEditor && !editor)) return;
     if (mirror) return;
+    const request = pendingCaret.current;
+    if (editor && request?.requestId === revealRequestId) {
+      pendingCaret.current = null;
+      const line = request.line - 1;
+      const character =
+        request.character === 0
+          ? 0
+          : sourceCharacter(
+              editor.getEditState()?.document.getLineText(line) ?? "",
+              request.character,
+            );
+      const point = { line, character };
+      editor.setSelections([{ start: point, end: point, direction: "none" }]);
+      return;
+    }
     const target = navigation.takePending(relativePath, revealLine);
     if (!target) return;
     const focus = host.ownerDocument.activeElement;
     if (focus === host || focus === host.ownerDocument.body || focus?.closest("[data-file-view]")) {
       host.focus({ preventScroll: true });
-      editor?.focus({ preventScroll: true, lineNumber: target.line, character: target.character });
+      editor?.focus({ lineNumber: target.line, character: target.character });
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a same-file jump keeps Pierre attached so restore its caret after the new reveal commits
@@ -1700,6 +1747,12 @@ function FilePreviewPanelContent({
     revealLine,
     revealRequestId,
     matches,
+    revealColumn !== undefined && mayOpenEditor && !mirror
+      ? (line) => {
+          pendingCaret.current = { requestId: revealRequestId, line, character: revealColumn - 1 };
+          restoreCaret();
+        }
+      : undefined,
   );
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
@@ -2209,9 +2262,9 @@ function FilePreviewPanelContent({
         />
       ) : null}
       <RecordLineJump
-        value={(line, fromLine) => {
+        value={(line, fromLine, character = 0) => {
           if (!relativePath) return;
-          const to = { path: relativePath, line, character: 0 };
+          const to = { path: relativePath, line, character };
           navigation.jump(
             fromLine === undefined ? currentLocation() : { ...to, line: fromLine },
             to,
