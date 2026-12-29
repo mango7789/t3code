@@ -1,5 +1,6 @@
 import { readHtmlRenderContentHeight } from "@t3tools/shared/htmlRender";
 
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import {
@@ -114,12 +115,10 @@ export function attachTimelineViewport(
     mouseHeld = false;
   };
   const selectingText = () => {
+    if (!mouseHeld) return false;
     const selection = doc.getSelection();
     return (
-      mouseHeld &&
-      selection !== null &&
-      !selection.isCollapsed &&
-      scrollNode.contains(selection.anchorNode)
+      selection !== null && !selection.isCollapsed && scrollNode.contains(selection.anchorNode)
     );
   };
   // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
@@ -144,7 +143,7 @@ export function attachTimelineViewport(
     if (
       direction === null ||
       consumed ||
-      !(event.target instanceof Node) ||
+      !isElementOfAnyWindow(event.target) ||
       (!scrollNode.contains(event.target) &&
         ((event.target !== doc.body && event.target !== doc.documentElement) ||
           isInSideChatPane(scrollNode))) ||
@@ -171,21 +170,27 @@ export function attachTimelineViewport(
   });
   // Only a frame's input reaches the timeline unseen. Any other unexplained upward move is not
   // the reader's: the browser clamps scrollTop when content briefly shrinks.
-  const frameHasInput = () =>
-    scrollNode.querySelector("iframe:hover") !== null ||
-    (doc.activeElement instanceof HTMLIFrameElement && scrollNode.contains(doc.activeElement));
+  // This live collection follows recycled rows without querying the whole timeline on each scroll.
+  const frames = scrollNode.getElementsByTagName("iframe");
+  const frameHasInput = () => {
+    for (const frame of frames) {
+      if (frame === doc.activeElement || frame.matches(":hover")) return true;
+    }
+    return false;
+  };
   const handleScroll = () => {
+    const { scrollTop, scrollHeight } = scrollNode;
     if (
       scrolledUp({
-        top: scrollNode.scrollTop,
-        height: scrollNode.scrollHeight,
+        top: scrollTop,
+        height: scrollHeight,
         programmatic: programmaticHolds > 0,
       }) &&
       (selectingText() || frameHasInput()) &&
       // LegendList updates its scroll state on the next animation frame.
       resolveTimelineIsAtEnd({
-        contentLength: scrollNode.scrollHeight,
-        scroll: scrollNode.scrollTop,
+        contentLength: scrollHeight,
+        scroll: scrollTop,
         scrollLength: scrollNode.clientHeight,
       }) === false
     ) {
@@ -196,9 +201,7 @@ export function attachTimelineViewport(
   const handleFrameResize = (event: MessageEvent) => {
     const height = readHtmlRenderContentHeight(event.data);
     if (height === undefined) return;
-    const frame = [...scrollNode.querySelectorAll("iframe")].find(
-      (frame) => frame.contentWindow === event.source,
-    );
+    const frame = [...frames].find((frame) => frame.contentWindow === event.source);
     if (!frame) return;
     const previous = frameHeights.get(frame);
     frameHeights.set(frame, height);

@@ -27,6 +27,7 @@ import { ComposerStashMenu } from "./ComposerStashMenu";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
+import { usePasteToFocusComposer } from "./usePasteToFocusComposer";
 
 const shortcutContext = {
   terminalFocus: false,
@@ -278,6 +279,51 @@ it("runs a side chat's composer chords only from its composer, and never thread.
 
   expect(toggles).toEqual(["model"]);
   expect(stops).toEqual([]);
+});
+
+it("keeps a pop-out's form and secret request input out of the thread draft", async () => {
+  const draft: string[] = [];
+  function PopOutChat() {
+    usePasteToFocusComposer(ThreadId.make("popout"), {
+      current: {
+        isModelPickerOpen: () => false,
+        pasteTextAtEnd: (data: DataTransfer) => {
+          draft.push(data.getData("text/plain"));
+          return true;
+        },
+      } as Partial<ChatComposerHandle> as ChatComposerHandle,
+    });
+    return <Chat composerKeys={draft} />;
+  }
+
+  const frame = document.createElement("iframe");
+  document.body.append(frame);
+  using stack = new DisposableStack();
+  stack.defer(() => frame.remove());
+  const view = frame.contentWindow as Window & typeof globalThis;
+  await using _screen = await render(
+    <OwnerWindowContext value={view}>
+      <PopOutChat />
+    </OwnerWindowContext>,
+    options,
+  );
+  const field = view.document.createElement("input");
+  const request = view.document.createElement("div");
+  request.dataset.v2ItemType = "secret_request";
+  const label = view.document.createElement("span");
+  request.append(label);
+  view.document.body.append(field, request);
+  const clipboardData = new view.DataTransfer();
+  clipboardData.setData("text/plain", "sample");
+  const typeAndPaste = (target: HTMLElement) => {
+    target.dispatchEvent(new view.KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    target.dispatchEvent(new view.ClipboardEvent("paste", { clipboardData, bubbles: true }));
+  };
+  typeAndPaste(field);
+  typeAndPaste(label);
+  expect(draft).toEqual([]);
+  typeAndPaste(view.document.body);
+  expect(draft).toEqual(["a", "sample"]);
 });
 
 it("stops its own thread from a thread pop-out window", async () => {

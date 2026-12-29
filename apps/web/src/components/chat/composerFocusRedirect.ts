@@ -1,10 +1,11 @@
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
-import { eventDocument } from "~/lib/ownerWindow";
+import { eventDocument, isElementOfAnyWindow } from "~/lib/ownerWindow";
 
 export const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   "input",
   "textarea",
   "select",
+  '[contenteditable=""]',
   '[contenteditable="true"]',
   '[contenteditable="plaintext-only"]',
   '[role="textbox"]',
@@ -43,11 +44,11 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
 export function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();
   if (path.length === 0) {
-    return event.target instanceof Element && event.target.closest(selector) !== null;
+    return isElementOfAnyWindow(event.target) && event.target.closest(selector) !== null;
   }
   let lastElement: Element | null = null;
   for (const target of path) {
-    if (!(target instanceof Element)) continue;
+    if (!isElementOfAnyWindow(target)) continue;
     if (target.matches(selector)) return true;
     lastElement = target;
   }
@@ -57,7 +58,12 @@ export function eventPathContainsSelector(event: Event, selector: string): boole
     : false;
 }
 
-const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
+const KEEP_INPUT_AT_TARGET_SELECTOR = [
+  TYPE_TO_FOCUS_EDITABLE_SELECTOR,
+  TYPE_TO_FOCUS_INTERACTIVE_SELECTOR,
+  // Keep typing and paste anywhere in a secret request out of the persisted draft.
+  '[data-v2-item-type="secret_request"]',
+].join(",");
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
 const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 
@@ -92,17 +98,14 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     .composedPath()
     .some(
       (target) =>
-        target instanceof Element &&
+        isElementOfAnyWindow(target) &&
         (target.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(key) ?? false),
     );
 }
 
 export function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
-  if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
-  // Never persist or send secret-request typing through the composer.
-  if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
-  if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
+  if (eventPathContainsSelector(event, KEEP_INPUT_AT_TARGET_SELECTOR)) return false;
   const doc = eventDocument(event);
   if (doc.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
   if (doc.querySelector('[data-chat-column-maximized-away="true"]')) return false;
