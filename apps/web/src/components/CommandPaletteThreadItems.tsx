@@ -142,9 +142,9 @@ function useThreadActionItems(input: {
       projectByKey,
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
-      renderTrailingContent: (thread) => (
+      renderTrailingContent: (thread, search) => (
         <>
-          <PaletteThreadPullRequestNumber thread={thread} />
+          {search.pullRequests?.length ? <PaletteThreadPullRequestNumber thread={thread} /> : null}
           <ThreadRowTrailingStatus thread={thread} />
         </>
       ),

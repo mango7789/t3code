@@ -177,7 +177,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
           )
         }
         estimatedItemSize={40}
-        drawDistance={400}
+        drawDistance={160}
         onLayout={updateScrollFade}
         onScroll={updateScrollFade}
         onReady={updateScrollFade}

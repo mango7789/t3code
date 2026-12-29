@@ -486,7 +486,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
     icon: ReactNode;
     renderLeadingContent?: (thread: TThread) => ReactNode;
-    renderTrailingContent?: (thread: TThread) => ReactNode;
+    renderTrailingContent?: (thread: TThread, search: ThreadSearchSubject) => ReactNode;
     renderDescription?: (thread: TThread, meta: { projectTitle: string | undefined }) => ReactNode;
     runThread: (thread: TThread) => Promise<void>;
     /** Makes the environment searchable; pass it only with two or more environments. */
@@ -516,8 +516,14 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
       descriptionParts.push(resolve(msg("Current thread")));
     }
 
+    // The shell itself keys the subject cache, so a copy would rebuild it every time.
+    const threadSearch = threadSearchSubject(
+      thread,
+      searchableProjectTitle,
+      input.environmentLabelOf?.(thread),
+    );
     const leadingContent = input.renderLeadingContent?.(thread);
-    const trailingContent = input.renderTrailingContent?.(thread);
+    const trailingContent = input.renderTrailingContent?.(thread, threadSearch);
     const description = input.renderDescription
       ? input.renderDescription(thread, { projectTitle })
       : descriptionParts.join(` · `);
@@ -528,12 +534,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         value: `thread:${thread.environmentId}:${thread.id}`,
         threadRef: { environmentId: thread.environmentId, threadId: thread.id },
         searchTerms: [thread.title],
-        // The shell itself keys the subject cache, so a copy would rebuild it every time.
-        threadSearch: threadSearchSubject(
-          thread,
-          searchableProjectTitle,
-          input.environmentLabelOf?.(thread),
-        ),
+        threadSearch,
         title: thread.title,
         description,
         descriptionBelow: true,
