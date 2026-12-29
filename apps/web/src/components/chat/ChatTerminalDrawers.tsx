@@ -63,12 +63,6 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
       ),
     ),
   );
-  const serverThreadRefs = useThreadRefs();
-  const serverThreadKeys = serverThreadRefs.map(scopedThreadKey);
-  const draftThreadsByThreadKey = useComposerDraftStore((store) => store.draftThreadsByThreadKey);
-  const draftThreadKeys = Object.values(draftThreadsByThreadKey).map((draftThread) =>
-    scopedThreadKey(scopeThreadRef(draftThread.environmentId, draftThread.threadId)),
-  );
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const activeTerminalDrawerPresence = usePanelPresence(
@@ -80,16 +74,26 @@ export function ChatTerminalDrawers(props: ChatTerminalDrawersProps) {
   );
   const [mountedTerminalThreadKeys, setMountedTerminalThreadKeys] = useState<string[]>([]);
   const inMainWindow = useOwnerWindow() === window;
-  const poppedOutThreadKeys = useThreadPopoutStore(
-    useShallow((state) => state.popouts.map((popout) => popout.key)),
-  );
-  const existingOpenTerminalThreadKeys = (() => {
-    if (!inMainWindow) return [];
-    const existingThreadKeys = new Set<string>([...serverThreadKeys, ...draftThreadKeys]);
-    return openTerminalThreadKeys.filter(
-      (nextThreadKey) =>
-        existingThreadKeys.has(nextThreadKey) && !poppedOutThreadKeys.includes(nextThreadKey),
+  // The active drawer is mounted independently. Only retained background drawers
+  // need to check whether their threads still exist in this window.
+  const checkHidden =
+    inMainWindow &&
+    mountedTerminalThreadKeys.some(
+      (key) => key !== activeThreadKey && openTerminalThreadKeys.includes(key),
     );
+  const serverThreadRefs = useThreadRefs(checkHidden);
+  const draftThreads = useComposerDraftStore((store) =>
+    checkHidden ? store.draftThreadsByThreadKey : null,
+  );
+  const popouts = useThreadPopoutStore((state) => (checkHidden ? state.popouts : null));
+  const existingOpenTerminalThreadKeys = (() => {
+    if (!draftThreads || !popouts) return [];
+    const existing = new Set(serverThreadRefs.map(scopedThreadKey));
+    for (const draft of Object.values(draftThreads)) {
+      existing.add(scopedThreadKey(scopeThreadRef(draft.environmentId, draft.threadId)));
+    }
+    for (const { key } of popouts) existing.delete(key);
+    return openTerminalThreadKeys.filter((key) => existing.has(key));
   })();
   const reconciledMountedTerminalThreadKeys = reconcileMountedTerminalThreadIds({
     currentThreadIds: mountedTerminalThreadKeys,

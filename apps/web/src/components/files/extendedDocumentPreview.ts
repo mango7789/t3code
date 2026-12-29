@@ -733,6 +733,10 @@ function notebookText(value: unknown, limit = NOTEBOOK_TEXT_LIMIT): string {
   if (result.length > limit) throw new PreviewError({ code: "notebook-cell-too-large" });
   return result;
 }
+function notebookLatex(value: unknown) {
+  const text = notebookText(value, Infinity);
+  return text.trim() && text.length <= NOTEBOOK_TEXT_LIMIT ? text : undefined;
+}
 // IPython traceback frames carry ANSI SGR colors and may omit a final newline.
 function tracebackLines(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
@@ -806,6 +810,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
           output.text ??
             (plainIsBlank ? undefined : data["text/plain"]) ??
             data["text/markdown"] ??
+            notebookLatex(data["text/latex"]) ??
             tracebackLines(output.traceback),
         );
         const text =

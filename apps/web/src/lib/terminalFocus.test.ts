@@ -114,12 +114,22 @@ describe("focusTerminal", () => {
     expect(focus).not.toHaveBeenCalled();
 
     panel.open(ref, "diff");
-    const reopenedDiffId = selectThreadRightPanelState(
+    const lastDiffId = selectThreadRightPanelState(
       useRightPanelStore.getState().byThreadKey,
       ref,
     ).activeSurfaceId!;
-    panel.closeSurface(ref, reopenedDiffId);
-    focusPanelTerminalAfterClose(ref, reopenedDiffId);
+    panel.closeSurface(ref, lastDiffId);
+    focusPanelTerminalAfterClose(ref, lastDiffId);
+    // Closing the last file tab leaves terminals in the background.
+    expect(focus).not.toHaveBeenCalled();
+
+    panel.openTerminal(ref, "b");
+    const secondTerminalId = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      ref,
+    ).activeSurfaceId!;
+    panel.closeSurface(ref, secondTerminalId);
+    focusPanelTerminalAfterClose(ref, secondTerminalId);
     expect(focus).toHaveBeenCalledTimes(1);
     unregister();
   });

@@ -47,3 +47,23 @@ it("reopens the existing panel and selects a running terminal in its split", () 
     ).terminalIds,
   ).toEqual([]);
 });
+
+it("keeps the maximized diff open when revealing its docked terminal", () => {
+  const panels = useRightPanelStore.getState();
+  panels.open(threadRef, "diff");
+  panels.setMaximized(threadRef, true);
+  revealThreadTerminal(threadRef, "shell");
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toMatchObject({
+    isOpen: true,
+    maximized: true,
+    activeSurfaceId: "diff",
+  });
+  expect(
+    selectThreadTerminalUiState(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+      threadRef,
+    ).terminalOpen,
+  ).toBe(true);
+});
