@@ -8,12 +8,9 @@ import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePull
 import { useStableCallback } from "~/hooks/useStableCallback";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
+import { referencesNameLink } from "@t3tools/shared/paletteSearch";
 import {
-  findNamedThreadPullRequest,
-  foldSearchQuery,
-  referencesNameLink,
-} from "@t3tools/shared/paletteSearch";
-import {
+  type ThreadSearchPullRequest,
   threadSearchPullRequests,
   visibleThreadPullRequests,
 } from "@t3tools/shared/threadPullRequests";
@@ -71,7 +68,7 @@ import { vcsEnvironment } from "../state/vcs";
 import { useUiStateStore } from "../uiStateStore";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
-  pullRequestMatchesSearchQuery,
+  findSearchPullRequest,
   resolveThreadLastVisitedAt,
   resolveThreadStatusPill,
   type ThreadStatusPill,
@@ -1443,27 +1440,40 @@ export function ThreadSearchPullRequestNumber({
   enabled?: boolean;
   settled?: boolean;
 }) {
-  const match = findNamedThreadPullRequest(
-    foldSearchQuery(query),
-    threadSearchPullRequests(thread),
+  const match = findSearchPullRequest(threadSearchPullRequests(thread), query);
+  if (!match) return null;
+  return (
+    <MatchedPullRequestNumber thread={thread} match={match} enabled={enabled} settled={settled} />
   );
-  const matched = match !== undefined || pullRequestMatchesSearchQuery(thread, query);
+}
+
+function MatchedPullRequestNumber({
+  thread,
+  match,
+  enabled,
+  settled,
+}: {
+  thread: SidebarThreadSummary;
+  match: ThreadSearchPullRequest;
+  enabled: boolean;
+  settled: boolean;
+}) {
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
-  const linked = useLinkedThreadPullRequest(
+  const linked = useLinkedThreadPullRequestWithSupport(
     thread.environmentId,
     thread.linkedPullRequest,
-    enabled && matched,
+    enabled,
     thread.pullRequests,
     thread.branchPullRequest,
     thread.projectId,
+    supportsMultiplePullRequests,
   );
   const m = useMessages();
   const badge = useSharedThreadPullRequestBadge(
     thread.environmentId,
     thread.projectId,
-    matched && supportsMultiplePullRequests ? thread.pullRequests : undefined,
+    supportsMultiplePullRequests ? thread.pullRequests : undefined,
   );
-  if (!matched) return null;
   const current = supportsMultiplePullRequests
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
@@ -1472,22 +1482,16 @@ export function ThreadSearchPullRequestNumber({
   const stored =
     current ??
     [thread.linkedPullRequest, thread.branchPullRequest].find(
-      (reference) =>
-        reference != null &&
-        (match
-          ? referencesNameLink(match.references, reference.url)
-          : pullRequestMatchesSearchQuery({ linkedPullRequest: reference }, query)),
+      (reference) => reference != null && referencesNameLink(match.references, reference.url),
     );
-  const currentNumber = pr?.number ?? stored?.number;
-  const number = match?.number ?? currentNumber;
+  const number = match.number;
   const url = pr?.url ?? stored?.url;
-  const matchesCurrent =
-    match === undefined || (url !== undefined && referencesNameLink(match.references, url));
+  const matchesCurrent = url !== undefined && referencesNameLink(match.references, url);
   // A branch PR can match search without belonging to the linked group, even at the same number.
   const inGroup =
     matchesCurrent ||
-    visibleThreadPullRequests(thread.pullRequests ?? []).some(
-      (link) => match !== undefined && referencesNameLink(match.references, link.url),
+    visibleThreadPullRequests(thread.pullRequests ?? []).some((link) =>
+      referencesNameLink(match.references, link.url),
     );
   const presentation = resolveThreadPullRequestBadgePresentation(
     {
@@ -1495,7 +1499,7 @@ export function ThreadSearchPullRequestNumber({
       number,
       url: matchesCurrent
         ? url
-        : match?.references.find((reference) => /^https?:\/\//.test(reference)),
+        : match.references.find((reference) => /^https?:\/\//.test(reference)),
       status: matchesCurrent ? prStatusIndicator(pr, linked?.sourceControlProvider, m) : null,
     },
     m,
@@ -1503,9 +1507,7 @@ export function ThreadSearchPullRequestNumber({
   if (presentation === null) return null;
   // Only stacks omit the number in their accessible label.
   const label =
-    number !== undefined && inGroup && badge?.kind === "stack"
-      ? `#${number}, ${presentation.label}`
-      : presentation.label;
+    inGroup && badge?.kind === "stack" ? `#${number}, ${presentation.label}` : presentation.label;
   const state =
     badge && presentation.more > 0
       ? badge.state
@@ -1527,18 +1529,8 @@ export function ThreadSearchPullRequestNumber({
             : presentation.toneClassName,
       )}
     >
-      {number !== undefined ? (
-        <>
-          <span className="font-mono">#{number}</span>
-          {presentation.more > 0 ? <span className="opacity-60">+{presentation.more}</span> : null}
-        </>
-      ) : (
-        <>
-          {/* text-current opts out of the command palette's muted icon color. */}
-          <presentation.Icon aria-hidden className="size-3 shrink-0 text-current" />
-          <span>{presentation.text}</span>
-        </>
-      )}
+      <span className="font-mono">#{number}</span>
+      {presentation.more > 0 ? <span className="opacity-60">+{presentation.more}</span> : null}
     </span>
   );
 }

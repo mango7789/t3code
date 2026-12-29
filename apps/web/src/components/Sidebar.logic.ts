@@ -16,7 +16,12 @@ import {
   waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
+import {
+  findNamedThreadPullRequest,
+  foldSearchQuery,
+  foldWords,
+} from "@t3tools/shared/paletteSearch";
+import type { ThreadSearchPullRequest } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
 import { type M, mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
@@ -49,7 +54,6 @@ import {
   type ThreadSortInput,
 } from "@t3tools/client-runtime/state/thread-sort";
 import type { SidebarThreadSummary, Thread } from "../types";
-import { normalizeSearchText } from "../lib/utils";
 import { isLatestRunSettled } from "../session-logic";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { observeIntersection } from "../lib/observeIntersection";
@@ -1246,14 +1250,22 @@ export type SidebarTopStatusKind =
 
 export { pinOrderKeyBetween };
 
-export function pullRequestMatchesSearchQuery(
-  pullRequest: Parameters<typeof threadPullRequestSearchTerms>[0],
+export function findSearchPullRequest(
+  pullRequests: readonly ThreadSearchPullRequest[],
   query: string,
-): boolean {
-  const normalizedQuery = normalizeSearchText(query);
-  if (normalizedQuery.length === 0) return false;
-  const haystack = normalizeSearchText(threadPullRequestSearchTerms(pullRequest).join(" "));
-  return normalizedQuery.split(" ").every((token) => haystack.includes(token));
+): ThreadSearchPullRequest | undefined {
+  if (!pullRequests.length) return undefined;
+  const folded = foldSearchQuery(query);
+  if (!folded) return undefined;
+  const named = findNamedThreadPullRequest(folded, pullRequests);
+  if (named) return named;
+
+  // A badge identifies one PR. Words split across two linked PRs cannot identify either.
+  const tokens = folded.startsWith('"') ? [folded.slice(1, -1)] : folded.split(" ");
+  return pullRequests.find(({ number, title, references }) => {
+    const text = foldWords([`#${number}`, title, ...references].join(" "));
+    return tokens.every((token) => text.includes(token));
+  });
 }
 
 export const ADD_PROJECT_SCOPE_ITEM_VALUE = "add-project";
