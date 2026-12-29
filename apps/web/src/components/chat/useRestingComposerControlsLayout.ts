@@ -55,7 +55,7 @@ export function useRestingComposerControlsLayout(
       stopObserving = observeResize(
         [
           currentHost,
-          controls,
+          ...(controls === currentHost ? [] : [controls]),
           ...controls.querySelectorAll<HTMLElement>(
             "[data-resting-block], [data-composer-control-label], [data-chat-provider-model-picker-label]",
           ),
@@ -65,13 +65,22 @@ export function useRestingComposerControlsLayout(
       measure();
     };
     observeControls();
-    const mutations = new MutationObserver(observeControls);
+    const mutations = new MutationObserver((records) => {
+      // The quota strip sizes itself in the remaining space. Its live numbers can't resize a control.
+      if (
+        records.every(({ target }) => target.parentElement?.closest("[data-composer-quota-strip]"))
+      )
+        return;
+      if (records.some(({ type }) => type === "childList")) observeControls();
+      else measure();
+    });
     mutations.observe(controls, { childList: true, subtree: true, characterData: true });
-    document.fonts.addEventListener("loadingdone", measure);
+    const { fonts } = controls.ownerDocument;
+    fonts.addEventListener("loadingdone", measure);
     return () => {
       stopObserving();
       mutations.disconnect();
-      document.fonts.removeEventListener("loadingdone", measure);
+      fonts.removeEventListener("loadingdone", measure);
     };
   }, [host, controls, useControlsAsHost, measure]);
 

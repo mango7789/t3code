@@ -1,3 +1,6 @@
+import type { OrchestrationV2ProviderTurn, ProviderThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+
 const formats = new Map<string, Intl.NumberFormat>();
 
 function formatFraction(value: number, locale: string | undefined): string {
@@ -29,4 +32,37 @@ export function formatContextWindowTokens(
     return `${Math.round(value / 1_000)}k`;
   }
   return `${formatFraction(Math.round(value / 100_000) / 10, locale)}m`;
+}
+
+export function turnRate(turn: OrchestrationV2ProviderTurn | undefined) {
+  const usage = turn?.turnTokenUsage;
+  if (
+    !turn?.completedAt ||
+    !turn.startedAt ||
+    turn.status !== "completed" ||
+    usage?.usageStatus !== "complete" ||
+    usage.localCommand ||
+    usage.outputTokens <= 0
+  )
+    return null;
+  const time = DateTime.toEpochMillis(turn.completedAt);
+  const duration = (time - DateTime.toEpochMillis(turn.startedAt)) / 1000;
+  return duration > 0
+    ? {
+        id: turn.id,
+        time,
+        duration,
+        output: usage.outputTokens,
+        speed: usage.outputTokens / duration,
+      }
+    : null;
+}
+
+export function latestMeasuredTurn(
+  turns: readonly OrchestrationV2ProviderTurn[],
+  providerThreadId: ProviderThreadId,
+) {
+  return turns.findLast(
+    (turn) => turn.providerThreadId === providerThreadId && turnRate(turn) !== null,
+  );
 }

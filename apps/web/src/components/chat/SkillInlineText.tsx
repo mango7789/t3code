@@ -1,9 +1,8 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import type { EnvironmentId, ScopedThreadRef, ServerProviderSkill } from "@t3tools/contracts";
-import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { formatProviderSkillDisplayName, matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { T, useGT } from "gt-react";
 import { Children, cloneElement, isValidElement, type ReactNode } from "react";
-import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 
 import { useRightPanelStore } from "~/rightPanelStore";
 import { SKILL_CHIP_ICON_SVG } from "../composerInlineChip";
@@ -75,16 +74,24 @@ export function renderSkillInlineMarkdownChildren(
   threadRef: ScopedThreadRef | undefined,
   environmentId: EnvironmentId | null,
 ): ReactNode {
+  function renderText(text: string) {
+    // Skills accept any currency symbol, including the full-width dollar sign.
+    if (!text.includes("model:") && (skills.length === 0 || !/\p{Sc}/u.test(text))) {
+      return text;
+    }
+    return (
+      <SkillInlineText
+        text={text}
+        skills={skills}
+        threadRef={threadRef}
+        environmentId={environmentId}
+      />
+    );
+  }
+  if (typeof children === "string") return renderText(children);
   return Children.map(children, (child) => {
     if (typeof child === "string") {
-      return (
-        <SkillInlineText
-          text={child}
-          skills={skills}
-          threadRef={threadRef}
-          environmentId={environmentId}
-        />
-      );
+      return renderText(child);
     }
     if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(child)) {
       return child;
@@ -97,11 +104,13 @@ export function renderSkillInlineMarkdownChildren(
     if (!("children" in child.props)) {
       return child;
     }
-    return cloneElement(
-      child,
-      undefined,
-      renderSkillInlineMarkdownChildren(child.props.children, skills, threadRef, environmentId),
+    const content = renderSkillInlineMarkdownChildren(
+      child.props.children,
+      skills,
+      threadRef,
+      environmentId,
     );
+    return content === child.props.children ? child : cloneElement(child, undefined, content);
   });
 }
 

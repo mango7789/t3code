@@ -11,14 +11,13 @@ import {
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
 import { Link } from "@tanstack/react-router";
-import * as DateTime from "effect/DateTime";
 import { GaugeIcon, LayersIcon } from "lucide-react";
 import { memo } from "react";
 import { T, useGT } from "gt-react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
-import { formatContextWindowTokens } from "../../lib/contextWindow";
+import { formatContextWindowTokens, turnRate } from "../../lib/contextWindow";
 import { cn } from "../../lib/utils";
 import { formatQuotaResetTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -63,7 +62,7 @@ function contextTextToneClass(usedPct: number): string {
 
 const cardClass = "flex w-56 flex-col gap-2 p-1 tabular-nums";
 const labelClass =
-  "[text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1.5";
+  "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1.5";
 
 function Meter({ value, tone }: { value: number; tone: string }) {
   return (
@@ -82,24 +81,6 @@ function Reading({ label, value }: { label: React.ReactNode; value: React.ReactN
   );
 }
 
-function turnRate(turn: OrchestrationV2ProviderTurn | undefined) {
-  const usage = turn?.turnTokenUsage;
-  if (
-    !turn?.completedAt ||
-    !turn.startedAt ||
-    turn.status !== "completed" ||
-    usage?.usageStatus !== "complete" ||
-    usage.localCommand ||
-    usage.outputTokens <= 0
-  )
-    return null;
-  const duration =
-    (DateTime.toEpochMillis(turn.completedAt) - DateTime.toEpochMillis(turn.startedAt)) / 1000;
-  return duration > 0
-    ? { duration, output: usage.outputTokens, speed: usage.outputTokens / duration }
-    : null;
-}
-
 function SpeedHistory({
   turns,
   latest,
@@ -115,8 +96,7 @@ function SpeedHistory({
     if (!item || item.providerThreadId !== latest.providerThreadId || item.model !== latest.model)
       continue;
     const sample = turnRate(item);
-    if (sample && item.completedAt)
-      samples.push({ ...sample, id: item.id, time: DateTime.toEpochMillis(item.completedAt) });
+    if (sample) samples.push(sample);
   }
   if (samples.length < 2) return null;
   const peak = Math.max(...samples.map((item) => item.speed));
@@ -403,146 +383,174 @@ export const ComposerQuotaStrip = memo(function ComposerQuotaStrip({
       : null;
   if (!contextInfo && !activeQuota && !rate) return null;
 
+  // Share the available width with long model names. Keep the icons and their tooltips
+  // when only part of the readout fits, with TPS the last label to go.
+  const count = Number(!!rate) + Number(!!contextInfo) + Number(!!activeQuota);
+  const compactLabel =
+    count === 3
+      ? "@max-[21.5rem]/quota:sr-only"
+      : count === 2
+        ? "@max-[15.5rem]/quota:sr-only"
+        : "@max-[8.5rem]/quota:sr-only";
+  const compactRate =
+    count === 3
+      ? "@max-[12.5rem]/quota:sr-only"
+      : count === 2
+        ? "@max-[10rem]/quota:sr-only"
+        : compactLabel;
   return (
     <TooltipProvider delay={80} closeDelay={0}>
-      <div
-        data-composer-quota-strip="true"
-        className="me-[5px] hidden sm:flex shrink-0 items-center gap-4 text-sm font-medium tabular-nums select-none *:gap-1.5"
-      >
-        {rate && turn ? (
-          <Tooltip>
-            <TooltipTrigger
-              delay={80}
-              render={
-                <span className="inline-flex cursor-default items-center text-muted-foreground whitespace-nowrap" />
-              }
-            >
-              <GaugeIcon className="size-4" />
-              <span className={labelClass}>
-                {rate.speed.toLocaleString(locale, { maximumFractionDigits: 1 })} TPS
-              </span>
-            </TooltipTrigger>
-            <TooltipPopup>
-              <div className={cn(cardClass, "w-64")}>
-                <div className="truncate font-medium">{turn.model}</div>
-                <Reading
-                  label={gt`Latest turn`}
-                  value={rate.speed.toLocaleString(locale, { maximumFractionDigits: 1 }) + " TPS"}
-                />
-                <Reading
-                  label={gt({ context: "output tokens" })`Output`}
-                  value={rate.output.toLocaleString(locale) + " " + gt`Tokens`}
-                />
-                <Reading
-                  label={gt`Duration`}
-                  value={rate.duration.toLocaleString(locale, { maximumFractionDigits: 2 }) + " s"}
-                />
-                {cacheHit !== null ? (
-                  <Reading label={gt`Cache hit`} value={cacheHit + "%"} />
-                ) : null}
-                {recentTurns ? <SpeedHistory turns={recentTurns} latest={turn} /> : null}
-              </div>
-            </TooltipPopup>
-          </Tooltip>
-        ) : null}
-        {contextInfo ? (
-          <Tooltip>
-            <TooltipTrigger
-              delay={80}
-              render={
-                <span className="inline-flex cursor-default items-center text-muted-foreground" />
-              }
-            >
-              <LayersIcon className={cn("size-4", contextToneClass(contextInfo.pct))} />
-              <span className={cn(labelClass, contextTextToneClass(contextInfo.pct))}>
-                {contextInfo.label}
-              </span>
-            </TooltipTrigger>
-            <TooltipPopup>
-              <div className={cardClass}>
-                <Reading label={gt`Context window`} value={contextInfo.label} />
-                <Meter value={contextInfo.pct} tone={contextToneClass(contextInfo.pct)} />
-                <Reading
-                  label={gt({ context: "consumed usage" })`Used`}
-                  value={contextInfo.usedText + " / " + contextInfo.maxText}
-                />
-                <Reading
-                  label={gt({ context: "remaining usage" })`Left`}
-                  value={contextInfo.left}
-                />
-                {contextInfo.split ? (
-                  <div className="space-y-1 border-t pt-2">
-                    <Reading label={gt`Cached input`} value={contextInfo.split.cached} />
-                    <Reading label={gt`Uncached input`} value={contextInfo.split.fresh} />
-                  </div>
-                ) : null}
-              </div>
-            </TooltipPopup>
-          </Tooltip>
-        ) : null}
-
-        {activeQuota ? (
-          <Tooltip>
-            <TooltipTrigger
-              delay={80}
-              render={
-                <Link
-                  to="/usage"
-                  className="-mx-1 inline-flex items-center rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
-                />
-              }
-            >
-              <ConcentricRing outerPct={activeQuota.outerPct} innerPct={activeQuota.innerPct} />
-              <span className={labelClass}>
-                <span className={quotaToneClass(activeQuota.firstPct)}>
-                  {activeQuota.firstDisp}%
+      <div className="@container/quota hidden min-w-0 flex-[1_1_50%] sm:block">
+        <div
+          data-composer-quota-strip="true"
+          className={cn(
+            "ms-auto flex w-fit max-w-full items-center justify-end gap-6 pe-3.25 text-sm font-medium tabular-nums select-none *:min-w-0 *:gap-1.5 [&_svg]:shrink-0",
+            count === 3
+              ? "@max-[7rem]/quota:hidden"
+              : count === 2
+                ? "@max-[4.5rem]/quota:hidden"
+                : "@max-[2rem]/quota:hidden",
+          )}
+        >
+          {rate && turn ? (
+            <Tooltip>
+              <TooltipTrigger
+                delay={80}
+                render={
+                  <span className="inline-flex cursor-default items-center text-muted-foreground whitespace-nowrap" />
+                }
+              >
+                <GaugeIcon className="size-4" />
+                <span className={cn(labelClass, compactRate)}>
+                  {rate.speed.toLocaleString(locale, { maximumFractionDigits: 1 })} TPS
                 </span>
-                {activeQuota.secondDisp !== null && activeQuota.secondPct !== null ? (
-                  <>
-                    <span className="mx-1 text-muted-foreground/50">/</span>
-                    <span className={quotaToneClass(activeQuota.secondPct)}>
-                      {activeQuota.secondDisp}%
-                    </span>
-                  </>
-                ) : null}
-              </span>
-            </TooltipTrigger>
-            <TooltipPopup>
-              <div className="flex w-max max-w-full min-w-56 flex-col gap-2 p-1 tabular-nums">
-                <Reading
-                  label={activeQuota.driverName}
-                  value={
-                    showUsed
-                      ? gt({ context: "consumed usage" })`Used`
-                      : gt({ context: "remaining usage" })`Left`
-                  }
-                />
-                {activeQuota.group ? (
-                  <div className="truncate font-medium">{activeQuota.group}</div>
-                ) : null}
-                {activeQuota.windows.map(({ win, label }) => {
-                  const pct = remainingPercent(win);
-                  const display = usageLimitDisplayPercent(pct, showUsed);
-                  const resetsAt =
-                    win.resetsAt &&
-                    formatQuotaResetTimestamp(win.resetsAt, timestampFormat, locale);
-                  return (
-                    <div key={win.kind + win.label} className="space-y-1">
-                      <Reading
-                        label={<span className="block truncate">{label}</span>}
-                        value={display + "%"}
-                      />
-                      <Meter value={display} tone={quotaToneClass(pct)} />
-                      {resetsAt ? (
-                        <div className="text-muted-foreground">{gt`Resets ${{ resetsAt }}`}</div>
-                      ) : null}
+              </TooltipTrigger>
+              <TooltipPopup>
+                <div className={cn(cardClass, "w-64")}>
+                  <div className="truncate font-medium">{turn.model}</div>
+                  <Reading
+                    label={gt`Latest turn`}
+                    value={rate.speed.toLocaleString(locale, { maximumFractionDigits: 1 }) + " TPS"}
+                  />
+                  <Reading
+                    label={gt({ context: "output tokens" })`Output`}
+                    value={rate.output.toLocaleString(locale) + " " + gt`Tokens`}
+                  />
+                  <Reading
+                    label={gt`Duration`}
+                    value={
+                      rate.duration.toLocaleString(locale, { maximumFractionDigits: 2 }) + " s"
+                    }
+                  />
+                  {cacheHit !== null ? (
+                    <Reading label={gt`Cache hit`} value={cacheHit + "%"} />
+                  ) : null}
+                  {recentTurns ? <SpeedHistory turns={recentTurns} latest={turn} /> : null}
+                </div>
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+          {contextInfo ? (
+            <Tooltip>
+              <TooltipTrigger
+                delay={80}
+                render={
+                  <span className="inline-flex cursor-default items-center text-muted-foreground" />
+                }
+              >
+                <LayersIcon className={cn("size-4", contextToneClass(contextInfo.pct))} />
+                <span
+                  className={cn(labelClass, compactLabel, contextTextToneClass(contextInfo.pct))}
+                >
+                  {contextInfo.label}
+                </span>
+              </TooltipTrigger>
+              <TooltipPopup>
+                <div className={cardClass}>
+                  <Reading label={gt`Context window`} value={contextInfo.label} />
+                  <Meter value={contextInfo.pct} tone={contextToneClass(contextInfo.pct)} />
+                  <Reading
+                    label={gt({ context: "consumed usage" })`Used`}
+                    value={contextInfo.usedText + " / " + contextInfo.maxText}
+                  />
+                  <Reading
+                    label={gt({ context: "remaining usage" })`Left`}
+                    value={contextInfo.left}
+                  />
+                  {contextInfo.split ? (
+                    <div className="space-y-1 border-t pt-2">
+                      <Reading label={gt`Cached input`} value={contextInfo.split.cached} />
+                      <Reading label={gt`Uncached input`} value={contextInfo.split.fresh} />
                     </div>
-                  );
-                })}
-              </div>
-            </TooltipPopup>
-          </Tooltip>
-        ) : null}
+                  ) : null}
+                </div>
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+
+          {activeQuota ? (
+            <Tooltip>
+              <TooltipTrigger
+                delay={80}
+                render={
+                  <Link
+                    to="/usage"
+                    className="-mx-1 inline-flex items-center rounded-md px-1 py-0.5 transition-colors hover:bg-muted/70"
+                  />
+                }
+              >
+                <ConcentricRing outerPct={activeQuota.outerPct} innerPct={activeQuota.innerPct} />
+                <span className={cn(labelClass, compactLabel)}>
+                  <span className={quotaToneClass(activeQuota.firstPct)}>
+                    {activeQuota.firstDisp}%
+                  </span>
+                  {activeQuota.secondDisp !== null && activeQuota.secondPct !== null ? (
+                    <>
+                      <span className="mx-1 text-muted-foreground/50">/</span>
+                      <span className={quotaToneClass(activeQuota.secondPct)}>
+                        {activeQuota.secondDisp}%
+                      </span>
+                    </>
+                  ) : null}
+                </span>
+              </TooltipTrigger>
+              <TooltipPopup>
+                <div className="flex w-max max-w-full min-w-56 flex-col gap-2 p-1 tabular-nums">
+                  <Reading
+                    label={activeQuota.driverName}
+                    value={
+                      showUsed
+                        ? gt({ context: "consumed usage" })`Used`
+                        : gt({ context: "remaining usage" })`Left`
+                    }
+                  />
+                  {activeQuota.group ? (
+                    <div className="truncate font-medium">{activeQuota.group}</div>
+                  ) : null}
+                  {activeQuota.windows.map(({ win, label }) => {
+                    const pct = remainingPercent(win);
+                    const display = usageLimitDisplayPercent(pct, showUsed);
+                    const resetsAt =
+                      win.resetsAt &&
+                      formatQuotaResetTimestamp(win.resetsAt, timestampFormat, locale);
+                    return (
+                      <div key={win.kind + win.label} className="space-y-1">
+                        <Reading
+                          label={<span className="block truncate">{label}</span>}
+                          value={display + "%"}
+                        />
+                        <Meter value={display} tone={quotaToneClass(pct)} />
+                        {resetsAt ? (
+                          <div className="text-muted-foreground">{gt`Resets ${{ resetsAt }}`}</div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+        </div>
       </div>
     </TooltipProvider>
   );

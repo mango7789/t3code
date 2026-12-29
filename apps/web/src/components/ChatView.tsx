@@ -4,6 +4,7 @@ import { ThreadAutomationsPanel } from "./chat/ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./chat/ThreadRelationshipsControl";
 import { ThreadServersPanel } from "./chat/ThreadServersPanel";
 import { RepositoryActions } from "./chat/ThreadRepositorySections";
+import { useChatThreadSnapshot } from "./chat/useChatThreadSnapshot";
 import { useStableTurnEdits } from "./chat/useTimelineRows";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
@@ -122,7 +123,6 @@ import {
   canResumeThread,
   deriveProviderSubagentStatus,
   deriveProviderExtensionStatuses,
-  deriveReportedModelSelection,
   deriveResumableRunId,
   formatModelSelectionEffort,
   deriveRunlessWorkStartedAt,
@@ -158,7 +158,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
-import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
+import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -332,7 +332,7 @@ import {
   useQuietThreadProjection,
   useThreadUpdatedAt,
   useThreadLastVisitedAt,
-  useQuietThreadVisibleTurnItems,
+  type useQuietThreadVisibleTurnItems,
   useThreadError,
   useThreadStatus,
   useThreadHistory,
@@ -409,10 +409,7 @@ import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
 import { hasAvailableCompactionProvider } from "./chat/compaction.logic";
 import {
-  deriveLatestContextWindowSnapshot,
   hasDismissedResumeCompaction,
-  keptProviderTurns,
-  latestProviderTurnTokenUsage,
   shouldOfferResumeCompaction,
 } from "@t3tools/client-runtime/state/context-window";
 import {
@@ -661,8 +658,17 @@ export default function ChatView(props: ChatViewProps) {
     shellExists: serverThreadShell !== null,
     waitForShell: draftThread !== null,
   });
-  const serverThreadProjection = useQuietThreadProjection(routeThreadDetailRef);
-  const serverProjection = serverThreadProjection?.projection ?? null;
+  const {
+    serverProjection,
+    serverVisibleTurnItems,
+    reportedModelSelection,
+    retainedTurns,
+    lastCompletedTurn,
+    activeThreadLiveTokenUsage,
+    activeContextWindow,
+    hasDeferredTurnWork,
+    latestServerUserItem,
+  } = useChatThreadSnapshot(routeThreadDetailRef);
   // Only the shell-less fallback needs these; with a shell, the shell carries them.
   const fallbackDetailRef = serverThreadShell === null ? routeThreadDetailRef : null;
   const fallbackUpdatedAt = useThreadUpdatedAt(fallbackDetailRef);
@@ -688,9 +694,6 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
   });
   const composerDraftTarget = queuedRunEdit.draftTarget;
-  const reportedModelSelection = serverProjection
-    ? deriveReportedModelSelection(serverProjection)
-    : null;
   const threadStatus = useThreadStatus(routeThreadDetailRef);
   const threadSyncError = useThreadError(routeThreadDetailRef);
   const threadSyncPhase = resolveThreadSyncPhase({
@@ -711,24 +714,6 @@ export default function ChatView(props: ChatViewProps) {
   const threadDetailLoading = threadSyncPhase === "loading";
   // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
   const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
-  const activeProviderThread = serverProjection?.providerThreads.find(
-    (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
-  );
-  const retainedTurns = serverProjection ? keptProviderTurns(serverProjection) : [];
-  const lastCompletedTurn = activeProviderThread
-    ? retainedTurns.findLast(
-        (turn) =>
-          turn.providerThreadId === activeProviderThread.id &&
-          turn.status === "completed" &&
-          !turn.turnTokenUsage?.localCommand,
-      )
-    : undefined;
-  const activeThreadLiveTokenUsage = latestProviderTurnTokenUsage(
-    retainedTurns,
-    serverProjection,
-    activeProviderThread,
-  );
-  const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const needsStatistics = serverThreadShell !== null && !serverThreadShell.activityCounts;
   const partialStatistics =
@@ -748,9 +733,6 @@ export default function ChatView(props: ChatViewProps) {
       { signal },
     );
   };
-  const hasDeferredTurnWork = serverVisibleTurnItems.some(
-    (row) => row.item.deferredWork?.deferredTurn === true,
-  );
   const threadHistoryControls = (() => {
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
@@ -1271,9 +1253,6 @@ export default function ChatView(props: ChatViewProps) {
   const isLocalDraftThread = !isServerThread && localDraftThread !== undefined;
   const canCheckoutPullRequestIntoThread = canWriteSourceControl && isLocalDraftThread;
   const activeThreadId = activeThread?.id ?? null;
-  const latestServerUserItem = serverVisibleTurnItems.findLast(
-    (row) => row.item.type === "user_message",
-  )?.item;
   // Turn items can lag projection hydration; keep the environment locked through that gap.
   const hasThreadMessages =
     isServerThread &&
@@ -1430,16 +1409,21 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const activeProject = useProject(activeProjectRef);
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
-  const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  const activeProjectCwd = activeProject?.workspaceRoot ?? null;
+  const activeWorktreePath = activeThread?.worktreePath ?? null;
+  const gitStatusCwd = activeWorktreePath ?? activeProjectCwd;
+  const activeWorkspaceRoot = gitStatusCwd ?? undefined;
+  // A worktree can still have status before its project loads. Project actions wait for it.
+  const gitCwd = activeProject ? gitStatusCwd : null;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError =
     missingPath !== undefined || serverRuntime?.lastErrorCode === WORKSPACE_MISSING_ERROR_CODE;
   const workspaceRecovery = useEnvironmentQuery(
-    isServerThread && workspacePath !== undefined && missingPath === workspacePath
+    isServerThread && activeWorkspaceRoot !== undefined && missingPath === activeWorkspaceRoot
       ? filesystemEnvironment.workspaceRecovery({
           environmentId,
           input: {
-            path: workspacePath,
+            path: activeWorkspaceRoot,
             failureKey: serverRuntime?.lastErrorSource ?? activeLatestRun?.runId ?? routeThreadKey,
           },
         })
@@ -1447,14 +1431,14 @@ export default function ChatView(props: ChatViewProps) {
   );
   const missingWorkspace =
     isServerThread &&
-    workspacePath !== undefined &&
-    missingPath === workspacePath &&
+    activeWorkspaceRoot !== undefined &&
+    missingPath === activeWorkspaceRoot &&
     // A failed check, such as on a connection without filesystem read, must not block sending.
     workspaceRecovery.error === null &&
     workspaceRecovery.data?.entries[0]?.kind !== "directory"
       ? {
-          path: workspacePath,
-          changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
+          path: activeWorkspaceRoot,
+          changeProject: !activeWorktreePath && activeProject?.isScratch !== true,
           canMove:
             canMoveWorkspace &&
             canOperateThread &&
@@ -1587,12 +1571,6 @@ export default function ChatView(props: ChatViewProps) {
     : (primaryEnvironment?.serverConfig ?? null);
   const providerEnvironmentId = (activeThread ? activeEnvironment : primaryEnvironment)
     ?.environmentId;
-  const gitCwd = activeProject
-    ? projectScriptCwd({
-        project: { cwd: activeProject.workspaceRoot },
-        worktreePath: activeThread?.worktreePath ?? null,
-      })
-    : null;
   const providerStatuses = resolveProvidersForCwd(
     (providerEnvironmentId === undefined
       ? undefined
@@ -1837,11 +1815,6 @@ export default function ChatView(props: ChatViewProps) {
     isCompacting,
     runlessWorkStartedAt,
   });
-  const activeContextWindow = deriveLatestContextWindowSnapshot(
-    serverVisibleTurnItems ?? [],
-    activeThreadLiveTokenUsage,
-    activeProviderThread,
-  );
   const pendingBackgroundTasks = deriveThreadPendingBackgroundTasks(
     serverProjection,
     serverThreadShell,
@@ -2029,7 +2002,6 @@ export default function ChatView(props: ChatViewProps) {
     turnDiffSummaries.at(-1)?.completedAt ?? null,
   );
 
-  const gitStatusCwd = activeThread?.worktreePath ?? gitCwd;
   const gitStatusAtom =
     gitStatusCwd === null
       ? null
@@ -2146,9 +2118,6 @@ export default function ChatView(props: ChatViewProps) {
     ? activeProviderStatus
     : null;
   const hasTimelineTopBanner = Boolean(timelineThreadError) || visibleProviderStatus !== null;
-  const activeProjectCwd = activeProject?.workspaceRoot ?? null;
-  const activeThreadWorktreePath = activeThread?.worktreePath ?? null;
-  const activeWorkspaceRoot = activeThreadWorktreePath ?? activeProjectCwd ?? undefined;
   const turnEdits = useStableTurnEdits(serverVisibleTurnItems, activeWorkspaceRoot);
   const activeTerminalLaunchContext =
     terminalUiLaunchContext?.threadId === activeThreadId ? terminalUiLaunchContext : null;
@@ -2656,7 +2625,6 @@ export default function ChatView(props: ChatViewProps) {
     view,
   ]);
 
-  const activeWorktreePath = activeThread?.worktreePath ?? null;
   const derivedEnvMode: DraftThreadEnvMode = resolveEffectiveEnvMode({
     activeWorktreePath,
     hasServerThread: isServerThread,
@@ -3209,12 +3177,9 @@ export default function ChatView(props: ChatViewProps) {
     terminalUiLaunchContext !== null &&
     (terminalUiLaunchContext.threadId !== activeThreadId ||
       !terminalUiState.terminalOpen ||
-      (activeProjectCwd !== null &&
-        projectScriptCwd({
-          project: { cwd: activeProjectCwd },
-          worktreePath: activeThreadWorktreePath,
-        }) === terminalUiLaunchContext.cwd &&
-        (activeThreadWorktreePath ?? null) === terminalUiLaunchContext.worktreePath))
+      (gitCwd !== null &&
+        gitCwd === terminalUiLaunchContext.cwd &&
+        activeWorktreePath === terminalUiLaunchContext.worktreePath))
   ) {
     setTerminalUiLaunchContext(null);
   }
@@ -3398,7 +3363,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   // An embedded thread's commands run in its host's terminal, which is the host's checkout.
   const runsOutsideHostCheckout =
-    embedded && (activeThread?.worktreePath ?? null) !== (panelHostShell?.worktreePath ?? null);
+    embedded && activeWorktreePath !== (panelHostShell?.worktreePath ?? null);
   // Main-thread surfaces show this reason; `/side` sent anyway gets it as a toast.
   const sideChatDisabledReason =
     activeThread?.lineage.sideChat === true
@@ -3414,10 +3379,7 @@ export default function ChatView(props: ChatViewProps) {
               : sideChatsOffered && !isServerThread
                 ? gt`Side chats start after the first message.`
                 : sideChat.available &&
-                    orchestrationV2WorktreePending(
-                      activeThread?.worktreePath ?? null,
-                      serverProjection?.runs ?? [],
-                    )
+                    orchestrationV2WorktreePending(activeWorktreePath, serverProjection?.runs ?? [])
                   ? gt`Available once the thread's worktree is set up.`
                   : null;
   const openSideChatStable = useStableCallback(() => void sideChat.open());
@@ -3948,16 +3910,23 @@ export default function ChatView(props: ChatViewProps) {
       }}
     />
   ) : null;
+  // Streaming updates change the thread object, but the header and details only need its IDs.
+  const {
+    environmentId: panelEnvironmentId,
+    id: panelThreadId,
+    projectId: panelProjectId,
+  } = activeThread;
+  const showGitActions = serverConfig !== null && !activeProjectIsScratch;
   const panelToggleControlProps = {
     gitActions:
-      activeProject && gitCwd && serverConfig && !activeProjectIsScratch ? (
+      activeProject && gitCwd && showGitActions ? (
         <RepositoryActions
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
-          projectId={activeThread.projectId}
+          environmentId={panelEnvironmentId}
+          threadId={panelThreadId}
+          projectId={panelProjectId}
           isServerThread={isServerThread}
           gitCwd={gitCwd}
-          worktreePath={activeThread.worktreePath}
+          worktreePath={activeWorktreePath}
           isGitRepo={isGitRepo}
           name={activeProject.title}
           tracksFolders={!!activeProject.trackedFolders?.length}
@@ -3968,7 +3937,7 @@ export default function ChatView(props: ChatViewProps) {
     terminalActions: activeProject ? (
       <>
         <ProjectScriptsControl
-          environmentId={activeThread.environmentId}
+          environmentId={panelEnvironmentId}
           displayMode="panel"
           scripts={activeProjectScripts}
           cwd={gitCwd}
@@ -3979,25 +3948,19 @@ export default function ChatView(props: ChatViewProps) {
           onDeleteScript={scriptEditing.deleteProjectScript}
         />
         {isServerThread ? (
-          <ThreadServersPanel
-            environmentId={activeThread.environmentId}
-            threadId={activeThread.id}
-          />
+          <ThreadServersPanel environmentId={panelEnvironmentId} threadId={panelThreadId} />
         ) : null}
       </>
     ) : null,
     relatedThreads: isServerThread ? (
       <>
         <ThreadRelationshipsPanel
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
+          environmentId={panelEnvironmentId}
+          threadId={panelThreadId}
           showSideChats
           showLineage
         />
-        <ThreadAutomationsPanel
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
-        />
+        <ThreadAutomationsPanel environmentId={panelEnvironmentId} threadId={panelThreadId} />
       </>
     ) : null,
     terminalAvailable: activeProject !== null,
@@ -4007,7 +3970,7 @@ export default function ChatView(props: ChatViewProps) {
     rightPanelOpen,
     rightPanelShortcutLabel: shortcutLabelForCommand(keybindings, "rightPanel.toggle"),
     onToggleTerminal: toggleTerminalVisibilityStable,
-    threadRef: scopeThreadRef(activeThread.environmentId, activeThread.id),
+    threadRef: scopeThreadRef(panelEnvironmentId, panelThreadId),
     changesAvailable: diffAvailable,
     changesOpen: diffOpen,
     onToggleChanges: diffOpen ? onToggleDiffStable : addDiffSurfaceStable,
@@ -4041,9 +4004,6 @@ export default function ChatView(props: ChatViewProps) {
     addFiles: addDroppedFilesToComposer,
     addFolders: addDroppedFoldersToComposer,
   });
-
-  // The details fragment's compiler cache depends on these values instead of the whole thread.
-  const { environmentId: detailsEnvironmentId, id: detailsThreadId } = activeThread;
 
   const content = (
     <div
@@ -4240,7 +4200,7 @@ export default function ChatView(props: ChatViewProps) {
                   turnDiffSummaries={turnDiffSummaries}
                   turnEdits={turnEdits}
                   diffRoot={
-                    activeThreadWorktreePath ??
+                    activeWorktreePath ??
                     activeProject?.repositoryIdentity?.rootPath ??
                     activeWorkspaceRoot
                   }
@@ -4672,9 +4632,9 @@ export default function ChatView(props: ChatViewProps) {
 
                 <PullRequestThreadDialogHost
                   threadKey={activeThreadKey}
-                  environmentId={detailsEnvironmentId}
-                  threadId={detailsThreadId}
-                  cwd={activeProject?.workspaceRoot ?? null}
+                  environmentId={panelEnvironmentId}
+                  threadId={panelThreadId}
+                  cwd={activeProjectCwd}
                   onPrepared={handlePreparedPullRequestThreadStable}
                 />
               </>
@@ -4778,9 +4738,9 @@ export default function ChatView(props: ChatViewProps) {
       <RevertConfirmHost
         threadKey={routeThreadKey}
         environmentId={environmentId}
-        taskFolderPath={activeThreadWorktreePath}
+        taskFolderPath={activeWorktreePath}
         projection={checkpoints && checkpointScopes ? { checkpoints, checkpointScopes } : null}
-        worktreePath={activeThread?.worktreePath ?? null}
+        worktreePath={activeWorktreePath}
         onConfirm={onConfirmRevertStable}
       />
       {embedded ? null : <LinkPullRequestDialogHost />}
