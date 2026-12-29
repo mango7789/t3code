@@ -12,6 +12,15 @@ const Statistics = Schema.Struct({
 });
 const Cache = Schema.Record(Schema.String, Statistics);
 const useCache = create<typeof Cache.Type>(() => readLocalStorageValue(key, {}, Cache));
+let pendingWrite: ReturnType<typeof setTimeout> | undefined;
+
+function flushStatistics() {
+  clearTimeout(pendingWrite);
+  pendingWrite = undefined;
+  globalThis.window?.removeEventListener("pagehide", flushStatistics);
+  writeLocalStorageValue(key, useCache.getState(), {}, Cache);
+}
+
 const actions = new Set([
   "command_execution",
   "dynamic_tool",
@@ -78,7 +87,12 @@ export function rememberThreadStatistics(
     [id, summary],
   ]);
   useCache.setState(next, true);
-  writeLocalStorageValue(key, next, {}, Cache);
+  // Keep hover counts live, but encode the full cache only once per burst. A long
+  // stream still checkpoints every half second, and a departing page flushes early.
+  if (pendingWrite === undefined) {
+    pendingWrite = setTimeout(flushStatistics, 500);
+    globalThis.window?.addEventListener("pagehide", flushStatistics);
+  }
 }
 
 export function useThreadStatistics(thread: EnvironmentThreadShell) {
