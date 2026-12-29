@@ -94,9 +94,12 @@ export class CheckpointStore extends Context.Service<
 
     readonly copyCheckpointRefIfUnchanged: VcsCheckpointOps["copyCheckpointRefIfUnchanged"];
 
+    readonly isIndexLocked: VcsCheckpointOps["isIndexLocked"];
     readonly restoreCheckpoint: (
       input: RestoreCheckpointInput,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
+
+    readonly saveIndex: VcsCheckpointOps["saveIndex"];
 
     readonly diffCheckpoints: (
       input: DiffCheckpointsInput,
@@ -174,12 +177,24 @@ export const make = Effect.gen(function* () {
       return yield* checkpoints.copyCheckpointRefIfUnchanged(input);
     });
 
+  const isIndexLocked = Effect.fn("CheckpointStore.isIndexLocked")(function* (cwd: string) {
+    const checkpoints = yield* resolveCheckpoints(cwd);
+    return yield* checkpoints.isIndexLocked(cwd);
+  });
+
   const restoreCheckpoint: CheckpointStore["Service"]["restoreCheckpoint"] = Effect.fn(
     "restoreCheckpoint",
   )(function* (input) {
     const checkpoints = yield* resolveCheckpoints(input.cwd);
     return yield* checkpoints.restoreCheckpoint(input);
   });
+
+  const saveIndex: CheckpointStore["Service"]["saveIndex"] = Effect.fn("CheckpointStore.saveIndex")(
+    function* (cwd) {
+      const checkpoints = yield* resolveCheckpoints(cwd);
+      return yield* checkpoints.saveIndex(cwd);
+    },
+  );
 
   const diffCheckpoints: CheckpointStore["Service"]["diffCheckpoints"] = Effect.fn(
     "diffCheckpoints",
@@ -210,7 +225,9 @@ export const make = Effect.gen(function* () {
     hasCheckpointRef,
     copyCheckpointRef,
     copyCheckpointRefIfUnchanged,
+    isIndexLocked,
     restoreCheckpoint,
+    saveIndex,
     diffCheckpoints,
     listAuthoredPaths,
     deleteCheckpointRefs,

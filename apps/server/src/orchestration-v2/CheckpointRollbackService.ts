@@ -434,6 +434,8 @@ export const layer: Layer.Layer<
         ...repositoryTargets,
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      // Provider history cannot be put back after rollback.
+      if (restoreFiles) yield* checkpoints.validateRestore({ targets: restoreTargets });
 
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({

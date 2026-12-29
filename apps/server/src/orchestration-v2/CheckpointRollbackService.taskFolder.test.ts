@@ -66,6 +66,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  onRollbackThread?: () => Effect.Effect<void>;
 }
 
 const layerFor = (state: State) => {
@@ -97,7 +98,11 @@ const layerFor = (state: State) => {
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
     ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
+      makeRollbackAdapter({
+        instanceId: providerInstanceId,
+        driver,
+        onRollbackThread: () => state.onRollbackThread?.() ?? Effect.void,
+      }),
     ]),
     {
       databaseLayer: layerDatabase,
@@ -439,6 +444,9 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    onRollbackThread: (hook: () => Effect.Effect<void>) => {
+      state.onRollbackThread = hook;
+    },
     recorded,
     records,
     apply,
@@ -609,10 +617,30 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         last,
         yield* thread.run(last, "rev-parse", "--git-path", "index.lock"),
       );
-      yield* write(lock, "");
+      // Staged for a commit, then edited again.
+      for (const cwd of Object.values(folders)) {
+        yield* write(path.join(cwd, "staged.txt"), "staged");
+        yield* thread.run(cwd, "add", "a.txt", "staged.txt");
+        yield* write(path.join(cwd, "staged.txt"), "edited");
+      }
+      const staging = Effect.forEach(Object.values(folders), (cwd) =>
+        Effect.all([
+          thread.run(cwd, "ls-files", "--stage"),
+          thread.run(cwd, "status", "--porcelain"),
+        ]),
+      );
+      const before = yield* staging;
+      // Inject the lock after preflight validation passes so checkpoints.restore hits it partway.
+      let rollbackRan = false;
+      thread.onRollbackThread(() =>
+        Effect.sync(() => {
+          rollbackRan = true;
+        }).pipe(Effect.andThen(write(lock, ""))),
+      );
 
       const failed = yield* thread.rewind(1).pipe(Effect.flip);
 
+      assert.isTrue(rollbackRan);
       assert.equal(failed.reason, "unexpected-failure");
       assert.deepEqual(
         yield* Effect.all([
@@ -622,6 +650,7 @@ it.live("puts restored folders back when a later folder's restore fails", () =>
         ]),
         ["2", "2", "2"],
       );
+      assert.deepEqual(yield* staging, before);
       const recorded = yield* thread.recorded;
       assert.deepEqual(recorded.runs, ["completed", "completed"]);
       assert.deepEqual(recorded.checkpoints.api, { 0: "ready", 1: "ready", 2: "ready" });

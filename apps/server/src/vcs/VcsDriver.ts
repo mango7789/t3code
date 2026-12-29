@@ -1,5 +1,6 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
+import type * as Scope from "effect/Scope";
 
 import type {
   VcsError,
@@ -130,9 +131,15 @@ export interface VcsCheckpointOps {
       readonly excludePaths?: ReadonlyArray<string>;
     },
   ) => Effect.Effect<boolean, VcsError>;
+  readonly isIndexLocked: (cwd: string) => Effect.Effect<boolean, VcsError>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Copies the index of the folder's repository and its populated submodules until the scope closes.
+   * Fail before changing files if an existing index cannot be copied. The returned effect restores staging.
+   */
+  readonly saveIndex: (cwd: string) => Effect.Effect<Effect.Effect<void>, VcsError, Scope.Scope>;
   readonly diffCheckpoints: (input: VcsDiffCheckpointsInput) => Effect.Effect<string, VcsError>;
   readonly listAuthoredPaths: (
     input: VcsListAuthoredPathsInput,

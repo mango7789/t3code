@@ -2130,9 +2130,11 @@ it.effect("restores and deletes checkpoints inside populated submodules", () =>
       yield* fileSystem.writeFileString(file, "changed\n");
       yield* fileSystem.writeFileString(`${file}.added`, "new\n");
     }
+    yield* fileSystem.remove(path.join(root, ".gitmodules"));
     assert.isTrue(
       yield* driver.checkpoints.restoreCheckpoint({
         cwd: root,
+        excludePaths: [".gitmodules"],
         checkpointRef,
         fallbackToHead: false,
       }),
@@ -2419,4 +2421,54 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
+);
+
+it.effect("refuses to rewind with an unreadable index but accepts a new repository", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    yield* driver.execute({ cwd, operation: "test.init", args: ["init", "-q"] });
+    const putBack = yield* driver.checkpoints.saveIndex(cwd);
+    yield* putBack;
+    const index = path.join(cwd, ".git", "index");
+    yield* fs.writeFileString(index, "invalid index");
+    const error = yield* driver.checkpoints.saveIndex(cwd).pipe(Effect.asVoid, Effect.flip);
+    assert.equal(error._tag, "VcsCheckpointStorageError");
+    assert.equal(yield* fs.readFileString(index), "invalid index");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "restore preserves untouched local line endings and rewrites files edited by the turn",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const write = (file: string, value: string) =>
+        fs.writeFileString(path.join(cwd, file), value);
+      yield* git(["config", "core.eol", "lf"]);
+      yield* git(["config", "core.autocrlf", "false"]);
+      yield* write(".gitattributes", "*.txt text eol=lf\n");
+      yield* write("edited.txt", "start\n");
+      yield* write("changed.txt", "initial\n");
+      yield* git(["add", "-A"]);
+      yield* git(["commit", "-qm", "before"]);
+      for (const name of ["edited.txt", "loose.txt"]) yield* write(name, "one\r\ntwo\n");
+      const captured = 2_000_000_000_000;
+      yield* TestClock.setTime(captured);
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      yield* write("changed.txt", "initial\r\n");
+      yield* fs.utimes(path.join(cwd, "changed.txt"), captured / 1000, captured / 1000);
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      for (const name of ["edited.txt", "loose.txt"]) {
+        assert.equal(yield* fs.readFileString(path.join(cwd, name)), "one\r\ntwo\n", name);
+      }
+      assert.equal(yield* fs.readFileString(path.join(cwd, "changed.txt")), "initial\n");
+      assert.equal((yield* git(["diff", "--cached", "--name-only"])).stdout, "");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

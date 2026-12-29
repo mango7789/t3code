@@ -1,5 +1,8 @@
 import * as NodeBuffer from "node:buffer";
 
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect file info lacks change time.
+import * as NodeFSP from "node:fs/promises";
+import * as Clock from "effect/Clock";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -1179,6 +1182,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     };
   });
 
+  // Git can still find populated submodules in the index when .gitmodules is missing on disk.
+  const hasGitlinks = (cwd: string) =>
+    execute({
+      operation: "GitVcsDriver.checkpoints.hasGitlinks",
+      cwd,
+      args: ["ls-files", "--format=%(objectmode)", "-z"],
+      outputMode: "truncate",
+    }).pipe(
+      Effect.match({
+        onFailure: () => true,
+        onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
+      }),
+    );
+
   // $displaypath is relative to cwd, so "../" marks submodules outside a nested workspace.
   const listSubmodules = Effect.fn("GitVcsDriver.listSubmodules")(function* (cwd: string) {
     const result = yield* execute({
@@ -2022,6 +2039,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           args: [...indexConfig, ...durableWrite, "write-tree"],
           env: commitEnv,
         });
+        const treeWrittenAt = yield* Clock.currentTimeMillis;
         const treeOid = writeTreeResult.stdout.trim();
         if (treeOid.length === 0) {
           return yield* new VcsProcessExitError({
@@ -2201,7 +2219,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
+        const message = `t3 checkpoint ref=${input.checkpointRef}\n\nT3-Captured-At: ${treeWrittenAt}${
           headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
         }`;
         // Git before 2.31 leaves `head` unread; a range names the parent the commit got.
@@ -2490,7 +2508,101 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return { restore: exclusions(added), clean: exclusions(untracked) };
   }, Effect.scoped);
 
+  // Force Git to hash pre-existing local edits before checkout. Matching blobs then
+  // keep their on-disk bytes, even when clean filters normalize mixed line endings.
+  const stageUntouched = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    commitOid: string,
+    scope: ReadonlyArray<string>,
+    onSpawn: () => void,
+  ) {
+    // Only paths present in the target. Staging an addition here would make restore delete it.
+    const paths = yield* execute({
+      operation,
+      cwd,
+      args: [
+        ...longPaths,
+        "diff-index",
+        "--relative",
+        "--no-renames",
+        "--ignore-submodules=all",
+        "--diff-filter=MDT",
+        "--name-only",
+        "-z",
+        commitOid,
+        "--",
+        ...scope,
+      ],
+      maxOutputBytes: WORKSPACE_FILES_MAX_OUTPUT_BYTES,
+      outputMode: "error",
+    });
+    if (!paths.stdout) return false;
+    const commit = yield* execute({
+      operation,
+      cwd,
+      args: ["-c", "log.showSignature=false", "log", "--no-walk", "--format=%ct%n%B", commitOid],
+    });
+    const since = Number(
+      /^T3-Captured-At: (\d+)$/m.exec(commit.stdout)?.[1] ??
+        `${commit.stdout.split("\n", 1)[0]}000`,
+    );
+    const old = yield* Effect.filter(
+      paths.stdout.split("\0").filter((entry) => entry !== "" && !entry.includes("\uFFFD")),
+      (entry) =>
+        Effect.promise(() =>
+          NodeFSP.lstat(path.join(cwd, entry)).then(
+            (stat) => stat.isFile() && Math.max(stat.mtimeMs, stat.ctimeMs) < since,
+            () => false,
+          ),
+        ),
+      { concurrency: 16 },
+    );
+    if (old.length === 0) return false;
+    yield* execute({
+      operation,
+      cwd,
+      onSpawn,
+      args: [
+        ...longPaths,
+        "-c",
+        "core.safecrlf=false",
+        "update-index",
+        "--add",
+        "--replace",
+        "-z",
+        "--stdin",
+      ],
+      stdin: old.join("\0") + "\0",
+    });
+    return true;
+  });
+
+  const resolveIndexPath = Effect.fn("GitVcsDriver.resolveIndexPath")(function* (cwd: string) {
+    const located = yield* execute({
+      operation: "GitVcsDriver.resolveIndexPath",
+      cwd,
+      args: ["rev-parse", "--git-path", "index"],
+    });
+    const root = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+    return path.resolve(root, located.stdout.replace(/\r?\n$/, ""));
+  });
+
   const checkpoints: VcsDriver.VcsCheckpointOps = {
+    isIndexLocked: Effect.fn("GitVcsDriver.checkpoints.isIndexLocked")(function* (cwd) {
+      const index = yield* resolveIndexPath(cwd);
+      return yield* fileSystem.exists(`${index}.lock`).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsCheckpointStorageError({
+              cwd,
+              operation: "GitVcsDriver.checkpoints.isIndexLocked",
+              stage: "isolate",
+              cause,
+            }),
+        ),
+      );
+    }),
     // A kept index that turns out stale costs one more capture, rebuilt as before.
     captureCheckpoint: (input) =>
       capture.once(input).pipe(
@@ -2738,12 +2850,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       const onSpawn = () => {
         mutationStarted = true;
       };
+      let stagedUntouched = false;
       // Queued commands preserve user staging; spawned children stop before this scope resets it.
       yield* Effect.addFinalizer((exit) =>
-        mutationStarted && Exit.hasInterrupts(exit) ? resetIndex.pipe(Effect.ignore) : Effect.void,
+        (stagedUntouched && Exit.isFailure(exit)) || (mutationStarted && Exit.hasInterrupts(exit))
+          ? resetIndex.pipe(Effect.ignore)
+          : Effect.void,
       );
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
+        if (isCheckpoint)
+          stagedUntouched = yield* stageUntouched(operation, input.cwd, commitOid, scope, onSpawn);
         const restore = [...longPaths, "restore", "--source", commitOid, "--worktree", "--staged"];
         // restore leaves skip-worktree paths alone. Outside a sparse checkout every such bit was
         // set by hand and capture recorded the file, so override them all.
@@ -2903,6 +3020,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       }
       yield* resetIndex;
 
+      if (!(yield* hasGitlinks(input.cwd))) return true;
       // A submodule without this ref was not captured, and restoring it to HEAD would lose edits.
       // The root is already restored, so a failing submodule must not hide that from the caller.
       yield* listSubmodules(input.cwd).pipe(
@@ -2931,6 +3049,60 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       return true;
     }, Effect.scoped),
+
+    saveIndex: Effect.fn("GitVcsDriver.checkpoints.saveIndex")(
+      function* (cwd) {
+        const operation = "GitVcsDriver.checkpoints.saveIndex";
+        const submodules = (yield* hasGitlinks(cwd)) ? yield* listSubmodules(cwd) : [];
+        const putSubmodulesBack = yield* Effect.forEach(submodules, checkpoints.saveIndex);
+        const index = yield* resolveIndexPath(cwd);
+        // An unborn repository can legitimately have no index yet.
+        if (!(yield* fileSystem.exists(index))) {
+          return Effect.all(putSubmodulesBack, { discard: true });
+        }
+        const directory = yield* Effect.acquireRelease(
+          fileSystem.makeTempDirectory({ directory: path.dirname(index), prefix: "t3-index-" }),
+          (created) =>
+            fileSystem.remove(created, { recursive: true }).pipe(Effect.ignore({ log: "Warn" })),
+        );
+        // The file keeps what a tree cannot: conflicts, intent-to-add and entry flags.
+        const copy = path.join(directory, "index");
+        const mtime = yield* Effect.fromOption((yield* fileSystem.stat(index)).mtime);
+        yield* fileSystem.copyFile(index, copy);
+        // Git's racy-entry check needs a copy no newer than the original.
+        const at = Math.floor(mtime.getTime() / 1000);
+        yield* fileSystem.utimes(copy, at, at);
+        // The shared half of a split index can expire while the copy still needs it.
+        yield* execute({
+          operation,
+          cwd,
+          args: [...longPaths, "-c", "core.splitIndex=false", "update-index", "--no-split-index"],
+          env: { GIT_INDEX_FILE: copy },
+        });
+        const lock = `${index}.lock`;
+        // Hold Git's own lock, so a Git command running now is not overwritten.
+        const putBack = Effect.acquireUseRelease(
+          fileSystem.writeFileString(lock, "", { flag: "wx" }),
+          () => fileSystem.rename(copy, index),
+          () => fileSystem.remove(lock, { force: true }).pipe(Effect.ignore),
+        ).pipe(
+          Effect.catch((cause) => Effect.logWarning("Could not put staging back", { cwd, cause })),
+        );
+        return Effect.all([putBack, ...putSubmodulesBack], { discard: true });
+      },
+      (effect, cwd) =>
+        effect.pipe(
+          Effect.mapError(
+            (cause) =>
+              new VcsCheckpointStorageError({
+                operation: "GitVcsDriver.checkpoints.saveIndex",
+                cwd,
+                stage: "isolate",
+                cause,
+              }),
+          ),
+        ),
+    ),
 
     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.diffCheckpoints";
@@ -3281,19 +3453,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }),
           { discard: true },
         );
-        // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
-        const hasGitlinks = yield* execute({
-          operation: "GitVcsDriver.checkpoints.hasGitlinks",
-          cwd: input.cwd,
-          args: ["ls-files", "--format=%(objectmode)", "-z"],
-          outputMode: "truncate",
-        }).pipe(
-          Effect.match({
-            onFailure: () => true,
-            onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
-          }),
-        );
-        if (!hasGitlinks) return;
+        if (!(yield* hasGitlinks(input.cwd))) return;
         const submodules = yield* listSubmodules(input.cwd).pipe(Effect.orElseSucceed(() => []));
         for (const cwd of submodules) {
           yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: input.checkpointRefs });
