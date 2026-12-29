@@ -113,10 +113,15 @@ function descendingOrder(rows: Uint32Array, { ties, end }: AscendingGroups) {
   return result;
 }
 
-function records(text: string, maxRows: number) {
+function records(text: string, rowCount: number, maxColumns = LARGE_TEXT_MAX_COLUMNS) {
+  // The index already counts whole records, including interior blank lines. Limit the
+  // split so the final line break doesn't manufacture a row at the end of a batch.
+  if (text && !text.includes('"')) {
+    return text.split(/\r\n?|\n/, rowCount).map((line) => line.split(delimiter!, maxColumns));
+  }
   return parseDelimitedPreview(text, delimiter!, {
-    maxRows,
-    maxColumns: LARGE_TEXT_MAX_COLUMNS,
+    maxRows: rowCount,
+    maxColumns,
     maxCellLength: MAX_RECORD_BYTES,
     detectCsv: false,
     stripBom: false,
@@ -161,24 +166,43 @@ function isSparse(rows: Uint32Array) {
   return (rows.length - 1) * TABLE_BATCH_ROWS < (entries - 2) * PREVIEW_PAGE_ROWS;
 }
 
-async function* tableBatches(selected?: Uint32Array) {
-  if (selected) {
-    for (let start = 1; start < selected.length; start += PREVIEW_PAGE_ROWS) {
-      const ids = Array.from(selected.subarray(start, start + PREVIEW_PAGE_ROWS));
-      yield { start, rows: await indexedRows(ids) };
-    }
-    return;
-  }
-  for (let start = 1; start < entries - 1;) {
+function queryWidth(filters: TableQuery["filters"], column = 0) {
+  return Math.min(
+    LARGE_TEXT_MAX_COLUMNS,
+    1 + Math.max(column, ...Object.keys(filters).map(Number)),
+  );
+}
+
+async function* tableBatches(maxColumns: number, selected?: Uint32Array) {
+  // Selected rows arrive in file order. Read each bounded span once instead of
+  // building a separate Blob for every scattered hit.
+  const count = selected?.length ?? entries - 1;
+  const rowId = (index: number) => selected?.[index] ?? index;
+  for (let start = 1; start < count;) {
+    const first = rowId(start);
+    const base = at(first);
     let end = start + 1;
     while (
-      end < entries - 1 &&
+      end < count &&
       end - start < TABLE_BATCH_ROWS &&
-      at(end + 1) - at(start) <= MAX_RECORD_BYTES
+      at(rowId(end) + 1) - base <= MAX_RECORD_BYTES
     )
       end++;
-    const text = await read(at(start), at(end));
-    yield { start, rows: records(text, end - start) };
+    const last = rowId(end - 1);
+    const limit = at(last + 1);
+    if (last - first + 1 === end - start) {
+      yield { start, rows: records(await read(base, limit), end - start, maxColumns) };
+    } else {
+      const data = await sliceBytes(base, limit).arrayBuffer();
+      const rows: string[][] = [];
+      for (let i = start; i < end; i++) {
+        const row = rowId(i);
+        const pos = at(row);
+        const bytes = new Uint8Array(data, pos - base, at(row + 1) - pos);
+        rows.push(records(decode(bytes, pos), 1, maxColumns)[0] ?? [""]);
+      }
+      yield { start, rows };
+    }
     start = end;
   }
 }
@@ -204,7 +228,7 @@ async function columnValues(
   const values = new Set<string>();
   let truncated = false;
   let chars = 0;
-  for await (const { rows } of tableBatches(selected)) {
+  for await (const { rows } of tableBatches(queryWidth(filters, column), selected)) {
     if (reader.valuesRequest !== id) return;
     for (const row of rows) {
       if (!tests.every((test) => test(row))) continue;
@@ -271,7 +295,7 @@ async function queryTable(reader: Reader, id: number, { sort, filters }: TableQu
     result = previous.rows.slice().sort();
     if (sort && result.length > 2) {
       const keys: (string | number)[] = [];
-      for await (const { start, rows } of tableBatches(result)) {
+      for await (const { start, rows } of tableBatches(sort.column + 1, result)) {
         if (id !== reader.requested) return;
         for (const [index, row] of rows.entries()) {
           keys[result[start + index]!] = sortKey(row[sort.column] ?? "");
@@ -284,7 +308,7 @@ async function queryTable(reader: Reader, id: number, { sort, filters }: TableQu
     const matches = new Uint32Array(entries - 1);
     const keys: (string | number)[] = [];
     let count = 1;
-    for await (const { start, rows } of tableBatches()) {
+    for await (const { start, rows } of tableBatches(queryWidth(filters, sort?.column))) {
       if (id !== reader.requested) return;
       for (const [offset, row] of rows.entries()) {
         if (!tests.every((test) => test(row))) continue;
@@ -338,7 +362,7 @@ async function page(index: number, reader = primary, changed = false) {
     const text = await read(at(start), at(end), as);
     if (as !== encoding) return page(index, reader);
     rows = delimiter
-      ? records(text, PREVIEW_PAGE_ROWS)
+      ? records(text, end - start)
       : text
           .replace(/\r?\n$|\r$/, "")
           .split(/\r\n|\n|\r/)
