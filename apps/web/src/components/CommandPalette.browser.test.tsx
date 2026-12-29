@@ -165,6 +165,36 @@ describe("CommandPalette open intents", () => {
     );
   });
 
+  it("applies a fast Enter to the new query while the old thread is still visible", async () => {
+    const project = makeProject("workspace");
+    setup({
+      projects: [project],
+      threads: ["Mercury", "Neptune"].map((title) =>
+        makeThreadFixture({
+          id: ThreadId.make(title),
+          environmentId: project.environmentId,
+          projectId: project.id,
+          title,
+        }),
+      ),
+    });
+    await using screen = await render(<CommandPalette>{null}</CommandPalette>);
+    openCommandPalette({ query: "Mercury" });
+    await expect.element(page.getByRole("option", { name: /Mercury/ }).first()).toBeVisible();
+    const input = page.getByRole("combobox").element() as HTMLInputElement;
+    // Commit the input event, then press Enter before React paints the deferred results.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      input,
+      "Neptune",
+    );
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await Promise.resolve();
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+    );
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/local/Neptune"));
+  });
+
   it("lets Shift+Home and Shift+End select text in the search input", async () => {
     setup({ projects: [makeProject("server"), makeProject("lima")] });
     await using _screen = await render(<CommandPalette>{null}</CommandPalette>);

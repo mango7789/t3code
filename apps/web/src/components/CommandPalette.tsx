@@ -96,7 +96,9 @@ import { previewBridge } from "./preview/previewBridge";
 import {
   useDeferredValue,
   useEffect,
+  useEffectEvent,
   useId,
+  useLayoutEffect,
   useReducer,
   useRef,
   useState,
@@ -515,6 +517,7 @@ function OpenCommandPaletteDialog(props: {
   const viewGeneration = useRef(0);
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
   const deferredQuery = useDeferredValue(query);
+  const pendingEnter = useRef<HTMLInputElement | null>(null);
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
   const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
@@ -1221,6 +1224,7 @@ function OpenCommandPaletteDialog(props: {
   });
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
+    pendingEnter.current = null;
     browseNavigation.invalidate();
     clearTypedHighlight();
     if (isRemoteProjectRepositoryStep && nextQuery !== query) {
@@ -3061,6 +3065,23 @@ function OpenCommandPaletteDialog(props: {
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
+  const filtering = displayedGroups === filteredGroups && deferredQuery !== query;
+  const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
+
+  const submitFilteredResult = useEffectEvent(() => {
+    if (!useCommandPaletteStore.getState().open || displayedGroups !== filteredGroups) return;
+    const item = findHighlightedCommandPaletteItem(displayedGroups, firstItemValue ?? null);
+    if (item) executeItem(item);
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An Enter that beat the deferred filter belongs to the new results, never to the old first row.
+  useLayoutEffect(() => {
+    const input = pendingEnter.current;
+    if (!input) return;
+    pendingEnter.current = null;
+    if (input.value === deferredQuery && input.ownerDocument.activeElement === input) {
+      submitFilteredResult();
+    }
+  }, [deferredQuery]);
 
   const inputPlaceholder =
     workspaceFolder !== null
@@ -3166,6 +3187,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+    pendingEnter.current = null;
     if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
       // Confirming an IME candidate must not submit a path or select a row.
       (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
@@ -3177,10 +3199,14 @@ function OpenCommandPaletteDialog(props: {
       context: { modelPickerOpen: false, editableFocus: true },
     });
     if (command === "thread.pin") {
+      if (filtering) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       const highlightedItem = findHighlightedCommandPaletteItem(
         displayedGroups,
-        highlightedItemValue ??
-          (autoHighlightsFirstRow ? (resultRows.itemValues[0] ?? null) : null),
+        highlightedItemValue ?? firstItemValue ?? null,
       );
       if (highlightedItem?.kind === "action" && highlightedItem.pin) {
         event.preventDefault();
@@ -3323,7 +3349,6 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
     if (
       event.key === "ArrowDown" &&
       highlightClearedRef.current &&
@@ -3347,6 +3372,13 @@ function OpenCommandPaletteDialog(props: {
 
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
     if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+      if (filtering) {
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventDefault();
+        event.stopPropagation();
+        pendingEnter.current = event.currentTarget;
+        return;
+      }
       const highlightedItem = findHighlightedCommandPaletteItem(
         displayedGroups,
         highlightedItemValue ?? firstItemValue ?? null,
@@ -3361,7 +3393,7 @@ function OpenCommandPaletteDialog(props: {
   }
 
   function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem): void {
-    if (item.disabled) {
+    if (filtering || item.disabled) {
       return;
     }
 
