@@ -4959,7 +4959,7 @@ const make = Effect.gen(function* () {
         canonicalRef(ref).pipe(Effect.option),
       );
       return yield* listStats({ ...input, refs: refs.flatMap(Option.toArray) });
-    }),
+    }, withSharedProjectReads),
     summary: credentialCached(summary),
     batchesReads,
     stack: credentialCached(stack),
