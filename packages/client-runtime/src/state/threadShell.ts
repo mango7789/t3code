@@ -359,7 +359,7 @@ export function childThreadInputsTitle(
 }
 
 // Quiet shells hold through recorded opens (which only rank search, read from live
-// shells) and, while a run streams, through timestamps, item counts and latest message.
+// shells) and, while a run streams, through timestamps, item and step counts and latest message.
 // Only the zero crossing of the counts says whether a running thread has started. Once
 // the run stops every other field counts again, so snooze wakes and failure times update.
 function sameQuietThreadShell(
@@ -423,6 +423,8 @@ export function sameQuietThread(
   return (
     before.itemCount > 0 === after.itemCount > 0 &&
     before.visibleItemCount > 0 === after.visibleItemCount > 0 &&
+    // The hover card reads live steps. A new turn or a change in statistics availability still matters.
+    before.activityCounts?.turns === after.activityCounts?.turns &&
     sameData(
       {
         ...before,
@@ -430,6 +432,7 @@ export function sameQuietThread(
         updatedAt: after.updatedAt,
         itemCount: after.itemCount,
         visibleItemCount: after.visibleItemCount,
+        activityCounts: after.activityCounts,
         latestVisibleMessage: after.latestVisibleMessage,
       },
       after,

@@ -950,6 +950,7 @@ describe("v2 thread shell lists", () => {
     const runId = RunId.make("streaming-run");
     const running: OrchestrationV2ThreadShell = {
       ...v2ThreadShell,
+      activityCounts: { turns: 1, steps: 0 },
       latestRunId: runId,
       activeRunId: runId,
       status: "running",
@@ -969,22 +970,34 @@ describe("v2 thread shell lists", () => {
     const dispose = harness.registry.mount(quietAtom);
     try {
       const first = harness.registry.get(quietAtom);
-      setThread({ ...running, updatedAt: at(1), itemCount: 4, visibleItemCount: 3 }, 2);
+      const streamed = {
+        ...running,
+        updatedAt: at(1),
+        itemCount: 4,
+        visibleItemCount: 3,
+        activityCounts: { turns: 1, steps: 2 },
+      };
+      setThread(streamed, 2);
       expect(harness.registry.get(quietAtom)).toBe(first);
-      expect(harness.registry.get(harness.threads.threadShellAtom(ref))?.itemCount).toBe(4);
+      const live = harness.registry.get(harness.threads.threadShellAtom(ref));
+      expect(live?.itemCount).toBe(4);
+      expect(live?.activityCounts?.steps).toBe(2);
 
-      setThread({ ...running, updatedAt: at(2), itemCount: 5, title: "Renamed" }, 3);
+      setThread({ ...streamed, updatedAt: at(2), itemCount: 5, title: "Renamed" }, 3);
       const renamed = harness.registry.get(quietAtom);
       expect(renamed?.title).toBe("Renamed");
+      expect(renamed?.activityCounts?.steps).toBe(2);
 
       const stopped: OrchestrationV2ThreadShell = {
-        ...running,
+        ...streamed,
+        activityCounts: { turns: 1, steps: 3 },
         activeRunId: null,
         status: "completed",
       };
       setThread({ ...stopped, title: "Renamed", updatedAt: at(3) }, 4);
       const completed = harness.registry.get(quietAtom);
       expect(completed).not.toBe(renamed);
+      expect(completed?.activityCounts?.steps).toBe(3);
       setThread({ ...stopped, title: "Renamed", updatedAt: at(4) }, 5);
       expect(harness.registry.get(quietAtom)?.updatedAt).toBe(DateTime.formatIso(at(4)));
       expect(harness.registry.get(quietAtom)).not.toBe(completed);

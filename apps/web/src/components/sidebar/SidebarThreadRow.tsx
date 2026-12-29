@@ -91,7 +91,7 @@ import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useEnvironmentQuery } from "../../state/query";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -433,6 +433,11 @@ function SidebarThreadTooltip({
   searchResult?: boolean;
 }) {
   const thread = useThreadStatistics(shell);
+  // Only the open hover card needs step-by-step updates. Older servers use the cached count.
+  const liveSteps = useAtomValue(
+    environmentThreadShells.threadShellAtom(scopeThreadRef(shell.environmentId, shell.id)),
+    (row) => row?.activityCounts?.steps,
+  );
   const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const providerEntry = providerEntryByInstanceId.get(modelInstanceId) ?? null;
   const showInstanceBadge =
@@ -519,7 +524,7 @@ function SidebarThreadTooltip({
         {thread.activityCounts ? (
           <span>
             {gt`${{ turns: thread.activityCounts.turns }} turns`} /{" "}
-            {gt`${{ steps: thread.activityCounts.steps }} steps`}
+            {gt`${{ steps: liveSteps ?? thread.activityCounts.steps }} steps`}
           </span>
         ) : null}
         <div className="flex flex-wrap gap-x-3 tabular-nums text-foreground/75">
