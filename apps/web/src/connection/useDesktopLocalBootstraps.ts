@@ -5,6 +5,7 @@ import { Atom } from "effect/reactivity";
 import { readDesktopSecondaryBootstraps } from "./desktopLocal";
 
 const DESKTOP_LOCAL_BOOTSTRAP_POLL_MS = 2_000;
+const emptyBootstrapsAtom = Atom.make<ReadonlyArray<DesktopEnvironmentBootstrap>>([]);
 
 /**
  * The bridge exposes no change event, so this re-reads on an interval while
@@ -21,6 +22,8 @@ const desktopLocalBootstrapsAtom = Atom.make((get) => {
   return readDesktopSecondaryBootstraps();
 }).pipe(Atom.withLabel("desktop-local-bootstraps"));
 
-export function useDesktopLocalBootstraps(): ReadonlyArray<DesktopEnvironmentBootstrap> {
-  return useAtomValue(desktopLocalBootstrapsAtom);
+export function useDesktopLocalBootstraps(
+  enabled: boolean,
+): ReadonlyArray<DesktopEnvironmentBootstrap> {
+  return useAtomValue(enabled ? desktopLocalBootstrapsAtom : emptyBootstrapsAtom);
 }

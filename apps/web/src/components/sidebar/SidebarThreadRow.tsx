@@ -760,7 +760,7 @@ export function SortableThreadRow(
     rowProps.thread.environmentId,
     AuthOrchestrationOperateScope,
   );
-  const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { listeners, setNodeRef, transform, transition, isDragging, isSorting } = useSortable({
     id: sortableId,
     disabled:
       sortableDisabled || !canOperateThread
@@ -776,7 +776,9 @@ export function SortableThreadRow(
     // A drag gives every row a zero offset when it finds its first target. Null keeps the rows
     // that stay in place from rendering again.
     transform: contextDrag || (transform?.y === 0 && transform.scaleY === 1) ? null : transform,
-    transition: contextDrag && isDragging ? "transform 150ms ease-out" : transition,
+    // List changes also give stationary rows a zero-duration transition. Only a drag moves them.
+    transition:
+      contextDrag && isDragging ? "transform 150ms ease-out" : isSorting ? transition : undefined,
     isDragging: isDragging && !contextDrag,
   };
   // Use the same quiet shell as the list so streaming ticks do not invalidate the row.
