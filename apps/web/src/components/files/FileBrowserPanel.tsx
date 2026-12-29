@@ -166,6 +166,24 @@ function clearTreeSelection(model: FileTreeModel) {
   for (const path of model.getSelectedPaths()) model.getItem(path)?.deselect();
 }
 
+function treeViewport(model: FileTreeModel) {
+  return model
+    .getFileTreeContainer()
+    ?.shadowRoot?.querySelector<HTMLElement>("[data-file-tree-virtualized-scroll]");
+}
+
+// Pierre scrolls to a row index. Restoring other folders can insert rows before
+// it. Follow the selected file only while it is actually visible, not overscan.
+function visibleTreeSelection(model: FileTreeModel) {
+  if (model.isSearchOpen() || model.getSelectedPaths().length !== 1) return null;
+  const viewport = treeViewport(model);
+  const row = viewport?.querySelector<HTMLElement>('[aria-selected="true"][data-item-path]');
+  if (!viewport || !row) return null;
+  const bounds = viewport.getBoundingClientRect();
+  const item = row.getBoundingClientRect();
+  return item.bottom > bounds.top && item.top < bounds.bottom ? row.dataset.itemPath : null;
+}
+
 function treePath(entry: ProjectEntry): string {
   return entry.kind === "directory" ? `${entry.path}/` : entry.path;
 }
@@ -280,6 +298,21 @@ function buildTreeEntries(
   return { entries, byPath, treePaths, directoryPaths, expandableDirectoryPaths };
 }
 
+// Derive paths and icons together before passing them to the imperative tree.
+// Selection, loading indicators and Git updates don't change the listing.
+function useFileTreeListing(
+  environmentId: EnvironmentId,
+  cwd: string,
+  searchEntries: readonly ProjectEntry[],
+  expanded: ReadonlySet<string>,
+) {
+  const directory = useDirectoryEntries(environmentId, cwd, expanded);
+  const { resolvedTheme } = useTheme();
+  const tree = buildTreeEntries(directory.entries, searchEntries);
+  const icons = materialTreeIcons(resolvedTheme, tree.treePaths);
+  return { directory, tree, icons, resolvedTheme };
+}
+
 export default function FileBrowserPanel({
   environmentId,
   cwd,
@@ -315,7 +348,6 @@ export default function FileBrowserPanel({
   };
   const gt = useGT();
   const messages = useMessages();
-  const { resolvedTheme } = useTheme();
   const externalFolder = !!layout?.state.folder && !hostFolder;
   const returnToProject = () => {
     layout?.update({ folder: null, query: "", comparison: null });
@@ -337,16 +369,6 @@ export default function FileBrowserPanel({
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
   const downloadFile = useFileDownload(environmentId);
-  const {
-    entries: directoryEntries,
-    load,
-    refresh,
-    revalidate,
-    ready,
-    error,
-    isPending,
-    loadingDirectories,
-  } = useDirectoryEntries(environmentId, cwd);
   const git = useEnvironmentQuery(
     vcsEnvironment.status({
       environmentId,
@@ -363,9 +385,19 @@ export default function FileBrowserPanel({
     undefined,
     messages,
   );
-  const { entries, byPath, treePaths, directoryPaths, expandableDirectoryPaths } = buildTreeEntries(
-    directoryEntries,
+  const expansionRoot = `${environmentId}:${cwd}`;
+  // Folders still waiting for a listing reopen as their ancestors arrive.
+  const [pendingExpandedPaths] = useState(() => new Set(readExpandedDirectories(expansionRoot)));
+  const {
+    directory: { load, expand, refresh, revalidate, ready, error, isPending, loadingDirectories },
+    tree: { entries, byPath, treePaths, directoryPaths, expandableDirectoryPaths },
+    icons,
+    resolvedTheme,
+  } = useFileTreeListing(
+    environmentId,
+    cwd,
     query.trim() && !pathSearch.isPending ? pathSearch.entries : [],
+    pendingExpandedPaths,
   );
   const entriesRef = useRef(byPath);
   const previousTreePathsRef = useRef<readonly string[] | null>(null);
@@ -526,7 +558,6 @@ export default function FileBrowserPanel({
         : {},
     ),
   );
-  const icons = materialTreeIcons(resolvedTheme, treePaths);
   const { model } = useFileTree({
     composition: {
       contextMenu: {
@@ -621,9 +652,6 @@ export default function FileBrowserPanel({
     return subscribePreviewAction(onPanelAction, view);
   }, [answersPanelFind, view]);
   const expandedPathsRef = useRef(new Set<string>());
-  const expansionRoot = `${environmentId}:${cwd}`;
-  // Folders expanded when the panel last unmounted; each reopens once lazy loading lists it.
-  const [pendingExpandedPaths] = useState(() => new Set(readExpandedDirectories(expansionRoot)));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the Pierre tree model to load directories as they are expanded
   useEffect(() => {
     const isDirectory = (path: string) => byPath.get(path.slice(0, -1))?.kind === "directory";
@@ -637,12 +665,12 @@ export default function FileBrowserPanel({
       for (const path of directoryPaths) {
         const item = model.getItem(path);
         const restored = item?.isDirectory() && pendingExpandedPaths.delete(path);
-        if (restored && item && "expand" in item) item.expand();
+        if (restored && item && "expand" in item && !item.isExpanded()) item.expand();
         if (item?.isDirectory() && "isExpanded" in item && item.isExpanded()) {
           if (!expandedPathsRef.current.has(path)) {
             expandedPathsRef.current.add(path);
             changed = true;
-            void load(path.replace(/\/$/, ""));
+            expand(path.slice(0, -1));
           }
         } else {
           if (item?.isDirectory() && expandedPathsRef.current.has(path)) setExpandAll(false);
@@ -659,7 +687,7 @@ export default function FileBrowserPanel({
     const unsubscribe = subscribeOncePerTask(model, loadExpanded);
     loadExpanded();
     return unsubscribe;
-  }, [byPath, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
+  }, [byPath, directoryPaths, expand, expansionRoot, model, pendingExpandedPaths]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronize the imperative tree with directory listings and Git updates
   useEffect(() => {
     model.setGitStatus(fileTreeGitStatus(entries, changes));
@@ -718,10 +746,12 @@ export default function FileBrowserPanel({
     const previousTreePaths = previousTreePathsRef.current;
     previousTreePathsRef.current = treePaths;
     if (previousTreePaths === null) {
-      model.resetPaths(treePaths);
+      model.resetPaths(treePaths, { initialExpandedPaths: [...pendingExpandedPaths] });
       return;
     }
     const updates = buildFileTreePathUpdates(previousTreePaths, treePaths);
+    if (updates.length === 0) return;
+    const selected = visibleTreeSelection(model);
     if (shouldRebuildFileTree(previousTreePaths, treePaths, updates)) {
       // A reset keeps old search matches, so search closes first and recomputes afterwards.
       const activeSearch = model.isSearchOpen() ? model.getSearchValue() : null;
@@ -730,10 +760,11 @@ export default function FileBrowserPanel({
       model.resetPaths(treePaths, { initialExpandedPaths: [...expandedPathsRef.current] });
       if (activeSearch !== null) model.setSearch(activeSearch);
       rebuildingTreeRef.current = false;
-    } else if (updates.length > 0) {
+    } else {
       model.batch(updates);
     }
-  }, [ready, byPath, entriesRef, model, treePaths]);
+    if (selected) model.scrollToPath(selected, { focus: false, offset: "nearest" });
+  }, [ready, byPath, entriesRef, model, treePaths, pendingExpandedPaths]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {
@@ -777,9 +808,7 @@ export default function FileBrowserPanel({
     }
     handledFocus.current = focusTree;
     model.scrollToPath(path, { focus, offset: "nearest" });
-    const viewport = model
-      .getFileTreeContainer()
-      ?.shadowRoot?.querySelector<HTMLElement>("[data-file-tree-virtualized-scroll]");
+    const viewport = treeViewport(model);
     if (!viewport) return;
     viewport.scrollLeft = 0;
     if (focus) {

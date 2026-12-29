@@ -1,4 +1,5 @@
 import { filePreviewKind } from "@t3tools/shared/filePreview";
+import { isHostPath } from "@t3tools/shared/path";
 import { previewLimitBytes } from "./largeTextProtocol";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -6,6 +7,7 @@ import { useMessages, msg } from "gt-react";
 import {
   type EnvironmentId,
   type ProjectListEntriesResult,
+  PROJECT_COMPARISON_MAX_BYTES,
   ProjectReadFileError,
   type ProjectReadFileResult,
   T3_PROJECT_FILE_NAME,
@@ -54,6 +56,9 @@ interface ProjectQueryState<A> {
 }
 
 interface ProjectFileQueryState extends ProjectQueryState<ProjectReadFileResult> {
+  readonly access: ReturnType<typeof useFilesystemReadAccess>;
+  /** Undefined while saving normally, null when the disk copy is unavailable. */
+  readonly conflictingFile?: ProjectReadFileResult | null;
   readonly readError: ProjectReadFileError | null;
   readonly isNotFile: boolean;
   readonly isFile: boolean;
@@ -74,15 +79,22 @@ export function getProjectFileQueryAtom(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string | null,
+  forComparison = false,
 ) {
   return projectEnvironment.readFile({
     environmentId,
     input: {
       cwd,
       relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH,
-      ...(relativePath === T3_PROJECT_FILE_NAME
-        ? { allowMissing: true }
-        : { previewMaxBytes: previewLimitBytes(filePreviewKind({ name: relativePath ?? "" })) }),
+      // A missing workspace file must settle as absent instead of reviving a cached read.
+      ...(relativePath && !isHostPath(relativePath)
+        ? { includeVersion: true, allowMissing: true }
+        : {}),
+      ...(forComparison
+        ? { forComparison: true as const, previewMaxBytes: PROJECT_COMPARISON_MAX_BYTES }
+        : relativePath === T3_PROJECT_FILE_NAME
+          ? {}
+          : { previewMaxBytes: previewLimitBytes(filePreviewKind({ name: relativePath ?? "" })) }),
     },
   });
 }
@@ -92,18 +104,24 @@ export function setProjectFileQueryData(
   cwd: string,
   relativePath: string,
   contents: string,
+  version?: string,
 ): void {
   const atom = optimisticFileAtom(environmentId, cwd, relativePath);
   if (!unsavedFileMounts.has(atom)) {
     unsavedFileMounts.set(atom, appAtomRegistry.mount(atom));
   }
   // Most editor snapshots are replaced before any preview needs their UTF-8 size.
+  const pending = appAtomRegistry.get(atom);
+  // A write can finish before the next keystroke's render. Keep its newer base.
+  const contentVersion = pending?.data.contentVersion ?? version;
   let byteLength: number | undefined;
   appAtomRegistry.set(atom, {
     saved: false,
+    ...(!pending?.saved && pending?.conflict ? { conflict: true } : {}),
     data: {
       relativePath,
       contents,
+      ...(contentVersion ? { contentVersion } : {}),
       get byteLength() {
         return (byteLength ??= new TextEncoder().encode(contents).byteLength);
       },
@@ -132,13 +150,34 @@ export function getProjectFileContents(
   return data?.exists === false ? undefined : data?.contents;
 }
 
-export function getUnsavedProjectFileQueryData(
+export function getUnsavedProjectFile(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string,
-): ProjectReadFileResult | null {
+) {
   const optimistic = appAtomRegistry.get(optimisticFileAtom(environmentId, cwd, relativePath));
-  return !optimistic?.saved ? (optimistic?.data ?? null) : null;
+  return optimistic?.saved ? null : optimistic;
+}
+
+/** Advance even a newer local draft after the preceding save, or pause the whole file. */
+export function updateProjectFileVersion(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string,
+  version: string | null,
+): void {
+  const atom = optimisticFileAtom(environmentId, cwd, relativePath);
+  const draft = appAtomRegistry.get(atom);
+  if (!draft || draft.saved) return;
+  if (version === null) {
+    appAtomRegistry.set(atom, { ...draft, conflict: true });
+    appAtomRegistry.refresh(getProjectFileQueryAtom(environmentId, cwd, relativePath));
+    return;
+  }
+  appAtomRegistry.set(atom, {
+    saved: false,
+    data: { ...draft.data, contentVersion: version },
+  });
 }
 
 export function confirmProjectFileQueryData(
@@ -254,7 +293,24 @@ export function useProjectFilePickerQuery(
     error: search.error,
     isPending: search.isPending,
     matchedQuery: search.searchedQuery,
+    flush: search.flush,
   };
+}
+
+export function useComparisonFileQuery(
+  environmentId: EnvironmentId,
+  cwd: string,
+  relativePath: string | null,
+) {
+  return useProjectFileQuery(
+    environmentId,
+    cwd,
+    relativePath,
+    relativePath !== null,
+    undefined,
+    undefined,
+    true,
+  );
 }
 
 export function useProjectFileQuery(
@@ -262,19 +318,23 @@ export function useProjectFileQuery(
   cwd: string,
   relativePath: string | null,
   enabled = true,
+  revision?: string | null,
   providedResolve?: MessageResolver,
+  forComparison = false,
 ): ProjectFileQueryState {
   const currentMessages = useMessages();
   const resolve = providedResolve ?? currentMessages;
   // Read media-like paths too; a failed read is how folders with those names are detected.
   const fileAccess = useFilesystemReadAccess(environmentId, resolve);
   const { canReadFiles } = fileAccess;
-  const isQueryEnabled = enabled;
   const atom =
     enabled && canReadFiles
-      ? getProjectFileQueryAtom(environmentId, cwd, relativePath)
+      ? getProjectFileQueryAtom(environmentId, cwd, relativePath, forComparison)
       : EMPTY_PROJECT_FILE_QUERY_ATOM;
-  const result = useAtomValue(atom);
+  // Reading the bare atom first makes a new file look cached and immediately refetches it.
+  const result = useAtomValue(
+    revisionedQuery(atom, enabled && canReadFiles ? revision : undefined),
+  );
   const refreshAtom = useAtomRefresh(atom);
   const refresh = () => refreshAtom();
   const readData = AsyncResult.getOrElse(result, () => null);
@@ -284,21 +344,29 @@ export function useProjectFileQuery(
   );
   const optimisticFile = relativePath === null ? null : optimisticResult;
   const cause = failureCause(result);
-  const readError = isProjectReadFileError(cause) ? cause : null;
+  const conflict = canReadFiles && !optimisticFile?.saved && optimisticFile?.conflict;
+  const readError = !conflict && isProjectReadFileError(cause) ? cause : null;
   const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
   const isNotFile = readError?.failure === "path_not_file";
 
   return {
+    access: fileAccess,
     data,
+    ...(conflict
+      ? {
+          conflictingFile:
+            result._tag === "Success" && !result.waiting && !isMissing ? readData : null,
+        }
+      : {}),
     error:
-      !isQueryEnabled || fileAccess.isPending
+      !enabled || fileAccess.isPending || conflict
         ? null
         : canReadFiles
           ? isMissing && !optimisticFile
             ? resolve(msg`'${{ path: relativePath }}' does not exist.`)
             : errorMessage(cause, resolve)
           : (fileAccess.error ?? resolve(msg("This connection cannot read host files."))),
-    isPending: isQueryEnabled && (fileAccess.isPending || result.waiting),
+    isPending: enabled && (fileAccess.isPending || result.waiting),
     readError,
     isNotFile,
     // A folder error overrides cached contents retained across failed refreshes.

@@ -40,7 +40,11 @@ export function editorCursorCSS(style: ClientSettings["codeCursorStyle"]) {
       ? "left: 1px !important; width: 1ch !important; border-radius: 1.5px; background: rgb(255 255 255 / 88%) !important; mix-blend-mode: difference;"
       : "width: 2px; background: var(--code-foreground) !important;";
   // Pierre defaults to a touch caret below 480px, even in narrow desktop windows.
+  // The inline scroll padding leaves room for the symbol after a jump to its first letter.
   return `
+    [data-code] {
+      scroll-padding-inline-end: min(12ch, 30%);
+    }
     [data-editor-active-line]:not([data-selected-line]) {
       --diffs-computed-editor-active-line-bg: var(--diffs-computed-selected-line-bg);
     }

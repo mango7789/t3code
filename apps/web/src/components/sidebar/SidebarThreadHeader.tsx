@@ -7,7 +7,9 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { useStore } from "zustand";
 
+import { sidebarSearchIndex, type SidebarSearchHighlight } from "../Sidebar.logic";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
@@ -27,10 +29,11 @@ export interface SidebarThreadHeaderProps {
   searchInputRef: RefObject<HTMLInputElement | null>;
   searchQuery: string;
   onSearchQueryChange: (value: string) => void;
+  onSearchBlur: () => void;
   onSearchKeyDown: (event: ReactKeyboardEvent<HTMLInputElement>) => void;
   isSearching: boolean;
-  searchResultCount: number;
-  activeSearchResultIndex: number;
+  searchResultKeys: readonly string[];
+  searchHighlight: SidebarSearchHighlight;
   onClearSearch: () => void;
 }
 
@@ -45,14 +48,19 @@ export function SidebarThreadHeader({
   searchInputRef,
   searchQuery,
   onSearchQueryChange,
+  onSearchBlur,
   onSearchKeyDown,
   isSearching,
-  searchResultCount,
-  activeSearchResultIndex,
+  searchResultKeys,
+  searchHighlight,
   onClearSearch,
 }: SidebarThreadHeaderProps) {
   const gt = useGT();
   const history = useSearchQueryHistoryStore();
+  const searchResultCount = searchResultKeys.length;
+  const activeSearchResultIndex = useStore(searchHighlight, (state) =>
+    sidebarSearchIndex(searchResultKeys, state?.key),
+  );
   const resultsVisible = isSearching && searchResultCount > 0;
   // Shrinking results can remove the active option; never leave aria-activedescendant pointing at it.
   const activeResultExists = resultsVisible && activeSearchResultIndex < searchResultCount;
@@ -71,6 +79,7 @@ export function SidebarThreadHeader({
           dir={textDirection(searchQuery) ?? "auto"}
           value={searchQuery}
           onChange={(event) => onSearchQueryChange(event.currentTarget.value)}
+          onBlur={onSearchBlur}
           onKeyDown={onSearchKeyDown}
           placeholder={gt({ context: "search field placeholder" })`Search`}
           aria-label={gt`Search threads`}

@@ -99,7 +99,7 @@ import {
   useVcsInitAction,
   useVcsPullAction,
 } from "../state/sourceControlActions";
-import { useQuietThreadProjection, useQuietThreadShell } from "~/state/entities";
+import { useQuietThreadProjectionSelector, useQuietThreadShell } from "~/state/entities";
 import { useProjectClone } from "~/state/projectClones";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
@@ -2157,11 +2157,11 @@ export default function ThreadGitActionsControl({
         ? store.getDraftThreadByRef(activeThreadRef)
         : null,
   );
-  const activeServerThreadProjection = useQuietThreadProjection(
+  const fallbackThread = useQuietThreadProjectionSelector(
     activeServerThreadShell !== null || activeDraftThread !== null ? null : activeThreadRef,
+    (detail) => detail?.thread ?? null,
   );
-  const activeServerThread =
-    activeServerThreadShell ?? activeServerThreadProjection?.projection.thread ?? null;
+  const activeServerThread = activeServerThreadShell ?? fallbackThread;
   const isLocalDraftThread = activeDraftThread !== null && activeServerThread === null;
   const setDraftThreadContext = useComposerDraftStore((store) => store.setDraftThreadContext);
   const changesBaseRef = useDiffPanelStore((state) =>

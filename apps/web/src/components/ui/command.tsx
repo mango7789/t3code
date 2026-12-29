@@ -26,7 +26,25 @@ import { closeOpenPopups } from "~/components/ui/open-popups";
 import { Kbd, KbdGroup } from "./kbd";
 import { usePortalContainer } from "./portal-container";
 
-const CommandDialog = CommandDialogPrimitive.Root;
+function isCompositionKey(event: KeyboardEvent) {
+  // Some IMEs emit only 229 when confirming or dismissing candidates.
+  return event.isComposing || event.keyCode === 229;
+}
+
+function CommandDialog({ onOpenChange, ...props }: CommandDialogPrimitive.Root.Props) {
+  return (
+    <CommandDialogPrimitive.Root
+      {...props}
+      onOpenChange={(open, details) => {
+        if (!open && details.reason === "escape-key" && isCompositionKey(details.event)) {
+          details.cancel();
+          return;
+        }
+        onOpenChange?.(open, details);
+      }}
+    />
+  );
+}
 
 function CommandDialogPortal(props: CommandDialogPrimitive.Portal.Props) {
   return <CommandDialogPrimitive.Portal container={usePortalContainer()} {...props} />;
@@ -39,6 +57,7 @@ function CommandDialogTrigger(props: CommandDialogPrimitive.Trigger.Props) {
 function CommandDialogBackdrop({ className, ...props }: CommandDialogPrimitive.Backdrop.Props) {
   return (
     <CommandDialogPrimitive.Backdrop
+      forceRender
       className={cn(DIALOG_BACKDROP_CLASS, "data-ending-style:pointer-events-none", className)}
       data-slot="command-dialog-backdrop"
       {...props}
@@ -92,11 +111,9 @@ function CommandDialogPopup({
   children,
   finalFocus,
   instant,
-  onBackdropPointerDown,
   ...props
 }: CommandDialogPrimitive.Popup.Props & {
   instant?: boolean;
-  onBackdropPointerDown?: React.PointerEventHandler<HTMLDivElement>;
 }) {
   const popupRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
@@ -124,10 +141,11 @@ function CommandDialogPopup({
   return (
     <CommandDialogPortal>
       <CloseOpenPopups triggerRef={triggerRef} />
+      {/* Let Dialog dismiss on click. Removing the backdrop on pointerdown can send a
+          touch click to the thread underneath or blur the editor we just restored. */}
       <CommandDialogBackdrop
         // Let the input paint before the full-window blur. The palette unmounts on close.
         className={instant ? "transition-opacity duration-100 motion-reduce:duration-0" : undefined}
-        onPointerDown={onBackdropPointerDown}
       />
       <CommandDialogViewport>
         <CommandDialogPrimitive.Popup
@@ -196,6 +214,7 @@ function Command({
 function CommandInput({
   className,
   placeholder,
+  onKeyDown,
   ...props
 }: React.ComponentProps<typeof AutocompleteInput>) {
   return (
@@ -210,6 +229,14 @@ function CommandInput({
         size="lg"
         startAddon={<SearchIcon className="translate-x-0.5 text-icon-muted" />}
         {...props}
+        onKeyDown={(event) => {
+          if (isCompositionKey(event.nativeEvent)) {
+            // Keep the native IME action, but skip both shortcuts and combobox navigation.
+            event.preventBaseUIHandler();
+            return;
+          }
+          onKeyDown?.(event);
+        }}
       />
     </div>
   );

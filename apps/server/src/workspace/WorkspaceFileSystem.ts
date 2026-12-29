@@ -1,7 +1,9 @@
-// oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
+// oxlint-disable effecttsgo/node-builtin-import -- contained file handles require O_NOFOLLOW and O_NONBLOCK; version the same byte buffer synchronously
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 
+import { PROJECT_COMPARISON_MAX_BYTES } from "@t3tools/contracts";
 import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
@@ -33,6 +35,7 @@ import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { findDeclaration, makeDefinitionLookup } from "./definitionLookup.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+import { withFileWriteLease } from "./workspaceLease.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
@@ -129,11 +132,17 @@ export class WorkspaceBinaryFileError extends Schema.TaggedError<WorkspaceBinary
   }
 }
 
+export class WorkspaceFileChangedError extends Schema.TaggedError<WorkspaceFileChangedError>()(
+  "WorkspaceFileChangedError",
+  { relativePath: Schema.String },
+) {}
+
 export const WorkspaceFileSystemError = Schema.Union([
   WorkspaceFileSystemOperationError,
   WorkspaceFilePathEscapeError,
   WorkspacePathNotFileError,
   WorkspaceBinaryFileError,
+  WorkspaceFileChangedError,
 ]);
 export type WorkspaceFileSystemError = typeof WorkspaceFileSystemError.Type;
 
@@ -165,6 +174,107 @@ export class WorkspaceFileSystem extends Context.Service<
 
 const UTF8_BOM = "\uFEFF";
 
+const hasUtf8Bom = (bytes: Buffer) => bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+
+const finishVersion = (length: number, hash: NodeCrypto.Hash) =>
+  `${length}:${hash.digest("base64url")}`;
+
+const contentVersion = (bytes: Buffer) =>
+  finishVersion(bytes.length, NodeCrypto.createHash("sha256").update(bytes));
+
+async function readBytes(handle: NodeFSP.FileHandle, length: number): Promise<Buffer> {
+  const buffer = Buffer.alloc(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(buffer, offset, length - offset, offset);
+    if (bytesRead === 0) break;
+    offset += bytesRead;
+  }
+  return buffer.subarray(0, offset);
+}
+
+// An open editor can grow past the initial read limit. Only verify the remaining
+// bytes for a known size, using positional reads so a later write starts at zero.
+async function readSnapshot(
+  handle: NodeFSP.FileHandle,
+  size: number,
+  verify: boolean,
+  limit = PROJECT_READ_FILE_MAX_BYTES,
+) {
+  const length = Math.min(size, limit);
+  const bytes = await readBytes(handle, length);
+  if (!verify || bytes.length !== length) return { bytes, version: undefined };
+  const hash = NodeCrypto.createHash("sha256").update(bytes);
+  if (length < size) {
+    const buffer = Buffer.alloc(Math.min(size - length, 64 * 1024));
+    let offset = length;
+    while (offset < size) {
+      const { bytesRead } = await handle.read(
+        buffer,
+        0,
+        Math.min(size - offset, buffer.length),
+        offset,
+      );
+      if (bytesRead === 0) return { bytes, version: undefined };
+      hash.update(buffer.subarray(0, bytesRead));
+      offset += bytesRead;
+    }
+  }
+  return { bytes, version: finishVersion(size, hash) };
+}
+
+/** Verify the open file before modifying it. Never truncate on open or create a moved file. */
+async function saveIfUnchanged(
+  path: string,
+  expected: string,
+  text: string,
+): Promise<string | null> {
+  const handle = await NodeFSP.open(
+    path,
+    NodeFS.constants.O_RDWR |
+      (NodeFS.constants.O_NOFOLLOW ?? 0) |
+      (NodeFS.constants.O_NONBLOCK ?? 0),
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "EISDIR") return null;
+    throw error;
+  });
+  if (!handle) return null;
+  try {
+    const before = await handle.stat();
+    if (!before.isFile()) return null;
+    if (!expected.startsWith(`${before.size}:`)) {
+      const length = Buffer.byteLength(text);
+      if (before.size !== length && before.size !== length + 3) return null;
+    }
+    const { bytes, version } = await readSnapshot(handle, before.size, true);
+    if (!version) return null;
+    const next = Buffer.from(
+      hasUtf8Bom(bytes) && !text.startsWith(UTF8_BOM) ? UTF8_BOM + text : text,
+    );
+    // Retrying after a lost reply is safe if the previous write already reached disk.
+    const nextVersion = contentVersion(next);
+    const same = version === nextVersion;
+    if (!same && version !== expected) return null;
+    const current = await NodeFSP.lstat(path);
+    if (
+      current.dev !== before.dev ||
+      current.ino !== before.ino ||
+      current.size !== before.size ||
+      current.ctimeMs !== before.ctimeMs ||
+      current.mtimeMs !== before.mtimeMs
+    )
+      return null;
+    if (!same) {
+      // Positional reads leave the handle at zero. Shorten only after the new bytes landed.
+      await handle.writeFile(next);
+      if (next.length < before.size) await handle.truncate(next.length);
+    }
+    return nextVersion;
+  } finally {
+    await handle.close();
+  }
+}
+
 async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   const handle = await NodeFSP.open(
     filePath,
@@ -176,7 +286,7 @@ async function startsWithUtf8Bom(filePath: string): Promise<boolean> {
   if (!handle) return false;
   try {
     const { bytesRead, buffer } = await handle.read(Buffer.alloc(3), 0, 3, 0);
-    return bytesRead === 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf;
+    return bytesRead === 3 && hasUtf8Bom(buffer);
   } catch {
     return false;
   } finally {
@@ -492,7 +602,12 @@ export const make = Effect.gen(function* () {
             });
           }
 
-          if (input.previewMaxBytes !== undefined && stat.size > input.previewMaxBytes) {
+          const compare = input.forComparison && !target.outsideRoot;
+          const limit = compare ? PROJECT_COMPARISON_MAX_BYTES : PROJECT_READ_FILE_MAX_BYTES;
+          if (
+            (input.previewMaxBytes !== undefined && stat.size > input.previewMaxBytes) ||
+            (compare && stat.size > limit)
+          ) {
             return {
               relativePath: target.relativePath,
               contents: "",
@@ -501,27 +616,33 @@ export const make = Effect.gen(function* () {
               readOnly: true,
             };
           }
-          const bytesToRead = Math.min(stat.size, PROJECT_READ_FILE_MAX_BYTES);
-          const buffer = Buffer.alloc(bytesToRead);
-          let offset = 0;
-          while (offset < bytesToRead) {
-            const { bytesRead } = yield* Effect.tryPromise({
-              try: () => handle.read(buffer, offset, bytesToRead - offset, offset),
-              catch: (cause) =>
-                new WorkspaceFileSystemOperationError({
-                  workspaceRoot: input.cwd,
-                  relativePath: input.relativePath,
-                  resolvedPath: realTargetPath,
-                  operationPath: realTargetPath,
-                  operation: "read",
-                  cause,
-                }),
-            });
-            if (bytesRead <= 0) break;
-            offset += bytesRead;
+          const verify =
+            input.includeVersion === true &&
+            !target.outsideRoot &&
+            (stat.size <= limit || input.ifVersion?.startsWith(`${stat.size}:`) === true);
+          const { bytes: fileBytes, version } = yield* Effect.tryPromise({
+            try: () => readSnapshot(handle, stat.size, verify, limit),
+            catch: (cause) =>
+              new WorkspaceFileSystemOperationError({
+                workspaceRoot: input.cwd,
+                relativePath: input.relativePath,
+                resolvedPath: realTargetPath,
+                operationPath: realTargetPath,
+                operation: "read",
+                cause,
+              }),
+          });
+          if (version && version === input.ifVersion) {
+            return {
+              relativePath: target.relativePath,
+              byteLength: stat.size,
+              contents: "",
+              contentVersion: version,
+              unchanged: true as const,
+              truncated: false,
+            };
           }
-          const fileBytes = buffer.subarray(0, offset);
-          const truncated = stat.size > PROJECT_READ_FILE_MAX_BYTES;
+          const truncated = stat.size > limit;
           const binaryFileError = () =>
             new WorkspaceBinaryFileError({
               workspaceRoot: input.cwd,
@@ -539,7 +660,8 @@ export const make = Effect.gen(function* () {
           return {
             relativePath: target.relativePath,
             contents,
-            byteLength: truncated ? stat.size : offset,
+            byteLength: truncated ? stat.size : fileBytes.length,
+            ...(version && !truncated ? { contentVersion: version } : {}),
             truncated,
             ...(target.outsideRoot ? { readOnly: true } : {}),
           };
@@ -665,6 +787,30 @@ export const make = Effect.gen(function* () {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
     const realTargetPath = target.realTargetPath;
+    const writeError = (cause: unknown) =>
+      new WorkspaceFileSystemOperationError({
+        workspaceRoot: input.cwd,
+        relativePath: input.relativePath,
+        resolvedPath: realTargetPath,
+        operationPath: realTargetPath,
+        operation: "write-file",
+        cause,
+      });
+    const { expectedVersion } = input;
+    if (expectedVersion !== undefined) {
+      const save = Effect.tryPromise({
+        try: () => saveIfUnchanged(realTargetPath, expectedVersion, input.contents),
+        catch: writeError,
+      });
+      // The OS write cannot be cancelled. Keep its lease until the handle closes.
+      const version = yield* withFileWriteLease(
+        realTargetPath,
+        readLanes.withPermits(1)(Effect.uninterruptible(save)),
+      );
+      if (version === null)
+        return yield* new WorkspaceFileChangedError({ relativePath: target.relativePath });
+      return { relativePath: target.relativePath, contentVersion: version };
+    }
     const replacesFile = yield* fileSystem
       .exists(realTargetPath)
       .pipe(Effect.orElseSucceed(() => false));
@@ -688,26 +834,23 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
-    yield* Effect.tryPromise({
-      // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
-      try: () =>
-        NodeFSP.writeFile(realTargetPath, contents, {
-          flag:
-            NodeFS.constants.O_WRONLY |
-            NodeFS.constants.O_CREAT |
-            NodeFS.constants.O_TRUNC |
-            (NodeFS.constants.O_NOFOLLOW ?? 0),
+    yield* withFileWriteLease(
+      realTargetPath,
+      Effect.uninterruptible(
+        Effect.tryPromise({
+          // A symlink swapped in after the check is not followed. Windows lacks O_NOFOLLOW.
+          try: () =>
+            NodeFSP.writeFile(realTargetPath, contents, {
+              flag:
+                NodeFS.constants.O_WRONLY |
+                NodeFS.constants.O_CREAT |
+                NodeFS.constants.O_TRUNC |
+                (NodeFS.constants.O_NOFOLLOW ?? 0),
+            }),
+          catch: writeError,
         }),
-      catch: (cause) =>
-        new WorkspaceFileSystemOperationError({
-          workspaceRoot: input.cwd,
-          relativePath: input.relativePath,
-          resolvedPath: realTargetPath,
-          operationPath: realTargetPath,
-          operation: "write-file",
-          cause,
-        }),
-    });
+      ),
+    );
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.

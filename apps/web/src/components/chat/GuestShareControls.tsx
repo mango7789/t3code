@@ -16,7 +16,7 @@ import { useState } from "react";
 
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
-import { useQuietThreadProjection } from "~/state/entities";
+import { useQuietThreadProjectionSelector } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
@@ -43,7 +43,7 @@ import { GuestMessageName, guestBubbleClassName } from "./guestMessageStyle";
 import { guestShareDialog } from "./guestShareDialogState";
 
 function useThreadGuestShare(threadRef: ScopedThreadRef | null): ThreadGuestShare | null {
-  return useQuietThreadProjection(threadRef)?.projection.thread.guestShare ?? null;
+  return useQuietThreadProjectionSelector(threadRef, (detail) => detail?.thread.guestShare ?? null);
 }
 
 export function GuestShareDialogHost() {

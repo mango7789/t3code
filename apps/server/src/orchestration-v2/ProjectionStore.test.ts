@@ -14898,7 +14898,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             },
           });
           yield* emitMessage(promptMsgId, "user", `Run ${input.runIndex} request`);
-          yield* emitWork(80);
+          yield* emitWork(OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems);
           const midItem1 = yield* emitMessage(midMsgId1, "assistant", "Inspecting files...");
           const subagentItem1 = yield* emitSubagent(subagentId1, "completed");
           if (input.runIndex === 1) {
@@ -14994,7 +14994,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const workflowSubagentItem = yield* emitSubagent(workflowSubagentId, "completed", {
             workflow: true,
           });
-          yield* emitWork(80);
+          yield* emitWork(OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems);
           const preSteerItem = yield* emitMessage(
             preSteerMsgId,
             "assistant",
@@ -15266,11 +15266,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const restoredSubagentIds = new Set<string>();
         const seenCursors = new Set<string>();
         let pageCursor: string | null = afterFollowupAnchor!.item.deferredWork!.cursor;
-        let pages = 0;
+        const pageSizes: number[] = [];
         while (pageCursor !== null) {
           assert.isFalse(seenCursors.has(pageCursor));
           seenCursors.add(pageCursor);
-          pages += 1;
           const page: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
             threadId,
             pageCursor,
@@ -15278,6 +15277,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             false,
             "work",
           );
+          pageSizes.push(page.items.length);
           assert.isTrue(page.deferredTurn);
           for (const row of page.items) {
             assert.isFalse(restoredItemIds.has(String(row.sourceItemId)));
@@ -15297,7 +15297,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           }
           pageCursor = page.nextCursor;
         }
-        assert.isAbove(pages, 1);
+        assert.lengthOf(pageSizes, 2);
+        assert.equal(pageSizes[0], OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems);
+        assert.isAbove(pageSizes[1]!, OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems);
         assert.equal(restoredItemIds.size, afterFollowupAnchor!.item.deferredWork!.itemCount);
         assert.isTrue(restoredItemIds.has(String(run1.midItem1)));
         assert.isTrue(restoredItemIds.has(String(run1.midItem2)));

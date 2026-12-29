@@ -29,8 +29,9 @@ vi.mock(import("~/state/session"), async (original) => {
 });
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
+  setProjectFileQueryData: vi.fn(),
   confirmProjectFileQueryData: () => true,
-  getUnsavedProjectFileQueryData: getUnsavedFile,
+  getUnsavedProjectFile: getUnsavedFile,
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -72,7 +73,10 @@ describe("file save sessions in React", () => {
     );
     using _timers = fakeTimers();
     // An edit lands in the query cache, unconfirmed until its write settles.
-    getUnsavedFile.mockReturnValue({ contents: "draft" });
+    getUnsavedFile.mockReturnValue({
+      saved: false,
+      data: { contents: "draft", contentVersion: "version-before-switch" },
+    });
     changeFileSaveSession(target, "draft");
 
     await screen.rerender(
@@ -87,7 +91,12 @@ describe("file save sessions in React", () => {
     expect(runAtomCommand.mock.calls.map(([, , request]) => request)).toEqual([
       {
         environmentId: target.environmentId,
-        input: { cwd: "/workspace", relativePath: "README.md", contents: "draft" },
+        input: {
+          cwd: "/workspace",
+          relativePath: "README.md",
+          contents: "draft",
+          expectedVersion: "version-before-switch",
+        },
       },
     ]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
@@ -110,7 +119,10 @@ describe("file save sessions in React", () => {
 
     // The socket is down, but the last session state still grants write access.
     appAtomRegistry.set(sessionAtom, AsyncResult.waiting(AsyncResult.success(session)));
-    getUnsavedFile.mockReturnValue({ contents: "- jam" });
+    getUnsavedFile.mockReturnValue({
+      saved: false,
+      data: { contents: "- jam", contentVersion: "original" },
+    });
     changeFileSaveSession(target, "- jam");
     await vi.runAllTimersAsync();
     expect(runAtomCommand).toHaveBeenCalledOnce();
@@ -119,10 +131,13 @@ describe("file save sessions in React", () => {
     appAtomRegistry.set(sessionAtom, AsyncResult.success(session));
     await vi.runAllTimersAsync();
 
-    expect(runAtomCommand.mock.calls.map(([, , request]) => request.input.contents)).toEqual([
-      "- jam",
-      "- jam",
-    ]);
+    const input = {
+      cwd: "/workspace",
+      relativePath: "README.md",
+      contents: "- jam",
+      expectedVersion: "original",
+    };
+    expect(runAtomCommand.mock.calls.map(([, , request]) => request.input)).toEqual([input, input]);
     expect(onPendingChange).toHaveBeenLastCalledWith("README.md", false);
   });
 });

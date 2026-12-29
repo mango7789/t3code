@@ -87,6 +87,7 @@ import {
   lazy,
   memo,
   Suspense,
+  type ReactNode,
   use,
   useEffect,
   useEffectEvent,
@@ -695,6 +696,19 @@ function createComposerCitationVoiceDraft(input: {
     },
     open: openDraftRoute,
   };
+}
+
+// Only the editor needs to subscribe. A late DOM focus would move its caret before
+// the palette could take focus back. A pop-out has its own independent focus.
+function ComposerDraftLayer({ covered, children }: { covered: boolean; children: ReactNode }) {
+  const view = useOwnerWindow();
+  const paletteOpen = useCommandPaletteStore((state) => view === window && state.open);
+  // Keep the draft's height under dictation. A hidden editor hands thread-switch focus to Attach.
+  return (
+    <div inert={paletteOpen} className={cn(covered && "opacity-0")}>
+      {children}
+    </div>
+  );
 }
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
@@ -2928,7 +2942,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useLayoutEffect(() => {
     submitComposerRef.current = (mode, intent, options) =>
       submitComposerStable(undefined, mode, intent, options);
-  }, [submitComposerStable]);
+  }, [submitComposerRef, submitComposerStable]);
   useDictationSubmissionShortcut({
     enabled: voiceInputActive && !speechInput.preparing,
     formRef: composerFormRef,
@@ -4878,9 +4892,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     />
                   </div>
                 ) : null}
-                {/* The draft keeps its place and height under the level row; only its text hides.
-                    Opacity, not visibility: a hidden editor hands a thread switch's focus to Attach. */}
-                <div className={cn(dictationCoversDraft && "opacity-0")}>
+                <ComposerDraftLayer covered={dictationCoversDraft}>
                   <ComposerContextActionsContext value={composerContextActions}>
                     <ComposerPromptEditor
                       draftKey={composerDraftTargetKey}
@@ -4978,7 +4990,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       workspaceUnavailable={isChoiceOnlyPendingQuestion}
                     />
                   </ComposerContextActionsContext>
-                </div>
+                </ComposerDraftLayer>
                 {showMobilePendingAnswerActions ? (
                   <div
                     data-chat-composer-mobile-pending-actions="true"

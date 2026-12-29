@@ -763,6 +763,17 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
   return items.flatMap((row) => (omitted.has(row) ? [] : [anchors.get(row) ?? row]));
 }
 
+export function deferredWorkPagePolicy(
+  cursor: ThreadHistoryCursorPayload | undefined,
+): ThreadHistoryPagePolicy {
+  // A folded turn opens with an inclusive cursor. Keep that first paint small.
+  // Each continuation reads the whole run again, so use a turn-sized window
+  // for those rows while retaining the ordinary history byte budget.
+  return cursor?.dt === true && cursor.inclusive !== true
+    ? { ...OLDER_THREAD_HISTORY_PAGE_POLICY, maxItems: THREAD_HISTORY_PAGE_POLICY.maxTurnItems }
+    : OLDER_THREAD_HISTORY_PAGE_POLICY;
+}
+
 export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
   readonly cursor: string;
@@ -818,7 +829,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
     exclusiveEndIndex: items.length,
     snapshotSequence: input.snapshotSequence,
     rowEncodedBytes: input.rowEncodedBytes,
-    policy: OLDER_THREAD_HISTORY_PAGE_POLICY,
+    policy: deferredWorkPagePolicy(cursor),
     ...(cursor.dt === true ? { deferredTurn: true, deferredSubagents } : {}),
   });
 }

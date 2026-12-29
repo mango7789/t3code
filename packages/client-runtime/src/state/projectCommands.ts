@@ -42,7 +42,7 @@ export type {
 export type OptimisticProjectFile = {
   readonly data: ProjectReadFileResult;
 } & (
-  | { readonly saved: false }
+  | { readonly saved: false; readonly conflict?: true }
   | {
       readonly saved: true;
       /** Only this query's next successful answer can replace the saved contents. */
@@ -120,12 +120,38 @@ export function createProjectEnvironmentAtoms<R, E>(
         if (overlay?.saved && overlay.confirmingQuery === readFile(target))
           registry.set(atom, null);
       }),
-    execute: (input) =>
-      fileMetadata.seedAfterRead(request(WS_METHODS.projectsReadFile, input), (result, isCurrent) =>
+    execute: (input, _emit, previous, registry, environmentId) => {
+      // A successful write is newer than the last read. An in-progress draft
+      // still carries its base version and must never supply that version's text.
+      const overlay = input.includeVersion
+        ? registry.get(optimisticFileFamily(optimisticProjectFileKey({ environmentId, ...input })))
+        : null;
+      const cached = overlay?.saved ? overlay.data : Option.getOrUndefined(previous);
+      const ifVersion =
+        input.includeVersion && cached && !cached.truncated ? cached.contentVersion : undefined;
+      const read = request(
+        WS_METHODS.projectsReadFile,
+        ifVersion ? { ...input, ifVersion } : input,
+      ).pipe(
+        Effect.map((answer) => {
+          if (!answer.unchanged || !ifVersion || !cached || answer.contentVersion !== ifVersion) {
+            return answer;
+          }
+          return {
+            relativePath: answer.relativePath,
+            contents: cached.contents,
+            byteLength: answer.byteLength,
+            truncated: false,
+            contentVersion: ifVersion,
+          } satisfies ProjectReadFileResult;
+        }),
+      );
+      return fileMetadata.seedAfterRead(read, (result, isCurrent) =>
         result.exists === false
           ? Effect.void
           : fileMetadata.rememberFile(input.cwd, result, isCurrent),
-      ),
+      );
+    },
   });
   const projectConcurrency = {
     mode: "serial" as const,

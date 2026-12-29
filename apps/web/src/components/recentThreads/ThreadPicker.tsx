@@ -1,5 +1,6 @@
 import { registerThreadPicker } from "./recentThreadVisitsStore";
 import { useAtomValue } from "@effect/atom-react";
+import type { LegendListRef } from "@legendapp/list/react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
@@ -7,10 +8,10 @@ import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-se
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
-import { useGT, useMessages } from "gt-react";
+import { useGT } from "gt-react";
 import { CheckIcon, MessageSquareIcon, SquarePenIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { createStore } from "zustand";
 import { isPreviewFocused } from "~/lib/previewFocus";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { useQuietThreadShells, useQuietThreadShellSelector } from "~/state/entities";
@@ -25,8 +26,15 @@ import { Button } from "../ui/button";
 import { CommandDialog, CommandDialogPopup } from "../ui/command";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { CommandPaletteContent } from "../CommandPaletteContent";
-import { CommandPaletteResults } from "../CommandPaletteResults";
-import type { CommandPaletteActionItem } from "../CommandPalette.logic";
+import {
+  CommandPaletteVirtualizedResults,
+  scrollCommandPaletteRowIntoView,
+} from "../CommandPaletteResults";
+import {
+  buildCommandPaletteRows,
+  findHighlightedCommandPaletteItem,
+  type CommandPaletteActionItem,
+} from "../CommandPalette.logic";
 import { useProjectLookups } from "../CommandPaletteLookups";
 import { ProjectFavicon } from "../ProjectFavicon";
 
@@ -250,12 +258,15 @@ function ThreadPickerDialog({
   ranked,
 }: ThreadPickerProps & { ranked: ReturnType<typeof useRankedThreads> }) {
   const router = useRouter();
-  const messages = useMessages();
   const gt = useGT();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
-  const [query, setQuery] = useState("");
+  // Opening is neutral. After typing, clearing the filter should return to the first result
+  // instead of activating whichever thread happens to occupy the previous filtered index.
+  const [query, setQuery] = useState<string | null>(null);
+  const [highlight] = useState(() => createStore<string | null>(() => null));
+  const listRef = useRef<LegendListRef | null>(null);
   const currentKey = scopedThreadKey(current);
-  const search = query.toLowerCase().trim();
+  const search = (query ?? "").toLowerCase().trim();
   const terms = search.split(/\s+/);
   const rows = search
     ? ranked.filter((row) => terms.every((term) => row.searchText.includes(term)))
@@ -297,7 +308,7 @@ function ThreadPickerDialog({
       </span>
     ) : null,
     searchTerms: [row.title, row.details],
-    ...(row.time ? { timestamp: formatRelativeTimeLabel(row.time, undefined, messages) } : {}),
+    ...(row.time ? { timestamp: row.time } : {}),
     run: async () => {
       if (row.key === currentKey) return onRead?.();
       await router.navigate({
@@ -306,9 +317,13 @@ function ThreadPickerDialog({
       });
     },
   }));
-  const itemValues = items.filter((item) => !item.disabled).map((item) => item.value);
   const label = project?.label ?? gt`Recent threads`;
   const groups = items.length ? [{ value: "threads", label, items }] : [];
+  const results = buildCommandPaletteRows(groups);
+  const select = (item: CommandPaletteActionItem) => {
+    onClose();
+    void item.run();
+  };
   return (
     <CommandDialog
       open
@@ -316,7 +331,7 @@ function ThreadPickerDialog({
         if (!open) onClose();
       }}
     >
-      <CommandDialogPopup aria-label={label} onBackdropPointerDown={onClose}>
+      <CommandDialogPopup aria-label={label}>
         <CommandPaletteContent
           aria-label={label}
           footerTrailing={
@@ -334,24 +349,46 @@ function ThreadPickerDialog({
               </Button>
             ) : null
           }
-          autoHighlight
+          autoHighlight={query === null ? true : "always"}
           keepHighlight={false}
-          inputProps={{ placeholder: gt`Search threads` }}
+          inputProps={{
+            placeholder: gt`Search threads`,
+            onKeyDown: (event) => {
+              if (event.key !== "Enter") return;
+              // A keyboard jump can select a row before the virtual list mounts it.
+              event.preventBaseUIHandler();
+              const item = findHighlightedCommandPaletteItem(groups, highlight.getState());
+              if (item?.kind !== "action") return;
+              event.preventDefault();
+              event.stopPropagation();
+              select(item);
+            },
+          }}
           mode="none"
-          items={itemValues}
-          value={query}
-          onValueChange={setQuery}
+          items={results.itemValues}
+          virtualized
+          onItemHighlighted={(value, details) => {
+            highlight.setState(typeof value === "string" ? value : null);
+            const row = results.rowIndexByItemIndex[details.index];
+            if (details.reason === "keyboard" && row !== undefined) {
+              scrollCommandPaletteRowIntoView(listRef.current, row, details.index === 0);
+            }
+          }}
+          value={query ?? ""}
+          onValueChange={(value) => {
+            scrollCommandPaletteRowIntoView(listRef.current, 0, true);
+            setQuery(value);
+          }}
         >
-          <CommandPaletteResults
+          <CommandPaletteVirtualizedResults
             emptyStateMessage={gt`No threads found`}
-            groups={groups}
+            results={results}
+            listRef={listRef}
+            highlight={highlight}
             keybindings={keybindings}
             isActionsOnly={false}
             onExecuteItem={(item) => {
-              if (item.kind === "action") {
-                onClose();
-                void item.run();
-              }
+              if (item.kind === "action") select(item);
             }}
           />
         </CommandPaletteContent>

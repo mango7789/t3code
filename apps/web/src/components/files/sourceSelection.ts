@@ -1,5 +1,22 @@
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 
+export function sourceSelectionEndpoint(selection: Selection, root: ShadowRoot | null) {
+  const range =
+    root && selection.getComposedRanges
+      ? selection.getComposedRanges({ shadowRoots: [root] })[0]
+      : selection.rangeCount
+        ? selection.getRangeAt(0)
+        : null;
+  if (!range) return null;
+  const backward = selection.direction === "backward";
+  const node = backward ? range.startContainer : range.endContainer;
+  const offset = backward ? range.startOffset : range.endOffset;
+  const row = (isElementOfAnyWindow(node) ? node : node.parentElement)?.closest<HTMLElement>(
+    "[data-line],[data-source-cell]",
+  );
+  return row ? { row, node, offset, collapsed: range.collapsed } : null;
+}
+
 interface Point {
   readonly node: Node;
   readonly offset: number;

@@ -11,9 +11,10 @@ import {
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
   rankMessageMatches,
+  threadRecentUse,
 } from "@t3tools/shared/paletteSearch";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { MessageSquareIcon } from "lucide-react";
 import { createContext, use, useState } from "react";
@@ -24,7 +25,7 @@ import {
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../providerInstances";
-import { useVisibleThreadShells } from "../state/entities";
+import { useSearchThreadShells } from "../state/entities";
 import {
   useEnvironmentProviders,
   useEnvironments,
@@ -32,13 +33,16 @@ import {
 } from "../state/environments";
 import { useThreadSearch } from "../state/queries";
 import { primaryServerProvidersAtom } from "../state/server";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatRelativeTimeLabel } from "../timestampFormat";
 import type { SidebarThreadSummary } from "../types";
-import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
+import {
+  buildThreadActionItems,
+  ITEM_ICON_CLASS,
+  RECENT_THREAD_LIMIT,
+} from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
 import {
@@ -124,7 +128,7 @@ function useThreadActionItems(input: {
   const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const threads = useVisibleThreadShells();
+  const threads = useSearchThreadShells();
   const { environments } = useEnvironments();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
   const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
@@ -193,7 +197,6 @@ export function useCommandPaletteThreadItems(input: {
   readonly hasInteractedWithResults?: boolean;
 }) {
   const { activeThread, threadSearchQuery, hasInteractedWithResults = false } = input;
-  const messages = useMessages();
   const navigate = useNavigate();
   const messageSearch = useConnectedThreadSearch(threadSearchQuery);
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
@@ -201,6 +204,7 @@ export function useCommandPaletteThreadItems(input: {
   const [now] = useState(() => Date.now());
   // Rows already shown keep their places when a slower environment answers.
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
+  const registry = use(RegistryContext);
   // Reads the query when picked, so the rows need not be rebuilt on every keystroke.
   const runThread = useStableCallback(async (thread: SidebarThreadSummary) => {
     // A pick sends its open with the query, always, so the server records
@@ -216,11 +220,14 @@ export function useCommandPaletteThreadItems(input: {
       thread.lastVisitedAt !== undefined &&
       !isOpen
     ) {
+      // Streaming timestamps don't rebuild the search results. Mark the version we open.
+      const ref = scopeThreadRef(thread.environmentId, thread.id);
+      const live = registry.get(environmentThreadShells.threadShellAtom(ref));
       void visitThread({
         environmentId: thread.environmentId,
         input: {
           threadId: thread.id,
-          visitedAt: thread.updatedAt,
+          visitedAt: live?.updatedAt ?? thread.updatedAt,
           opened: true,
           searchQuery: pickedQuery(threadSearchQuery),
         },
@@ -232,6 +239,19 @@ export function useCommandPaletteThreadItems(input: {
     });
   });
   const threadItems = useThreadActionItems({ activeThread, runThread });
+
+  // Recency depends on the last message or open, not the search text. Leave out the open thread.
+  const activeThreadValue = activeThread
+    ? `thread:${activeThread.environmentId}:${activeThread.id}`
+    : null;
+  const recentThreadItems = threadItems
+    .filter((item) => item.value !== activeThreadValue)
+    .toSorted(
+      (left, right) =>
+        (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
+        (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
+    )
+    .slice(0, RECENT_THREAD_LIMIT);
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>
@@ -251,9 +271,7 @@ export function useCommandPaletteThreadItems(input: {
       {
         ...rest,
         // When the matching message was written, not when the thread last moved.
-        ...(match.messageCreatedAt
-          ? { timestamp: formatRelativeTimeLabel(match.messageCreatedAt, undefined, messages) }
-          : {}),
+        ...(match.messageCreatedAt ? { timestamp: match.messageCreatedAt } : {}),
         threadContentMatch: {
           source: match.source,
           snippet: match.snippet,
@@ -287,9 +305,12 @@ export function useCommandPaletteThreadItems(input: {
 
   return {
     threadItems,
+    recentThreadItems,
     threadMessageItems,
     now,
     isSearchPending: messageSearch.isPending,
+    waitingForMatches: messageSearch.waitingForMatches,
+    flushSearch: messageSearch.flush,
     isSearchFailed: messageSearch.failed,
   };
 }

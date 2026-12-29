@@ -157,7 +157,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     // The find input steps matches on Mod+(Shift+)G, which can collide with chat bindings.
     if (
       isElementOfAnyWindow(event.target) &&
-      event.target.matches("[data-thread-find-bar] input") &&
+      event.target.matches("[data-find-input]") &&
       findStepFromShortcut(event) !== null
     ) {
       return;

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
 import { render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
@@ -32,6 +33,7 @@ const loadingDirectories: ReadonlySet<string> = new Set();
 const directory: {
   entries: readonly ProjectEntry[];
   load: () => Promise<void>;
+  expand: () => void;
   refresh: () => void;
   revalidate: (directoryPath: string) => void;
   ready: boolean;
@@ -41,6 +43,7 @@ const directory: {
 } = {
   entries,
   load: () => Promise.resolve(),
+  expand: () => {},
   refresh: () => {},
   revalidate: () => {},
   ready: true,
@@ -147,6 +150,44 @@ describe("FileBrowserPanel", () => {
       expect(findTreeRow("my notes.md")).not.toBeNull();
       expect(findTreeRow("README.md")).toBeNull();
     });
+  });
+
+  it("keeps the revealed file in view as earlier rows arrive, until the user scrolls away", async () => {
+    const selectedPath = "z.ts";
+    const listing = (size: number): ProjectEntry[] => [
+      ...Array.from({ length: size }, (_, i): ProjectEntry => ({ path: `a${i}.ts`, kind: "file" })),
+      { path: selectedPath, kind: "file" },
+    ];
+    using _listing = withDirectoryListing(listing(3));
+    const panel = () => (
+      <div style={{ display: "flex", height: 256, width: 288 }}>
+        <style>{appCss}</style>
+        <FileBrowserPanel
+          environmentId={EnvironmentId.make("env-files")}
+          cwd="/repo-reveal"
+          projectName="repo"
+          selectedPath={selectedPath}
+          onOpenFile={() => {}}
+          workspaceMutationId={null}
+        />
+      </div>
+    );
+    await using screen = await render(panel());
+    const selected = screen.getByRole("treeitem", { name: selectedPath });
+    await expect.element(selected).toBeInViewport();
+    directory.entries = listing(160);
+    await screen.rerender(panel());
+    await expect.element(selected).toBeInViewport();
+    const viewport = findTreeRow(selectedPath)!.closest<HTMLElement>(
+      "[data-file-tree-virtualized-scroll]",
+    )!;
+    viewport.scrollTop = 0;
+    const first = screen.getByRole("treeitem", { name: "a0.ts" });
+    await expect.element(first).toBeInViewport();
+    directory.entries = listing(800);
+    await screen.rerender(panel());
+    await expect.element(first).toBeInViewport();
+    expect(viewport.scrollTop).toBe(0);
   });
 
   it("keeps an open search accurate when a very large folder listing arrives", async () => {

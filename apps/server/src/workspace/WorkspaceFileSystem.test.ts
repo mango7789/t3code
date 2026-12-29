@@ -135,7 +135,8 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "entry.ts", "export {};");
-        yield* writeTextFile(cwd, "library.ts", "\nexport const answer = 42;");
+        const declaration = "/* 🌍 */ export const answer = 42;";
+        yield* writeTextFile(cwd, "library.ts", "\n" + declaration);
         yield* files.definition({
           cwd,
           relativePath: "entry.ts",
@@ -151,7 +152,11 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           line: 0,
           character: 9,
         });
-        expect(result).toEqual({ relativePath: "library.ts", line: 2 });
+        expect(result).toEqual({
+          relativePath: "library.ts",
+          line: 2,
+          character: declaration.indexOf("answer"),
+        });
       }),
     );
     it.effect("refuses ambiguous declarations without a language server", () =>
@@ -159,18 +164,29 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
         const cwd = yield* makeTempDir;
         yield* writeTextFile(cwd, "Main.kt", "fun main() = render()");
-        yield* writeTextFile(cwd, "Page.kt", "\nfun render() = 1");
+        yield* writeTextFile(cwd, "Page.kt", "\n  fun render() = 1");
         const input = {
           cwd,
           relativePath: "Main.kt",
           contents: "fun main() = render()",
           line: 0,
-          character: 13,
+          character: 16,
         };
-        expect(yield* files.definition(input)).toEqual({ relativePath: "Page.kt", line: 2 });
+        expect(yield* files.definition(input)).toEqual({
+          relativePath: "Page.kt",
+          line: 2,
+          character: 6,
+        });
         expect(
           yield* files.definition({ ...input, contents: input.contents + "\nfun render() = 2" }),
         ).toBe("notFound");
+        // The draft can contain a different name with the same ASCII prefix as a disk declaration.
+        expect(
+          yield* files.definition({
+            ...input,
+            contents: "fun main() = render页面()\nfun render页面() = 3",
+          }),
+        ).toEqual({ relativePath: "Main.kt", line: 2, character: 4 });
       }),
     );
   });
@@ -479,6 +495,104 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
           .pipe(Effect.flip);
 
         expect(error).toBeInstanceOf(WorkspacePaths.WorkspacePathOutsideRootError);
+      }),
+    );
+
+    it.effect("confirms and undoes a save that grows past the preview limit", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const target = { cwd, relativePath: "grow.txt", includeVersion: true };
+        yield* writeTextFile(cwd, target.relativePath, "\uFEFFshort");
+        const before = yield* files.readFile(target);
+        const contents = "字".repeat(400_000);
+        const saved = yield* files.writeFile({
+          ...target,
+          contents,
+          expectedVersion: before.contentVersion!,
+        });
+        expect((yield* files.readFile(target)).truncated).toBe(true);
+        const confirm = files.readFile({ ...target, ifVersion: saved.contentVersion! });
+        expect(yield* confirm).toMatchObject({
+          unchanged: true,
+          contents: "",
+          byteLength: 1_200_003,
+          contentVersion: saved.contentVersion,
+        });
+        const undo = files.writeFile({
+          ...target,
+          contents: before.contents,
+          expectedVersion: saved.contentVersion!,
+        });
+        yield* writeTextFile(cwd, target.relativePath, "\uFEFF" + contents.slice(0, -1) + "别");
+        expect((yield* confirm).unchanged).not.toBe(true);
+        const review = yield* files.readFile({ ...target, forComparison: true });
+        expect(review.truncated).toBe(false);
+        expect(review.contents.endsWith("别")).toBe(true);
+        expect(review.contentVersion).toBeTruthy();
+        expect(review.contentVersion).not.toBe(saved.contentVersion);
+        expect((yield* undo.pipe(Effect.flip))._tag).toBe("WorkspaceFileChangedError");
+        yield* writeTextFile(cwd, target.relativePath, "\uFEFF" + contents);
+        expect((yield* undo).contentVersion).toBe(before.contentVersion);
+        expect(yield* files.readFile(target)).toEqual(before);
+      }),
+    );
+
+    it.effect("protects changed and moved files across editor saves, including a lost reply", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const relativePath = "shared.txt";
+        const filename = path.join(cwd, relativePath);
+        const read = files.readFile({ cwd, relativePath, includeVersion: true });
+        const save = (contents: string, expectedVersion: string) =>
+          files.writeFile({ cwd, relativePath, contents, expectedVersion });
+        yield* writeTextFile(cwd, relativePath, "\uFEFFfirst\r\n");
+        const initial = yield* read;
+        expect(initial.contentVersion).toBeTruthy();
+        const original = initial.contentVersion!;
+        // Equal sizes and timestamp-only updates are both common on the editor path.
+        yield* writeTextFile(cwd, relativePath, "\uFEFFother\r\n");
+        expect((yield* save("mine", original).pipe(Effect.flip))._tag).toBe(
+          "WorkspaceFileChangedError",
+        );
+        expect((yield* read).contents).toBe("other\r\n");
+        yield* writeTextFile(cwd, relativePath, "\uFEFFfirst\r\n");
+        const saved = yield* save("短", original);
+        expect(saved.contentVersion).toBeTruthy();
+        expect((yield* read).contentVersion).toBe(saved.contentVersion);
+        expect(Array.from(yield* fs.readFile(filename))).toEqual(
+          Array.from(new TextEncoder().encode("\uFEFF短")),
+        );
+        expect(yield* save("短", original)).toEqual(saved);
+        yield* fs.rename(filename, filename + ".moved");
+        expect((yield* save("stale", saved.contentVersion!).pipe(Effect.flip))._tag).toBe(
+          "WorkspaceFileChangedError",
+        );
+        expect(yield* fs.exists(filename)).toBe(false);
+      }),
+    );
+
+    it.effect("only saves one of two simultaneous edits based on the same version", () =>
+      Effect.gen(function* () {
+        const files = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const cwd = yield* makeTempDir;
+        const relativePath = "shared.txt";
+        yield* writeTextFile(cwd, relativePath, "");
+        const read = files.readFile({ cwd, relativePath, includeVersion: true });
+        const { contentVersion } = yield* read;
+        const results = yield* Effect.forEach(
+          ["left", "right"],
+          (contents) =>
+            files
+              .writeFile({ cwd, relativePath, contents, expectedVersion: contentVersion! })
+              .pipe(Effect.match({ onSuccess: () => "written", onFailure: (error) => error._tag })),
+          { concurrency: 2 },
+        );
+        expect(results.toSorted()).toEqual(["WorkspaceFileChangedError", "written"]);
+        expect((yield* read).contents).toBe(results[0] === "written" ? "left" : "right");
       }),
     );
 

@@ -2,6 +2,7 @@ import { T } from "gt-react";
 import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, type RefObject, useRef } from "react";
 
+import { getCommandPaletteReturnFocus } from "../commandPaletteStore";
 import type { PendingInputSelection } from "./CommandPalette.logic";
 import { Command, CommandFooter, CommandInput, CommandPanel } from "./ui/command";
 import { Kbd, KbdGroup } from "./ui/kbd";
@@ -15,8 +16,14 @@ function claimFocusInOpenDialog(input: HTMLInputElement, disabled: boolean, isMo
   const active = input.ownerDocument.activeElement;
   const dialog = input.closest<HTMLElement>('[role="dialog"]');
   const onShell = !active || active === input.ownerDocument.body || active === dialog;
-  if (onShell || active === input || (isMount && dialog?.contains(active))) {
-    (disabled ? dialog : input)?.focus();
+  // Base UI normally focuses on the next frame. A character typed right after the shortcut
+  // can reach the opener first. Take focus on mount only if it hasn't moved elsewhere.
+  const fromOpener =
+    isMount &&
+    dialog?.hasAttribute("data-command-palette") &&
+    active === getCommandPaletteReturnFocus();
+  if (onShell || active === input || fromOpener || (isMount && dialog?.contains(active))) {
+    (disabled ? dialog : input)?.focus({ preventScroll: true });
   }
 }
 

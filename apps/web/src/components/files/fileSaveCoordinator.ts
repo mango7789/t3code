@@ -16,6 +16,7 @@ export interface FileSaveCoordinatorOptions<A, E> {
 export class FileSaveCoordinator<A = unknown, E = unknown> {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private latestContents = "";
+  private originalContents: string | undefined;
   private latestRevision = 0;
   private confirmedRevision = 0;
   private lastChangeAt = 0;
@@ -27,8 +28,9 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
   constructor(private readonly options: FileSaveCoordinatorOptions<A, E>) {}
 
-  change(contents: string): void {
+  change(contents: string, originalContents?: string): void {
     if (this.disposed) return;
+    if (this.latestRevision === this.confirmedRevision) this.originalContents = originalContents;
     this.latestContents = contents;
     this.latestRevision += 1;
     this.lastChangeAt = Date.now();
@@ -39,6 +41,18 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   /** The newest contents not yet written, which is the last write this coordinator will make. */
   get unconfirmedContents(): string | null {
     return this.latestRevision === this.confirmedRevision ? null : this.latestContents;
+  }
+
+  /** Discard a paused draft only after the user has chosen the disk copy. */
+  discard(): boolean {
+    if (this.saving) return false;
+    this.clearTimer();
+    this.originalContents = undefined;
+    this.latestContents = "";
+    this.confirmedRevision = this.latestRevision;
+    this.options.onPendingChange(false);
+    this.settle();
+    return true;
   }
 
   /** Writes the newest draft now instead of after the debounce, then any draft queued behind it. */
@@ -79,11 +93,19 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
 
     this.saving = true;
     const contents = this.latestContents;
-    const revision = this.latestRevision;
-    const result = await this.options.persist(contents);
-    const succeeded = result._tag === "Success";
+    let revision = this.latestRevision;
+    // An undo before the first write must not restore stale text over another editor's work.
+    // Once sent, even a failed request may have reached disk. Never reuse that baseline.
+    const unchanged = contents === this.originalContents;
+    this.originalContents = undefined;
+    const result = unchanged ? null : await this.options.persist(contents);
+    const succeeded = result === null || result._tag === "Success";
     let confirmed = false;
     if (succeeded) {
+      if (this.latestContents === contents) {
+        revision = this.latestRevision;
+        this.clearTimer();
+      }
       this.confirmedRevision = revision;
       confirmed = this.options.onConfirmed(contents) !== false;
     } else {

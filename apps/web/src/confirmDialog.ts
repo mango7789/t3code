@@ -2,8 +2,11 @@ import type { ConfirmDialogOptions, ConfirmDialogVariant } from "@t3tools/contra
 
 import { useThreadPopoutStore } from "./threadPopoutStore";
 
+type ConfirmationOptions = ConfirmDialogOptions & { readonly title?: string };
+
 type Confirmation = {
   readonly message: string;
+  readonly title: string | undefined;
   readonly variant: ConfirmDialogVariant;
   readonly initialFocus: ConfirmDialogOptions["initialFocus"];
 };
@@ -27,8 +30,8 @@ function createConfirmDialogQueue() {
   function showNext() {
     const next = pending[0];
     if (!next) return publish(idleState);
-    const { message, variant, initialFocus } = next;
-    publish({ status: "confirming", message, variant, initialFocus });
+    const { message, title, variant, initialFocus } = next;
+    publish({ status: "confirming", message, title, variant, initialFocus });
   }
 
   function reset() {
@@ -45,11 +48,12 @@ function createConfirmDialogQueue() {
         if (listeners.delete(listener) && listeners.size === 0) reset();
       };
     },
-    request(message: string, options?: ConfirmDialogOptions) {
+    request(message: string, options?: ConfirmationOptions) {
       if (listeners.size === 0) return undefined;
       return new Promise<boolean>((resolve) => {
         pending.push({
           message,
+          title: options?.title,
           variant: options?.variant ?? "default",
           initialFocus: options?.initialFocus,
           resolve,
@@ -92,7 +96,7 @@ function workingWindow() {
 /** Undefined means no themed host is available. */
 export function requestConfirmDialog(
   message: string,
-  options?: ConfirmDialogOptions,
+  options?: ConfirmationOptions,
   view = workingWindow(),
 ): Promise<boolean> | undefined {
   if (view?.closed) return undefined;

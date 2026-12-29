@@ -1042,7 +1042,7 @@ describe("v2 thread shell lists", () => {
     }
   });
 
-  it("keeps the navigation list through streaming ticks and follows the run's end", () => {
+  it("keeps navigation and search through streaming ticks and follows the run's end", () => {
     const harness = makeHarness();
     const runId = RunId.make("streaming-navigation-run");
     const running: OrchestrationV2ThreadShell = {
@@ -1050,6 +1050,7 @@ describe("v2 thread shell lists", () => {
       latestRunId: runId,
       activeRunId: runId,
       status: "running",
+      latestUserMessageAt: v2Now,
       itemCount: 1,
       visibleItemCount: 1,
     };
@@ -1063,22 +1064,33 @@ describe("v2 thread shell lists", () => {
     const at = (seconds: number) => DateTime.add(v2Now, { seconds });
     setThreads(running, 1);
     const listAtom = harness.threads.navigationThreadShellsAtom;
+    const searchAtom = harness.threads.searchThreadShellsAtom;
     const dispose = harness.registry.mount(listAtom);
+    const stopSearch = harness.registry.mount(searchAtom);
     try {
       const first = harness.registry.get(listAtom);
+      const search = harness.registry.get(searchAtom);
       expect(first).toHaveLength(2);
       setThreads({ ...running, updatedAt: at(1), itemCount: 4, visibleItemCount: 3 }, 2);
       expect(harness.registry.get(listAtom)).toBe(first);
+      expect(harness.registry.get(searchAtom)).toBe(search);
 
       setThreads({ ...running, updatedAt: at(2), title: "Renamed" }, 3);
       const renamed = harness.registry.get(listAtom);
       expect(renamed).not.toBe(first);
       expect(renamed[0]).toBe(first[0]);
       expect(renamed[1]?.title).toBe("Renamed");
+      expect(harness.registry.get(searchAtom)[1]?.title).toBe("Renamed");
 
       setThreads({ ...running, activeRunId: null, status: "completed", updatedAt: at(3) }, 4);
       expect(harness.registry.get(listAtom)[1]?.updatedAt).toBe(DateTime.formatIso(at(3)));
+      expect(harness.registry.get(searchAtom)[1]?.updatedAt).toBe(DateTime.formatIso(at(3)));
+
+      setThreads({ ...running, latestUserMessageAt: null, updatedAt: at(4) }, 5);
+      setThreads({ ...running, latestUserMessageAt: null, updatedAt: at(5) }, 6);
+      expect(harness.registry.get(searchAtom)[1]?.updatedAt).toBe(DateTime.formatIso(at(5)));
     } finally {
+      stopSearch();
       dispose();
       harness.registry.dispose();
     }
@@ -1102,6 +1114,7 @@ describe("v2 thread shell lists", () => {
     const ref = { environmentId, threadId: idle.id };
     const quietAtom = harness.threads.quietThreadShellAtom(ref);
     const quietListAtom = harness.threads.quietThreadShellsAtom;
+    const searchListAtom = harness.threads.searchThreadShellsAtom;
     const navListAtom = harness.threads.navigationThreadShellsAtom;
     const liveNavListAtom = harness.threads.liveNavigationThreadShellsAtom;
     const liveAtom = harness.threads.threadShellAtom(ref);
@@ -1109,6 +1122,7 @@ describe("v2 thread shell lists", () => {
     const dispose = [
       harness.registry.mount(quietAtom),
       harness.registry.mount(quietListAtom),
+      harness.registry.mount(searchListAtom),
       harness.registry.mount(navListAtom),
       harness.registry.mount(liveNavListAtom),
       harness.registry.mount(liveAtom),
@@ -1129,6 +1143,7 @@ describe("v2 thread shell lists", () => {
       expect(harness.registry.get(navListAtom)).toBe(navListBefore);
       expect(harness.registry.get(liveAtom)?.opens?.openedAt).toBe(1_000);
       expect(harness.registry.get(visibleListAtom)[0]?.opens?.openedAt).toBe(1_000);
+      expect(harness.registry.get(searchListAtom)[0]?.opens?.openedAt).toBe(1_000);
       expect(harness.registry.get(liveNavListAtom)[0]?.opens?.openedAt).toBe(1_000);
 
       const revisit: OrchestrationV2ThreadShell = {
@@ -1145,6 +1160,7 @@ describe("v2 thread shell lists", () => {
       expect(harness.registry.get(quietListAtom)).toBe(quietListBefore);
       expect(harness.registry.get(navListAtom)).toBe(navListBefore);
       expect(harness.registry.get(liveAtom)?.opens?.openedAt).toBe(2_000);
+      expect(harness.registry.get(searchListAtom)[0]?.opens?.picks).toEqual(revisit.opens?.picks);
       expect(harness.registry.get(liveNavListAtom)[0]?.opens?.openedAt).toBe(2_000);
 
       // A visit mark or rename arriving with an open still updates quiet and navigation shells.

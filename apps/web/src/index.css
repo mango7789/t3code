@@ -454,7 +454,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   color: var(--app-theme-search-match-foreground, #171717);
 }
 
-.t3-project-match[data-current] {
+[role="option"][aria-selected="true"] .t3-project-match {
   background-color: var(--app-theme-search-match-active-background, #fb923c);
   color: var(--app-theme-search-match-active-foreground, #171717);
 }

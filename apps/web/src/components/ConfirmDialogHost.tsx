@@ -57,7 +57,10 @@ export function ConfirmDialogHost() {
   const queue = confirmDialogsFor(useOwnerWindow());
   const state = useSyncExternalStore(queue.subscribe, queue.read, queue.read);
 
-  const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
+  const copy =
+    state.status !== "idle" && state.title
+      ? { title: state.title, description: state.message }
+      : resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message, m);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
   const focusConfirm = state.status !== "idle" && state.initialFocus === "confirm";
   const onCancel = () => queue.respond(state, false);

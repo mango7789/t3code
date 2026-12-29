@@ -30,6 +30,8 @@ import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
+import { resolveFilePreviewPath } from "../files/filePreviewMode";
+import { useProjectFileQuery } from "../files/projectFilesQueryState";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
@@ -49,6 +51,19 @@ const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
+
+// Keep one read mounted while React loads and retries the editor. A real reopen must
+// still revalidate the file, even if the previous preview closed just a moment ago.
+function PendingFilePreview(props: {
+  environmentId: EnvironmentId;
+  cwd: string;
+  path: string;
+  revision: string | null | undefined;
+}) {
+  const path = resolveFilePreviewPath(props.path, props.cwd);
+  useProjectFileQuery(props.environmentId, props.cwd, path, path !== null, props.revision);
+  return null;
+}
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -311,8 +326,21 @@ export function RightPanelSurfaceContent(props: {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
+      const selectedFilePending =
+        surface.kind === "file" && files.pendingSurfaceIds.has(surface.id);
       return (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            visible && surface.kind === "file" && !attachment && files.workspaceRoot ? (
+              <PendingFilePreview
+                environmentId={props.environmentId}
+                cwd={files.workspaceRoot}
+                path={surface.relativePath}
+                revision={selectedFilePending ? undefined : props.workspaceMutationId}
+              />
+            ) : null
+          }
+        >
           <FilePreviewPanel
             key={`${props.environmentId}:${
               attachment ? `attachment:${attachment.id}` : files.workspaceRoot
@@ -343,7 +371,7 @@ export function RightPanelSurfaceContent(props: {
             }
             explorer={surface.kind === "files"}
             onPendingChange={files.onPendingChange}
-            selectedFilePending={surface.kind === "file" && files.pendingSurfaceIds.has(surface.id)}
+            selectedFilePending={selectedFilePending}
             workspaceMutationId={props.workspaceMutationId}
           />
         </Suspense>

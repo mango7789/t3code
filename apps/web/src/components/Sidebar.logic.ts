@@ -23,6 +23,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import type { ThreadSearchPullRequest } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
+import { createStore } from "zustand";
 import { type M, mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -90,6 +91,17 @@ export function shouldNavigateAfterThreadPark(input: {
 }
 
 export const THREAD_JUMP_HINT_SHOW_DELAY_MS = 200;
+
+// A thread key survives late message matches that change the order under the pointer.
+export function createSidebarSearchHighlight() {
+  return createStore<{ key: string; scroll: boolean } | null>(() => null);
+}
+
+export type SidebarSearchHighlight = ReturnType<typeof createSidebarSearchHighlight>;
+
+export function sidebarSearchIndex(keys: readonly string[], key: string | undefined) {
+  return key === undefined ? 0 : Math.max(0, keys.indexOf(key));
+}
 
 export function resolveSidebarRowAccessibility(input: {
   readonly title: string;

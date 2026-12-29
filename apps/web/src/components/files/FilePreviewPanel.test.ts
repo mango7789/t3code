@@ -1,4 +1,6 @@
 import JSZip from "jszip";
+import { TextDocument, type EditorChange } from "@pierre/diffs/edit";
+import { mixedLineEndings } from "./editorLineEndings";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -10,6 +12,30 @@ import {
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
+
+describe("mixed line endings", () => {
+  it("preserves untouched lines and restores the actual deleted breaks on partial undo", () => {
+    const original = "开头\r\n🌲abc\n二\r三\r\nend";
+    const doc = new TextDocument("file.ts", original);
+    const preserve = mixedLineEndings(original)!;
+    const saved = (step: { changes: EditorChange[] }) => preserve(doc.getText(), step.changes, doc);
+    const position = (line: number, character = 0) => ({ line, character });
+    const start = position(1, 2);
+    const first = doc.applyEdits([{ range: { start, end: start }, newText: "x" }])!;
+    const edited = "开头\r\n🌲xabc\n二\r三\r\nend";
+    expect(saved(first)).toBe(edited);
+    const second = doc.applyEdits([
+      { range: { start: position(1, 3), end: position(3) }, newText: "一\n" },
+      { range: { start: position(4), end: position(4) }, newText: "尾\n" },
+    ])!;
+    const replacement = "开头\r\n🌲x一\n三\r\n尾\r\nend";
+    expect(saved(second)).toBe(replacement);
+    expect(saved(doc.undo()![0])).toBe(edited);
+    expect(saved(doc.redo()![0])).toBe(replacement);
+    expect(saved(doc.undo()![0])).toBe(edited);
+    expect(saved(doc.undo()![0])).toBe(original);
+  });
+});
 
 describe("file comment annotations", () => {
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {

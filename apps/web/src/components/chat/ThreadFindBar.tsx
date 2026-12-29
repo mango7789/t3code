@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { T, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
-import { findStepFromShortcut } from "~/keybindings";
+import { findInputStep } from "~/keybindings";
 import { cn } from "~/lib/utils";
 import {
   formatThreadFindCount,
@@ -25,8 +32,7 @@ interface ThreadFindBarProps {
   readonly settled: boolean;
   readonly focusRequestId: number;
   readonly onQueryChange: (query: string) => void;
-  readonly onNext: () => void;
-  readonly onPrevious: () => void;
+  readonly onStep: (delta: number) => void;
   readonly onClose: () => void;
 }
 
@@ -34,7 +40,40 @@ export const THREAD_FIND_BAR_RESERVED_HEIGHT = 48;
 
 export function ThreadFindBar(props: ThreadFindBarProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const pending = useRef<{ navigationId: number; delta: number } | null>(null);
   const gt = useGT();
+
+  const cancelPending = () => {
+    pending.current = null;
+  };
+  const applyStep = useEffectEvent(props.onStep);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Finish keyboard navigation from the provisional hit once the server knows the wraparound count.
+  useLayoutEffect(() => {
+    const request = pending.current;
+    if (!request) return;
+    if (props.open && props.navigationId === request.navigationId && props.counting) return;
+    pending.current = null;
+    const input = inputRef.current;
+    if (
+      props.open &&
+      props.settled &&
+      props.status === null &&
+      props.navigationId === request.navigationId &&
+      props.matchCount > 1 &&
+      input &&
+      input.ownerDocument.activeElement === input
+    ) {
+      const delta = request.delta % props.matchCount;
+      if (delta !== 0) applyStep(delta);
+    }
+  }, [
+    props.counting,
+    props.matchCount,
+    props.navigationId,
+    props.open,
+    props.settled,
+    props.status,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses and selects the input DOM node when the bar opens or a find shortcut fires
   useEffect(() => {
@@ -69,14 +108,19 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
   const navigationDisabled =
     props.matchCount === 0 || props.status === "loading" || props.counting === true;
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    const step =
-      event.key === "Enter" ? (event.shiftKey ? -1 : 1) : findStepFromShortcut(event.nativeEvent);
+    const step = findInputStep(event.nativeEvent);
     if (step === null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (step === -1) props.onPrevious();
-    else props.onNext();
+    if (props.counting) {
+      const previous = pending.current;
+      pending.current = {
+        navigationId: props.navigationId,
+        delta: (previous?.navigationId === props.navigationId ? previous.delta : 0) + step,
+      };
+    } else {
+      props.onStep(step);
+    }
   };
 
   return (
@@ -95,6 +139,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
       >
         <InputGroupInput
           ref={inputRef}
+          data-find-input
           type="search"
           size="sm"
           value={props.query}
@@ -103,6 +148,8 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
           maxLength={200}
           spellCheck={false}
           autoComplete="off"
+          onBlur={cancelPending}
+          onCompositionStart={cancelPending}
           onChange={(event) => props.onQueryChange(event.target.value)}
           onKeyDown={handleKeyDown}
         />
@@ -129,7 +176,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
             variant="ghost"
             aria-label={gt`Previous match`}
             disabled={navigationDisabled}
-            onClick={props.onPrevious}
+            onClick={() => props.onStep(-1)}
           >
             <ChevronUpIcon />
           </Button>
@@ -138,7 +185,7 @@ export function ThreadFindBar(props: ThreadFindBarProps) {
             variant="ghost"
             aria-label={gt`Next match`}
             disabled={navigationDisabled}
-            onClick={props.onNext}
+            onClick={() => props.onStep(1)}
           >
             <ChevronDownIcon />
           </Button>

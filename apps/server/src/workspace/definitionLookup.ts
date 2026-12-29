@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeModule from "node:module";
 import * as NodeSea from "node:sea";
 import * as NodeURL from "node:url";
-import { definitionLanguage } from "@t3tools/shared/definitionLanguage";
+import { definitionLanguage, definitionNameAt } from "@t3tools/shared/definitionLanguage";
 import type { ProjectDefinitionInput, ProjectDefinitionResult } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -41,7 +41,8 @@ const clangLanguages: Record<string, string> = {
   cu: "cuda-cpp",
   cuh: "cuda-cpp",
 };
-type Location = { uri: string; range: { start: { line: number } } };
+type Range = { start: { line: number; character: number } };
+type Location = { uri: string; range: Range } | { targetUri: string; targetSelectionRange: Range };
 
 // In a single-executable build, execPath launches the T3 CLI instead of the language server.
 const nodeExecutable = NodeSea.isSea() ? "node" : process.execPath;
@@ -95,7 +96,7 @@ function startTypeScript(cwd: string) {
           resolve(
             (message.body ?? []).map((span) => ({
               uri: NodeURL.pathToFileURL(span.file).href,
-              range: { start: { line: span.start.line - 1 } },
+              range: { start: { line: span.start.line - 1, character: span.start.offset - 1 } },
             })),
           );
         };
@@ -166,7 +167,10 @@ function startServer(cwd: string, language: Language) {
         await rpc.sendRequest("initialize", {
           processId: process.pid,
           rootUri: NodeURL.pathToFileURL(cwd).href,
-          capabilities: { general: { positionEncodings: ["utf-16"] } },
+          capabilities: {
+            general: { positionEncodings: ["utf-16"] },
+            textDocument: { definition: { linkSupport: true } },
+          },
         });
         await rpc.sendNotification("initialized", {});
         initialized = true;
@@ -233,12 +237,18 @@ export const makeDefinitionLookup = Effect.gen(function* () {
           try {
             const matches = await server.definition(input, absolutePath);
             for (const match of matches) {
-              if (!match.uri.startsWith("file:")) continue;
-              const target = NodeURL.fileURLToPath(match.uri);
+              const uri = "targetUri" in match ? match.targetUri : match.uri;
+              if (!uri.startsWith("file:")) continue;
+              const target = NodeURL.fileURLToPath(uri);
               if (!isWithinRoot(path, target, input.cwd)) continue;
+              const { line, character } = (
+                "targetUri" in match ? match.targetSelectionRange : match.range
+              ).start;
+              if (!Number.isSafeInteger(line) || line < 0) continue;
               return {
                 relativePath: path.relative(input.cwd, target),
-                line: match.range.start.line + 1,
+                line: line + 1,
+                character: Number.isSafeInteger(character) && character >= 0 ? character : 0,
               };
             }
             return "notFound";
@@ -276,23 +286,23 @@ export const makeDefinitionLookup = Effect.gen(function* () {
 
 // With no server, require one unambiguous declaration, never a plain text occurrence.
 const declarations: Partial<Record<NonNullable<ReturnType<typeof definitionLanguage>>, RegExp>> = {
-  go: /^\s*(?:func\s+(?:\([^)]*\)\s*)?|(?:type|var|const)\s+)(\w+)/,
-  rust: /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|trait|enum|type|mod|const|static)\s+(\w+)/,
+  go: /^\s*(?:func\s+(?:\([^)]*\)\s*)?|(?:type|var|const)\s+)(\p{ID_Continue}+)/u,
+  rust: /^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|trait|enum|type|mod|const|static)\s+(\p{ID_Continue}+)/u,
   swift:
-    /^\s*(?:(?:public|private|internal|static|final|open|override)\s+)*(?:func|class|struct|enum|protocol|actor|typealias|var|let)\s+(\w+)/,
+    /^\s*(?:(?:public|private|internal|static|final|open|override)\s+)*(?:func|class|struct|enum|protocol|actor|typealias|var|let)\s+(\p{ID_Continue}+)/u,
   kotlin:
-    /^\s*(?:(?:public|private|internal|open|override|data|suspend|inline)\s+)*(?:class|fun|interface|object|val|var)\s+(\w+)/,
+    /^\s*(?:(?:public|private|internal|open|override|data|suspend|inline)\s+)*(?:class|fun|interface|object|val|var)\s+(\p{ID_Continue}+)/u,
   scala:
-    /^\s*(?:(?:final|private|override|case|sealed)\s+)*(?:def|class|object|trait|val|var)\s+(\w+)/,
-  php: /^\s*(?:(?:public|private|protected|static|abstract|final)\s+)*(?:class|interface|function|trait|enum|const)\s+(\w+)/,
-  ruby: /^\s*(?:class|module|def)\s+(?:self\.)?(\w+)/,
+    /^\s*(?:(?:final|private|override|case|sealed)\s+)*(?:def|class|object|trait|val|var)\s+(\p{ID_Continue}+)/u,
+  php: /^\s*(?:(?:public|private|protected|static|abstract|final)\s+)*(?:class|interface|function|trait|enum|const)\s+(\p{ID_Continue}+)/u,
+  ruby: /^\s*(?:class|module|def)\s+(?:self\.)?(\p{ID_Continue}+)/u,
   shell: /^\s*(?:function\s+([\w-]+)|([\w-]+)\s*\(\s*\)\s*(?:\{|$))/,
-  lua: /^\s*(?:local\s+)?function\s+(?:\w+[.:])*(\w+)/,
-  zig: /^\s*(?:pub\s+)?(?:fn|const|var)\s+(\w+)/,
-  vue: /^\s*(?:export\s+)?(?:async\s+)?(?:function|const|let|class|interface|type)\s+([\w$]+)/,
+  lua: /^\s*(?:local\s+)?function\s+(?:\p{ID_Continue}+[.:])*(\p{ID_Continue}+)/u,
+  zig: /^\s*(?:pub\s+)?(?:fn|const|var)\s+(\p{ID_Continue}+)/u,
+  vue: /^\s*(?:export\s+)?(?:async\s+)?(?:function|const|let|class|interface|type)\s+([\p{ID_Continue}$]+)/u,
 };
 const typedDeclaration =
-  /^\s*(?:(?:public|internal|private|protected|static|final|virtual|async|abstract|sealed|override|partial|synchronized)\s+)*(?:class|interface|enum|struct|record|[\w.]+(?:<[^>]+>)?(?:\[\])?\??(?=\s+\w+\s*\())\s+(\w+)/;
+  /^\s*(?:(?:public|internal|private|protected|static|final|virtual|async|abstract|sealed|override|partial|synchronized)\s+)*(?:class|interface|enum|struct|record|[\p{ID_Continue}.]+(?:<[^>]+>)?(?:\[\])?\??(?=\s+\p{ID_Continue}+\s*\())\s+(\p{ID_Continue}+)/u;
 export const findDeclaration = Effect.fnUntraced(function* (
   input: ProjectDefinitionInput,
   search: WorkspaceEntries["Service"]["searchContents"],
@@ -302,14 +312,15 @@ export const findDeclaration = Effect.fnUntraced(function* (
     language === "java" || language === "csharp" || language === "dart"
       ? typedDeclaration
       : language && declarations[language];
-  if (!pattern) return "unavailable";
+  if (!pattern || !language) return "unavailable";
   const lines = input.contents.split("\n");
-  const name = lines[input.line]?.slice(input.character).match(/^[\w$]+/)?.[0];
-  if (!name || name.length > 128 || !/^[a-zA-Z_$]/.test(name)) return "notFound";
-  const declares = (line: string) => {
-    if (/^\s*(?:return|throw|new|await|yield|case)\b/.test(line)) return false;
+  const token = definitionNameAt(lines[input.line], input.character, language);
+  if (!token) return "notFound";
+  const { name } = token;
+  const declarationOffset = (line: string) => {
+    if (/^\s*(?:return|throw|new|await|yield|case)\b/.test(line)) return;
     const match = pattern.exec(line);
-    return match?.[1] === name || match?.[2] === name;
+    if (match && (match[1] === name || match[2] === name)) return match[0].lastIndexOf(name);
   };
   const matches = yield* search({
     cwd: input.cwd,
@@ -320,17 +331,19 @@ export const findDeclaration = Effect.fnUntraced(function* (
     limit: 200,
   });
   if (matches.truncated) return "notFound";
-  const targets = matches.matches
-    .filter(
-      (entry) =>
-        entry.path !== input.relativePath &&
-        definitionLanguage(entry.path) === language &&
-        declares(entry.lineContent),
-    )
-    .map((entry) => ({ relativePath: entry.path, line: entry.lineNumber }));
-  for (const [i, line] of lines.entries()) {
-    if (declares(line)) targets.push({ relativePath: input.relativePath, line: i + 1 });
-    if (targets.length > 1) return "notFound";
+  let target: ProjectDefinitionResult = "notFound";
+  for (const entry of matches.matches) {
+    if (entry.path === input.relativePath || definitionLanguage(entry.path) !== language) continue;
+    const character = declarationOffset(entry.lineContent);
+    if (character === undefined) continue;
+    if (target !== "notFound") return "notFound";
+    target = { relativePath: entry.path, line: entry.lineNumber, character };
   }
-  return targets.length === 1 ? targets[0]! : "notFound";
+  for (const [i, line] of lines.entries()) {
+    const character = declarationOffset(line);
+    if (character === undefined) continue;
+    if (target !== "notFound") return "notFound";
+    target = { relativePath: input.relativePath, line: i + 1, character };
+  }
+  return target;
 });

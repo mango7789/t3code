@@ -56,6 +56,20 @@ function getServerSnapshot(): boolean {
   return false;
 }
 
+// Keep the snapshot and subscription bound to the same list. Two windows
+// can have the same match value when a thread moves between them.
+function createMediaQueryStore(view: Window | null, query: string) {
+  const list = view?.matchMedia(query);
+  return {
+    subscribe(callback: () => void) {
+      if (!list) return () => {};
+      list.addEventListener("change", callback);
+      return () => list.removeEventListener("change", callback);
+    },
+    getSnapshot: () => list?.matches ?? false,
+  };
+}
+
 export type MediaQueryInput = {
   min?: Breakpoint | number;
   max?: Breakpoint | number;
@@ -64,17 +78,7 @@ export type MediaQueryInput = {
 
 /** Matches against the window that shows the caller, so a thread pop-out follows its own size. */
 export function useMediaQuery(query: BreakpointQuery | MediaQueryInput | (string & {})): boolean {
-  const mediaQuery = parseQuery(query);
   const view = use(OwnerWindowContext) ?? (typeof window === "undefined" ? null : window);
-
-  const subscribe = (callback: () => void) => {
-    if (view === null) return () => {};
-    const mql = view.matchMedia(mediaQuery);
-    mql.addEventListener("change", callback);
-    return () => mql.removeEventListener("change", callback);
-  };
-
-  const getSnapshot = () => view?.matchMedia(mediaQuery).matches ?? false;
-
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const media = createMediaQueryStore(view, parseQuery(query));
+  return useSyncExternalStore(media.subscribe, media.getSnapshot, getServerSnapshot);
 }

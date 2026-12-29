@@ -1,22 +1,16 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { RunId } from "@t3tools/contracts";
+import { MessageId, RunId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
-  workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
-}));
-
-vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
-  ...(await importOriginal()),
-  deriveThreadQueueWorkflowState: (() => state.workflow) as never,
 }));
 
 vi.mock(import("../../state/entities"), async (importOriginal) => ({
@@ -81,16 +75,10 @@ import { act, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
-function setup() {
-  state.workflow = null;
-  state.commandResult = undefined;
-  state.commandCalls = 0;
-}
-
 const baseProps = {
   canOperateThread: true,
   environmentId: "environment:test" as never,
-  optimisticMessages: [],
+  pendingMessages: [],
   threadId: "thread:test" as never,
   editingRunId: null,
   editBlockedReason: null,
@@ -101,24 +89,72 @@ const baseProps = {
   onImageExpand: () => undefined,
 } satisfies ComponentProps<typeof QueuedRunsControl>;
 
-async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsControl>> = {}) {
-  return renderUi(<QueuedRunsControl {...baseProps} {...props} />);
+function setup(...queued: ReadonlyArray<readonly [RunId, string]>) {
+  state.commandCalls = 0;
+  state.commandResult = undefined;
+  const registry = AtomRegistry.make();
+  onTestFinished(() => registry.dispose());
+  const base = makeThreadProjectionFixture();
+  const { thread } = base;
+  const rows: ReadonlyArray<readonly [RunId, string]> = [
+    [RunId.make("run:active"), "Current"],
+    ...queued,
+  ];
+  const projection: OrchestrationV2ThreadProjection = {
+    ...base,
+    runs: rows.map(([id], index) => ({
+      id,
+      threadId: thread.id,
+      status: index === 0 ? "starting" : "queued",
+      ordinal: index + 1,
+      userMessageId: MessageId.make(`message:${id}`),
+      providerInstanceId: thread.providerInstanceId,
+      modelSelection: thread.modelSelection,
+      activeAttemptId: null,
+      providerThreadId: null,
+      rootNodeId: null,
+      requestedAt: thread.createdAt,
+      startedAt: null,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    })),
+    messages: rows.map(([runId, text]) => ({
+      id: MessageId.make(`message:${runId}`),
+      runId,
+      threadId: thread.id,
+      text,
+      role: "user",
+      createdBy: "user",
+      creationSource: "web",
+      nodeId: null,
+      attachments: [],
+      streaming: false,
+      createdAt: thread.createdAt,
+      updatedAt: thread.createdAt,
+    })),
+  };
+  registry.set(
+    state.threadState,
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some(projection),
+    }),
+  );
+  const queue = (props: Partial<ComponentProps<typeof QueuedRunsControl>> = {}) => (
+    <RegistryContext.Provider value={registry}>
+      <QueuedRunsControl {...baseProps} {...props} />
+    </RegistryContext.Provider>
+  );
+  return { registry, projection, queue };
 }
 
-it("does not re-render while assistant text streams into the thread", async () => {
-  setup();
-  state.workflow = {
-    activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
-    queuedRuns: [
-      {
-        run: { id: "run:queued", userMessageId: "message:queued" },
-        text: "Run the tests next",
-        attachments: [],
-      },
-    ],
-  };
-  const base = makeThreadProjectionFixture();
+it("only refreshes queued messages when the queue changes during a reply", async () => {
+  const {
+    registry,
+    projection: base,
+    queue,
+  } = setup([RunId.make("run:queued"), "Run the tests next"]);
   // Each delta replaces only the streaming reply; every other item keeps its identity.
   const timeline = makeStreamingTimelineFixture().visibleTurnItems;
   const thread = (text: string, done = false) => {
@@ -141,17 +177,12 @@ it("does not re-render while assistant text streams into the thread", async () =
       }),
     });
   };
-  const registry = AtomRegistry.make();
-  await using stack = new AsyncDisposableStack();
-  stack.defer(() => registry.dispose());
   registry.set(state.threadState, thread("Hel"));
   let renders = 0;
   await using _screen = await renderUi(
-    <RegistryContext.Provider value={registry}>
-      <Profiler id="queue" onRender={() => (renders += 1)}>
-        <QueuedRunsControl {...baseProps} />
-      </Profiler>
-    </RegistryContext.Provider>,
+    <Profiler id="queue" onRender={() => (renders += 1)}>
+      {queue()}
+    </Profiler>,
   );
   await expect.element(page.getByText("Run the tests next", { exact: true })).toBeVisible();
   const settled = renders;
@@ -161,65 +192,80 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBe(settled);
 
   await act(() => registry.set(state.threadState, thread("Hello there", true)));
-  expect(renders).toBeGreaterThan(settled);
+  expect(renders).toBe(settled);
+  await act(() =>
+    registry.set(
+      state.threadState,
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some({
+          ...base,
+          messages: base.messages.map((message, i) =>
+            i === 1 ? { ...message, text: "Updated follow up" } : message,
+          ),
+        }),
+      }),
+    ),
+  );
+  await expect.element(page.getByText("Updated follow up", { exact: true })).toBeVisible();
+});
+
+it("waits for the queued message before opening it in the composer", async () => {
+  const runId = RunId.make("run:later");
+  const { registry, projection, queue } = setup([runId, "Keep this text"]);
+  const loaded = registry.get(state.threadState);
+  registry.set(
+    state.threadState,
+    AsyncResult.success({
+      ...EMPTY_ENVIRONMENT_THREAD_STATE,
+      data: Option.some({ ...projection, messages: projection.messages.slice(0, 1) }),
+    }),
+  );
+  const ref = createRef<QueuedRunsControlHandle>();
+  const onEditQueuedRun = vi.fn();
+  await using _screen = await renderUi(queue({ ref, onEditQueuedRun }));
+
+  const edit = page.getByRole("button", { name: "Edit queued message" });
+  await expect.element(edit).toBeDisabled();
+  expect(ref.current?.editLatest(false)).toBe(false);
+  expect(onEditQueuedRun).not.toHaveBeenCalled();
+
+  await act(() => registry.set(state.threadState, loaded));
+  await expect.element(edit).toBeEnabled();
+  await act(() => {
+    expect(ref.current?.editLatest(false)).toBe(true);
+  });
+  expect(onEditQueuedRun).toHaveBeenCalledWith(
+    expect.objectContaining({ runId, text: "Keep this text" }),
+  );
 });
 
 it("keeps the send shortcut without sending while editing the first queued message", async () => {
-  setup();
   const firstRunId = RunId.make("run:first");
   const secondRunId = RunId.make("run:second");
-  state.workflow = {
-    activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
-    queuedRuns: [
-      {
-        run: { id: firstRunId, userMessageId: "message:first" },
-        text: "First follow up",
-        attachments: [],
-        stopBlocksPromotion: false,
-      },
-      {
-        run: { id: secondRunId, userMessageId: "message:second" },
-        text: "Second follow up",
-        attachments: [],
-        stopBlocksPromotion: false,
-      },
-    ],
-  };
+  const { queue } = setup([firstRunId, "First follow up"], [secondRunId, "Second follow up"]);
   const ref = createRef<QueuedRunsControlHandle>();
-  await using screen = await renderQueue({ ref, editingRunId: firstRunId });
+  await using screen = await renderUi(queue({ ref, editingRunId: firstRunId }));
 
   await expect.element(page.getByText("First follow up", { exact: true })).toBeVisible();
   expect(ref.current?.steerNext(false)).toBe(true);
   expect(state.commandCalls).toBe(0);
 
-  await screen.rerender(<QueuedRunsControl {...baseProps} ref={ref} editingRunId={secondRunId} />);
+  await screen.rerender(queue({ ref, editingRunId: secondRunId }));
   await act(async () => {
     expect(ref.current?.steerNext(false)).toBe(true);
   });
   expect(state.commandCalls).toBe(1);
   const moveDown = page.getByRole("button", { name: "Move down" });
   await expect.element(moveDown).toBeEnabled();
-  await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
+  await screen.rerender(queue({ canOperateThread: false }));
   await expect.element(moveDown).not.toBeInTheDocument();
 });
 
 it("shows a queued code fragment with its first line's indentation", async () => {
-  setup();
   const fragment = "  retries: 3\n  timeout: 30";
-  state.workflow = {
-    activeRun: { id: "run:active" },
-    canPromoteToSteer: false,
-    queuedRuns: [
-      {
-        run: { id: RunId.make("run:indented"), userMessageId: "message:indented" },
-        text: fragment,
-        attachments: [],
-        stopBlocksPromotion: false,
-      },
-    ],
-  };
-  await using _screen = await renderQueue();
+  const { queue } = setup([RunId.make("run:indented"), fragment]);
+  await using _screen = await renderUi(queue());
 
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();

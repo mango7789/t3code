@@ -3,6 +3,7 @@ import { useEffect, useRef, type KeyboardEvent } from "react";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import { Button } from "./ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./ui/input-group";
+import { findInputStep } from "~/keybindings";
 import { cn } from "~/lib/utils";
 
 interface FindBarProps {
@@ -42,12 +43,13 @@ export function FindBar({
   }, [focusRequestId]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-    if (event.key === "Enter" && event.target === inputRef.current) {
+    const step = event.target === inputRef.current ? findInputStep(event.nativeEvent) : null;
+    if (step !== null) {
       event.preventDefault();
       event.stopPropagation();
-      onStep(!event.shiftKey);
+      onStep(step === 1);
     } else if (event.key === "Escape") {
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
       // From the input or a button the bar's last click left focused.
       event.preventDefault();
       event.stopPropagation();
@@ -66,6 +68,7 @@ export function FindBar({
       <InputGroup variant="popover" size="lg" role="search" aria-label={label} className="w-full">
         <InputGroupInput
           ref={inputRef}
+          data-find-input
           type="search"
           size="sm"
           value={query}

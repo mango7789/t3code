@@ -138,7 +138,6 @@ import {
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
-  getUserQueuedThreadRuns,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -336,6 +335,7 @@ import {
   useThreadError,
   useThreadStatus,
   useThreadHistory,
+  useThreadQueuedCount,
   useDescendantSubagentShells,
   useQuietThreadShell,
   useReopenedRemoteTasks,
@@ -661,6 +661,7 @@ export default function ChatView(props: ChatViewProps) {
   const {
     serverProjection,
     serverVisibleTurnItems,
+    revertHistory,
     reportedModelSelection,
     retainedTurns,
     lastCompletedTurn,
@@ -715,6 +716,7 @@ export default function ChatView(props: ChatViewProps) {
   // Held back briefly, so a quick sync does not flash a status line at the end of the timeline.
   const delayedThreadSyncPhase = useDelayedStatus(routeThreadKey, threadSyncPhase);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+  const queuedRunCount = useThreadQueuedCount(routeThreadDetailRef);
   const needsStatistics = serverThreadShell !== null && !serverThreadShell.activityCounts;
   const partialStatistics =
     serverThreadHistory.hasMoreHistory || Boolean(serverThreadHistory.gaps?.length);
@@ -1076,6 +1078,7 @@ export default function ChatView(props: ChatViewProps) {
   const supportsProviderSwitchingViaHandoff = threadSupportsProviderHandoff(serverProjection);
   const activeLatestRun = isServerThread ? serverLatestRun : (activeThread?.latestRun ?? null);
   const activeActivityRun = isServerThread ? serverActivityRun : (activeThread?.latestRun ?? null);
+  const timelineRun = useShallow((run: typeof activeActivityRun) => run)(activeActivityRun);
   const activeRuntime = isServerThread ? serverRuntime : (activeThread?.runtime ?? null);
   const hasHeldQueuedRuns =
     isServerThread &&
@@ -1902,13 +1905,6 @@ export default function ChatView(props: ChatViewProps) {
     optimisticMessages: optimisticUserMessages,
     anchoredMessages: anchoredTimelineMessages,
     attachmentUrlById: timelineAttachmentUrlById,
-    ...(serverProjection === null
-      ? {}
-      : {
-          attempts: serverProjection.attempts,
-          nodes: serverProjection.nodes,
-          plans: serverProjection.plans,
-        }),
   };
   const needsChatViewWorkEntries =
     timelineAnchorMessageId !== null || anchoredTimelineMessages.length > 0;
@@ -1991,7 +1987,7 @@ export default function ChatView(props: ChatViewProps) {
   // The revert dialog reads only checkpoints, which keep their identity through tool updates.
   const checkpoints = serverProjection?.checkpoints;
   const checkpointScopes = serverProjection?.checkpointScopes;
-  const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(serverProjection);
+  const availableRevertTurnCounts = deriveAvailableRevertTurnCounts(revertHistory);
   const threadStartCheckpointAvailable = hasThreadStartCheckpoint(
     serverProjection,
     serverThreadHistory.hasMoreHistory,
@@ -3673,33 +3669,10 @@ export default function ChatView(props: ChatViewProps) {
       : undefined) ??
     steerShortcuts[0] ??
     null;
-  const queuedRunsControl =
-    isServerThread && activeThread ? (
-      <>
-        <QueuedRunsControl
-          ref={queuedRunsControlRef}
-          canOperateThread={canOperateThread}
-          steerShortcut={steerShortcut}
-          editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
-            context: { composerFocus: true },
-          })}
-          environmentId={activeThread.environmentId}
-          threadId={activeThread.id}
-          optimisticMessages={optimisticUserMessages}
-          editingRunId={queuedRunEdit.editingRunId}
-          workspaceMissing={missingWorkspace !== null}
-          editBlockedReason={queuedRunEditBlockedReason(
-            { openQuestionCount: pendingUserInputs.length },
-            messages,
-          )}
-          onEditQueuedRun={queuedRunEdit.beginEdit}
-          onCancelEdit={queuedRunEdit.cancelEdit}
-          timestampFormat={timestampFormat}
-          onOpenThread={onOpenRelatedThreadStable}
-          onImageExpand={onExpandDraftImage}
-        />
-      </>
-    ) : null;
+  // The optimistic state above has already retired acknowledged queue messages.
+  const pendingQueueMessages = optimisticUserMessages.filter(
+    (message) => message.inputIntent === "queued_turn",
+  );
   const resendAfterWorkLocally = () => {
     setWorkLocallyResendDraftId(null);
     void onComposerSendStable();
@@ -3744,16 +3717,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
-  const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
-  // The queue control is mounted for every server thread but joins the footer only while it shows
-  // something, by its own rule: an optimistic message stops counting once the server has it.
-  const hasQueuedTurns =
-    queuedRunCount > 0 ||
-    optimisticUserMessages.some(
-      (message) =>
-        message.inputIntent === "queued_turn" &&
-        !serverProjection?.messages.some((committed) => committed.id === message.id),
-    );
+  const hasQueuedTurns = queuedRunCount > 0 || pendingQueueMessages.length > 0;
   const scrollToEndSummary =
     [
       childInputNow?.waitingLabel ?? null,
@@ -3790,7 +3754,30 @@ export default function ChatView(props: ChatViewProps) {
             onFileOpen={openFileAttachmentStable}
           />
         ) : null}
-        {hasQueuedTurns ? queuedRunsControl : null}
+        {hasQueuedTurns && isServerThread && activeThread ? (
+          <QueuedRunsControl
+            ref={queuedRunsControlRef}
+            canOperateThread={canOperateThread}
+            steerShortcut={steerShortcut}
+            editShortcutLabel={shortcutLabelForCommand(keybindings, "thread.editQueuedMessage", {
+              context: { composerFocus: true },
+            })}
+            environmentId={activeThread.environmentId}
+            threadId={activeThread.id}
+            pendingMessages={pendingQueueMessages}
+            editingRunId={queuedRunEdit.editingRunId}
+            workspaceMissing={missingWorkspace !== null}
+            editBlockedReason={queuedRunEditBlockedReason(
+              { openQuestionCount: pendingUserInputs.length },
+              messages,
+            )}
+            onEditQueuedRun={queuedRunEdit.beginEdit}
+            onCancelEdit={queuedRunEdit.cancelEdit}
+            timestampFormat={timestampFormat}
+            onOpenThread={onOpenRelatedThreadStable}
+            onImageExpand={onExpandDraftImage}
+          />
+        ) : null}
         {missingWorkspace !== null && activeThreadRef !== null ? (
           <MissingWorkspaceWarning
             thread={activeThreadRef}
@@ -4190,9 +4177,9 @@ export default function ChatView(props: ChatViewProps) {
                   }
                   listRef={legendListRef}
                   runs={serverProjection?.runs ?? EMPTY_SERVER_RUNS}
-                  latestRun={activeActivityRun}
+                  latestRun={timelineRun}
                   announcedRun={announcedRun(
-                    activeActivityRun,
+                    timelineRun,
                     serverProjection?.runs ?? EMPTY_SERVER_RUNS,
                   )}
                   detailBehindShell={isDetailBehindShell(

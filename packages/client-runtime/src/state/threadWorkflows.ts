@@ -76,8 +76,10 @@ export function resolveLatestMergeBackRun(projection: Projection): Run | null {
   return hasNewerActiveRun ? null : latestProviderFinishedRun;
 }
 
-function resolveThreadProviderSession(projection: Projection): ProviderSession | null {
-  const activeRun = resolveActiveThreadRun(projection);
+function resolveThreadProviderSession(
+  projection: Projection,
+  activeRun = resolveActiveThreadRun(projection),
+): ProviderSession | null {
   const providerThreadId = activeRun?.providerThreadId ?? projection.thread.activeProviderThreadId;
   const activeProviderThread =
     providerThreadId === null
@@ -168,22 +170,31 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
   );
 }
 
+function resolveUserQueue(
+  projection: Pick<Projection, "runs" | "messages">,
+  activeRun: Run | null,
+) {
+  const queued = projection.runs.filter((run) => run.status === "queued");
+  // Recent turns usually cover the queue. Index only the requested messages, even
+  // if a missing message makes us look through the entire loaded history.
+  const missing = new Set(queued.map((run) => run.userMessageId));
+  if (activeRun !== null) missing.add(activeRun.userMessageId);
+  const byId = new Map<Message["id"], Message>();
+  for (let i = projection.messages.length - 1; i >= 0 && missing.size > 0; i--) {
+    const message = projection.messages[i]!;
+    if (missing.delete(message.id)) byId.set(message.id, message);
+  }
+  const runs = queued.filter((run) => {
+    const message = byId.get(run.userMessageId);
+    return message?.delegatedCompletion === undefined && message?.notification === undefined;
+  });
+  return { runs, byId };
+}
+
 export function getUserQueuedThreadRuns(
   projection: Pick<Projection, "runs" | "messages">,
 ): ReadonlyArray<Run> {
-  if (!projection.runs.some((run) => run.status === "queued")) return [];
-
-  const automaticCompletionMessageIds = new Set(
-    projection.messages
-      .filter(
-        (message) =>
-          message.delegatedCompletion !== undefined || message.notification !== undefined,
-      )
-      .map((message) => message.id),
-  );
-  return projection.runs.filter(
-    (run) => run.status === "queued" && !automaticCompletionMessageIds.has(run.userMessageId),
-  );
+  return resolveUserQueue(projection, null).runs;
 }
 
 export function deriveThreadQueueWorkflowState(
@@ -191,12 +202,11 @@ export function deriveThreadQueueWorkflowState(
   resolve: M = mSource,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
-  const session = resolveThreadProviderSession(projection);
+  const session = resolveThreadProviderSession(projection, activeRun);
   const capabilities = session?.capabilities.turns;
   const canSteer = capabilities !== undefined && supportsSteering(capabilities);
-  const activeMessage = projection.messages.find(
-    (message) => message.id === activeRun?.userMessageId,
-  );
+  const { runs, byId } = resolveUserQueue(projection, activeRun);
+  const activeMessage = activeRun === null ? undefined : byId.get(activeRun.userMessageId);
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
   const hasSteerableProviderTurn =
@@ -207,12 +217,12 @@ export function deriveThreadQueueWorkflowState(
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
   const queuedRuns = copySorted(
-    getUserQueuedThreadRuns(projection),
+    runs,
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
   ).map((run) => {
-    const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const message = byId.get(run.userMessageId);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.

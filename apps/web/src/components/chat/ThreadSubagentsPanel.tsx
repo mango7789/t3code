@@ -58,7 +58,8 @@ import {
   useDescendantSubagentShells,
   useHiddenThreadKeys,
   useProjects,
-  useQuietThreadProjection,
+  useQuietThreadProjectionSelector,
+  useThreadSubagentsSource,
   useQuietThreadShell,
   useReopenedRemoteTasks,
   useServerConfigs,
@@ -830,7 +831,8 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const familyReadState = threadFamilyRead(
     useAtomValue(threadFamilies.familyAtom(environmentId, threadId)),
   );
-  const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
+  const projection = useThreadSubagentsSource(threadRef);
+  const detailThread = useQuietThreadProjectionSelector(threadRef, (detail) => detail?.thread);
   const currentShell = useQuietThreadShell(threadRef);
   const descendantShells = useDescendantSubagentShells(threadRef);
   const providersByEnvironment = useEnvironmentProviders();
@@ -848,7 +850,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const [stoppingId, setStoppingId] = useState<string | null>(null);
 
-  const currentThread = projection?.thread ?? currentShell?.source ?? null;
+  const currentThread = detailThread ?? currentShell?.source ?? null;
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,

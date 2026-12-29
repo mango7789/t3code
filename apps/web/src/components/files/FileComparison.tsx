@@ -1,7 +1,9 @@
-import { MultiFileDiff } from "@pierre/diffs/react";
+import { FileDiff, Virtualizer } from "@pierre/diffs/react";
+import type { FileContents, FileDiffMetadata } from "@pierre/diffs";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { ArrowLeftRight, X } from "lucide-react";
+import { useEffect, useState } from "react";
 
 import { useRenderedAppearance } from "~/hooks/useTheme";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS, useDiffThemeName } from "~/lib/diffRendering";
@@ -9,7 +11,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { FileSurfaceAction } from "./fileSurfaceChrome";
-import { useProjectFileQuery } from "./projectFilesQueryState";
+import { useComparisonFileQuery } from "./projectFilesQueryState";
 
 export function FileComparison(props: {
   environmentId: EnvironmentId;
@@ -20,10 +22,8 @@ export function FileComparison(props: {
 }) {
   const gt = useGT();
   const [left, right] = props.paths;
-  const before = useProjectFileQuery(props.environmentId, props.cwd, left);
-  const after = useProjectFileQuery(props.environmentId, props.cwd, right);
-  const appearance = useRenderedAppearance();
-  const theme = useDiffThemeName(appearance);
+  const before = useComparisonFileQuery(props.environmentId, props.cwd, left);
+  const after = useComparisonFileQuery(props.environmentId, props.cwd, right);
   const notice =
     before.error ??
     after.error ??
@@ -58,24 +58,90 @@ export function FileComparison(props: {
           {notice}
         </div>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto">
-          <DiffWorkerPoolProvider>
-            <MultiFileDiff
-              oldFile={{ name: left, contents: before.data.contents }}
-              newFile={{ name: right, contents: after.data.contents }}
-              options={{
-                disableFileHeader: true,
-                diffStyle: "split",
-                overflow: "scroll",
-                theme,
-                themeType: appearance,
-                preferredHighlighter: PREFERRED_HIGHLIGHTER,
-                unsafeCSS: DIFF_SURFACE_THEME_UNSAFE_CSS,
-              }}
-            />
-          </DiffWorkerPoolProvider>
-        </div>
+        <FileComparisonContents
+          before={{ name: left, contents: before.data.contents }}
+          after={{ name: right, contents: after.data.contents }}
+        />
       )}
     </>
+  );
+}
+
+type Comparison = FileDiffMetadata | null | "line-endings" | "error";
+
+export function FileComparisonContents(props: {
+  before: FileContents;
+  after: FileContents;
+  unified?: boolean;
+}) {
+  const appearance = useRenderedAppearance();
+  const theme = useDiffThemeName(appearance);
+  const gt = useGT();
+  const { name: left, contents: original } = props.before;
+  const { name: right, contents: revised } = props.after;
+  const [result, setResult] = useState<{
+    left: string;
+    right: string;
+    original: string;
+    revised: string;
+    diff: Comparison;
+  }>();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own and cancel the worker for this exact pair, including on dialog close and swap.
+  useEffect(() => {
+    const worker = new Worker(new URL("./fileComparison.worker.ts", import.meta.url), {
+      type: "module",
+    });
+    const finish = (diff: Comparison) => {
+      worker.terminate();
+      setResult({ left, right, original, revised, diff });
+    };
+    worker.onmessage = (event: MessageEvent<Comparison>) => finish(event.data);
+    worker.onerror = () => finish("error");
+    worker.postMessage(
+      [
+        { name: left, contents: original },
+        { name: right, contents: revised },
+      ],
+      { transfer: [] },
+    );
+    return () => worker.terminate();
+  }, [left, right, original, revised]);
+  const diff =
+    result?.left === left &&
+    result.right === right &&
+    result.original === original &&
+    result.revised === revised
+      ? result.diff
+      : undefined;
+  if (!diff || typeof diff === "string") {
+    return (
+      <div role="status" className="m-auto px-3 text-sm text-muted-foreground">
+        {diff === undefined
+          ? gt`Loading…`
+          : diff === null
+            ? gt`File too large to compare`
+            : diff === "line-endings"
+              ? gt`Only line endings differ`
+              : gt`Could not open preview`}
+      </div>
+    );
+  }
+  return (
+    <DiffWorkerPoolProvider>
+      <Virtualizer className="min-h-0 flex-1 overflow-auto">
+        <FileDiff
+          fileDiff={diff}
+          options={{
+            disableFileHeader: true,
+            diffStyle: props.unified ? "unified" : "split",
+            overflow: "scroll",
+            theme,
+            themeType: appearance,
+            preferredHighlighter: PREFERRED_HIGHLIGHTER,
+            unsafeCSS: DIFF_SURFACE_THEME_UNSAFE_CSS,
+          }}
+        />
+      </Virtualizer>
+    </DiffWorkerPoolProvider>
   );
 }

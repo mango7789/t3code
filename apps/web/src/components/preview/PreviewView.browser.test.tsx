@@ -3,21 +3,26 @@ import {
   DEFAULT_BROWSER_PROFILE_ID,
   DEFAULT_PREVIEW_APPEARANCE,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
+  type DesktopPreviewFindResultEvent,
   EnvironmentId,
   FILL_PREVIEW_VIEWPORT,
   ThreadId,
 } from "@t3tools/contracts";
-import { type ComponentProps } from "react";
+import { createRef, type ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
+import { PageFindContext, type PageFindControl } from "../panelSearch";
 import { useBrowserHistoryStore } from "~/browserHistoryStore";
 
 import type { PreviewableServer } from "./useDiscoveredLocalServers";
 
 const mocks = vi.hoisted(() => ({
+  onFindResult: vi.fn(
+    (_listener: (event: DesktopPreviewFindResultEvent) => void) => () => undefined,
+  ),
   navigate: vi.fn(async (_tabId: string, _url: string): Promise<void> => undefined),
   readPreparedConnection: vi.fn(() => ({ httpBaseUrl: "http://172.25.85.75:3773" })),
   readEnvironmentScope: vi.fn((_environmentId?: unknown, _scope?: unknown) => true),
@@ -84,7 +89,7 @@ vi.mock(import("./previewBridge"), async (original) => ({
     },
     findInPage: vi.fn(async () => undefined),
     stopFindInPage: vi.fn(async () => undefined),
-    onFindResult: vi.fn(() => () => undefined),
+    onFindResult: mocks.onFindResult,
   } as never,
 }));
 vi.mock(import("~/browserHistoryStore"), async (original) => ({
@@ -263,6 +268,37 @@ function setup() {
 }
 
 describe("PreviewView", () => {
+  it("keeps partial page find counts local to the current search", async () => {
+    setup();
+    const find = createRef<PageFindControl>();
+    await using screen = await render(<PageFindContext value={find}>{view()}</PageFindContext>);
+    await act(async () => find.current?.toggle());
+    const input = screen.getByRole("searchbox", { name: "Find in page" });
+    await expect.element(input).toHaveFocus();
+    const report = (activeMatchOrdinal: number, matches: number) =>
+      act(async () =>
+        mocks.onFindResult.mock.lastCall![0]({
+          tabId: TEST_RUNTIME_TAB_ID,
+          activeMatchOrdinal,
+          matches,
+        }),
+      );
+    const next = screen.getByRole("button", { name: "Next match" });
+    await input.fill("alpha");
+    await report(4, 5);
+    await expect.element(screen.getByText("4/5")).toBeVisible();
+    await input.fill("beta");
+    expect(next.element()).toBeDisabled();
+    await report(1, -1);
+    expect(next.element()).toBeDisabled();
+    await report(-1, 2);
+    await expect.element(screen.getByText("1/2")).toBeVisible();
+    await expect.element(next).toBeEnabled();
+    await input.fill("");
+    await report(2, 2);
+    expect(next.element()).toBeDisabled();
+  });
+
   it("selects only the suggested suffix and keeps the original search one arrow away", async () => {
     setup();
     const previous = useBrowserHistoryStore.getState().byProjectKey;

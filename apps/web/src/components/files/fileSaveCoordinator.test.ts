@@ -33,17 +33,60 @@ describe("FileSaveCoordinator", () => {
       onConfirmed: vi.fn(),
     });
 
-    coordinator.change("first");
+    coordinator.change("first", "original");
     await vi.advanceTimersByTimeAsync(500);
-    coordinator.change("latest");
+    // Undo still has to reach disk once another version is on its way there.
+    coordinator.change("original");
     await vi.advanceTimersByTimeAsync(500);
     expect(persist).toHaveBeenCalledTimes(1);
 
     firstWrite.resolve(AsyncResult.success(undefined));
     await vi.runAllTimersAsync();
     expect(persist).toHaveBeenCalledTimes(2);
-    expect(persist).toHaveBeenLastCalledWith("latest");
+    expect(persist).toHaveBeenLastCalledWith("original");
     expect(onPendingChange.mock.calls.at(-1)).toEqual([false]);
+  });
+
+  it("does not overwrite an external edit when the local change was undone before saving", async () => {
+    vi.useFakeTimers();
+    const persist = vi.fn(async () => AsyncResult.success(undefined));
+    const onConfirmed = vi.fn();
+    const onPendingChange = vi.fn();
+    const coordinator = new FileSaveCoordinator({
+      debounceMs: 500,
+      persist,
+      onPendingChange,
+      onConfirmed,
+    });
+    coordinator.change("draft", "");
+    coordinator.change("");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(persist).not.toHaveBeenCalled();
+    expect(onConfirmed).toHaveBeenCalledWith("");
+    expect(onPendingChange).toHaveBeenLastCalledWith(false);
+    expect(coordinator.unconfirmedContents).toBeNull();
+  });
+
+  it("confirms a draft already in flight when a later edit is undone", async () => {
+    vi.useFakeTimers();
+    const write = deferred();
+    const persist = vi.fn(() => write.promise);
+    const onConfirmed = vi.fn();
+    const coordinator = new FileSaveCoordinator({
+      debounceMs: 500,
+      persist,
+      onPendingChange: vi.fn(),
+      onConfirmed,
+    });
+    coordinator.change("one", "original");
+    await vi.advanceTimersByTimeAsync(500);
+    coordinator.change("two");
+    coordinator.change("one");
+    write.resolve(AsyncResult.success(undefined));
+    await vi.runAllTimersAsync();
+    expect(persist).toHaveBeenCalledTimes(1);
+    expect(onConfirmed).toHaveBeenCalledExactlyOnceWith("one");
+    expect(coordinator.unconfirmedContents).toBeNull();
   });
 
   it("saves an edit made inside the debounce window when the editor closes", async () => {
@@ -82,7 +125,7 @@ describe("FileSaveCoordinator", () => {
 
     coordinator.change("first");
     await vi.advanceTimersByTimeAsync(500);
-    coordinator.change("latest");
+    coordinator.change("latest", "original");
     coordinator.dispose();
     inFlight.resolve(AsyncResult.success(undefined));
     await vi.runAllTimersAsync();
@@ -108,5 +151,9 @@ describe("FileSaveCoordinator", () => {
     await Promise.resolve();
     expect(onPendingChange).toHaveBeenCalledWith(true);
     expect(onPendingChange).not.toHaveBeenCalledWith(false);
+    // A transport failure does not prove that the first write missed disk.
+    coordinator.change("original");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(coordinator.unconfirmedContents).toBe("original");
   });
 });

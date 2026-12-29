@@ -35,6 +35,11 @@ const workspaceLease = makeKeyedLease();
 const checkoutLease = makeKeyedLease();
 const terminalLease = makeKeyedLease();
 const turnStartLease = makeKeyedLease();
+const fileWriteLease = makeKeyedLease();
+
+/** Serialize a version check and save across connections, including aliases of a file. */
+export const withFileWriteLease = <A, E, R>(path: string, effect: Effect.Effect<A, E, R>) =>
+  fileWriteLease(path, EXCLUSIVE, effect);
 
 /** Exclusive over the folder: for work that removes, recreates or rewrites it. */
 export const withWorkspaceLease = <A, E, R>(

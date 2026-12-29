@@ -24,6 +24,7 @@ import {
 } from "~/components/chat/threadFindHighlights";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { findInputStep } from "~/keybindings";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { registerCommands } from "~/shortcuts/dispatcher";
 import { cn } from "~/lib/utils";
@@ -514,6 +515,7 @@ export function RenderedMarkdownFind(props: {
           >
             <InputGroupInput
               ref={inputRef}
+              data-find-input
               size="sm"
               type="text"
               role="searchbox"
@@ -530,16 +532,11 @@ export function RenderedMarkdownFind(props: {
                 setSearch(EMPTY_FIND_SEARCH);
               }}
               onKeyDown={(event) => {
-                if (
-                  event.key !== "Enter" ||
-                  event.nativeEvent.isComposing ||
-                  event.keyCode === 229
-                ) {
-                  return;
-                }
+                const direction = findInputStep(event.nativeEvent);
+                if (direction === null) return;
                 event.preventDefault();
                 event.stopPropagation();
-                if (!cannotStep) step(event.shiftKey ? -1 : 1);
+                if (!cannotStep) step(direction);
               }}
             />
             <InputGroupAddon align="inline-end" inset="pill">

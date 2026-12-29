@@ -145,29 +145,48 @@ describe("project query refresh", () => {
     }
   });
 
-  it("refetches a listing when the workspace mutation changes, not when it is first read", async () => {
+  it("reads a listing and a preview once per workspace mutation", async () => {
     let fetches = 0;
+    let reads = 0;
     const listing = Atom.make(() => {
       fetches += 1;
       return AsyncResult.success({ entries: [], truncated: false });
     }).pipe(Atom.keepAlive);
     projectMocks.listEntries.mockReturnValue(listing);
+    projectMocks.readFile.mockReturnValue(
+      Atom.make(() => AsyncResult.success(file(`version ${++reads}`))).pipe(Atom.keepAlive),
+    );
+    projectMocks.optimisticFile.mockReturnValue(Atom.make(null));
     const registry = AtomRegistry.make();
     atomHooks.registry = registry;
-    const read = (mutationId: string | null) =>
+    const read = (mutationId: string | null) => {
       useProjectEntriesQuery(environmentId, "/repo", "src", mutationId);
+      return useProjectFileQuery(environmentId, "/repo", "src/preview.ts", true, mutationId);
+    };
 
     try {
       read("mutation-1");
+      await Promise.resolve();
       read("mutation-1");
       expect(fetches).toBe(1);
+      expect(reads).toBe(1);
 
+      // Hold the file revision during a pending edit. Resume with the latest revision.
+      useProjectFileQuery(environmentId, "/repo", "src/preview.ts", true, undefined);
+      await Promise.resolve();
+      expect(reads).toBe(1);
       read("mutation-2");
       // The refetch runs after the render that read the new revision; a reader that is not
       // subscribed sees it on its next read.
       await Promise.resolve();
-      read("mutation-2");
+      const preview = read("mutation-2");
       expect(fetches).toBe(2);
+      expect(reads).toBe(2);
+      expect(preview.data?.contents).toBe("version 2");
+
+      preview.refresh();
+      expect(read("mutation-2").data?.contents).toBe("version 3");
+      expect(reads).toBe(3);
     } finally {
       registry.dispose();
       atomHooks.registry = null;

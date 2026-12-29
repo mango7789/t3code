@@ -621,8 +621,7 @@ it("steps find matches with Mod+G and Mod+Shift+G from the find input", async ()
       settled
       focusRequestId={0}
       onQueryChange={() => {}}
-      onNext={() => steps.push(1)}
-      onPrevious={() => steps.push(-1)}
+      onStep={(delta) => steps.push(delta)}
       onClose={() => {}}
     />,
     options,
@@ -633,6 +632,44 @@ it("steps find matches with Mod+G and Mod+Shift+G from the find input", async ()
   await userEvent.keyboard(`{${findMod}>}{Shift>}G{/Shift}{/${findMod}}`);
 
   expect(steps).toEqual([1, -1]);
+});
+
+it("keeps find steps while the first hit is showing, only for the same focused search", async () => {
+  const steps: number[] = [];
+  const bar = (navigationId: number, counting: boolean) => (
+    <ThreadFindBar
+      open
+      query="clamp"
+      matchCount={counting ? 1 : 8}
+      counting={counting}
+      status={null}
+      onRetry={() => {}}
+      activeIndex={0}
+      navigationId={navigationId}
+      settled={!counting}
+      focusRequestId={0}
+      onQueryChange={() => {}}
+      onStep={(delta) => steps.push(delta)}
+      onClose={() => {}}
+    />
+  );
+  await using screen = await render(bar(1, true), options);
+  const input = screen.getByRole("searchbox", { name: "Find in thread" });
+  await userEvent.click(input);
+  await userEvent.keyboard("{Enter}{Enter}{Enter}{Shift>}{Enter}{/Shift}");
+  expect(steps).toEqual([]);
+  await screen.rerender(bar(1, false));
+  expect(steps).toEqual([2]);
+
+  await screen.rerender(bar(2, true));
+  await userEvent.keyboard("{Enter}");
+  await screen.rerender(bar(3, false));
+  await screen.rerender(bar(4, true));
+  await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
+  await userEvent.tab();
+  await userEvent.click(input);
+  await screen.rerender(bar(4, false));
+  expect(steps).toEqual([2]);
 });
 
 function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
@@ -679,8 +716,7 @@ function ChatWithFindBar(props: { branchOpens: string[]; steps: number[] }) {
         settled
         focusRequestId={0}
         onQueryChange={() => {}}
-        onNext={() => props.steps.push(1)}
-        onPrevious={() => props.steps.push(-1)}
+        onStep={(delta) => props.steps.push(delta)}
         onClose={() => {}}
       />
     </>

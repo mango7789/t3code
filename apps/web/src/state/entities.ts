@@ -62,6 +62,10 @@ const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).p
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("web-thread-projection:empty"),
 );
+const EMPTY_QUEUE_COUNT_ATOM = Atom.make(0).pipe(Atom.withLabel("web-thread-queue-count:empty"));
+const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<ThreadStructure, "runs" | "subagents"> | null>(
+  null,
+).pipe(Atom.withLabel("web-thread-subagents-source:empty"));
 const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty").pipe(
   Atom.withLabel("web-thread-status:empty"),
 );
@@ -138,6 +142,10 @@ export function useVisibleThreadShells(enabled = true): ReadonlyArray<Environmen
   );
 }
 
+export function useSearchThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(environmentThreadShells.searchThreadShellsAtom);
+}
+
 export function useAllEnvironmentShellsBootstrapped(): boolean {
   return useAtomValue(allEnvironmentShellsBootstrappedAtom);
 }
@@ -200,18 +208,35 @@ export function useChildThreadInputs(ref: ScopedThreadRef | null) {
   );
 }
 
-export function useThreadProjection(ref: ScopedThreadRef | null): EnvironmentThread | null {
-  return useAtomValue(
-    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.threadAtom(ref),
-  );
-}
-
 /** The thread's structure, held through streamed assistant and reasoning text; see ThreadStructure. */
 export function useQuietThreadProjection(
   ref: ScopedThreadRef | null,
 ): EnvironmentThreadStructure | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+  );
+}
+
+/** Subscribe to a stable field without refreshing controls on each tool update. */
+export function useQuietThreadProjectionSelector<A>(
+  ref: ScopedThreadRef | null,
+  select: (projection: ThreadStructure | null) => A,
+): A {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_PROJECTION_ATOM : environmentThreadDetails.quietThreadAtom(ref),
+    (scoped) => select(scoped?.projection ?? null),
+  );
+}
+
+export function useThreadQueuedCount(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_QUEUE_COUNT_ATOM : environmentThreadDetails.queuedCountAtom(ref),
+  );
+}
+
+export function useThreadSubagentsSource(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_SUBAGENTS_SOURCE_ATOM : environmentThreadDetails.subagentsSourceAtom(ref),
   );
 }
 

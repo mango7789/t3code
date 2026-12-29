@@ -204,6 +204,8 @@ import { closeThreadPopout, isThreadPoppedOut, threadPopoutsSupported } from "..
 import { popOutThread } from "../threadPopoutActions";
 import {
   applySidebarThreadDrop,
+  createSidebarSearchHighlight,
+  sidebarSearchIndex,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
   buildBulkTitleRegenerationContextMenuItem,
@@ -243,6 +245,7 @@ import { createSidebarShiftGuard } from "./Sidebar.shiftGuard";
 import { showContextMenuFallback } from "../contextMenuFallback";
 import type { SnoozePreset } from "./Sidebar.snooze";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";
+import { usePendingSearchPick } from "../hooks/usePendingSearchPick";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   markSidebarThreadClick,
@@ -256,6 +259,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { useStore } from "zustand";
 import { openThreadGroupDialog, ungrouped, useSetThreadGroups } from "./ThreadGroupDialog";
 import {
   outlineGroupId,
@@ -1591,8 +1595,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [optimisticDrop, setOptimisticDrop] = useState<SidebarOptimisticDrop | null>(null);
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
-  const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
-  const [scrollActiveSearchResult, setScrollActiveSearchResult] = useState(true);
+  const [searchHighlight] = useState(createSidebarSearchHighlight);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
@@ -2010,12 +2013,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const serverMatchByKey = new Map(
     rankedServerMatches.map((match) => [threadSearchMatchKey(match), match] as const),
   );
+  // Once results settle, navigating them needn't re-render the whole sidebar.
+  const orderLocked = useStore(
+    searchHighlight,
+    (state) => threadSearch.isSettled || state !== null,
+  );
   const messageOrder = nextShownOrder(
     shownMessageOrder,
     threadSearch.query,
     [...serverMatchByKey.keys()],
     Number.POSITIVE_INFINITY,
-    { locked: searchHighlightKey !== null || threadSearch.isSettled },
+    { locked: orderLocked },
   );
   if (messageOrder !== shownMessageOrder) setShownMessageOrder(messageOrder);
   const threadContentResults = threadByMatchKey
@@ -2030,31 +2038,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         threadId: thread.id,
       });
       const match = serverMatchByKey.get(key);
-      return match ? [[key, match] as const] : [];
+      return match ? [[threadShellKey(thread), match] as const] : [];
     }),
   );
-  const threadSearchResultKeys = threadSearchResults.map((thread) =>
-    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-  );
+  const threadSearchResultKeys = threadSearchResults.map(threadShellKey);
 
-  // The highlight follows its thread, so rows that arrive late do not move
-  // it under Enter; a new query starts at the top.
-  const searchHighlightIndex =
-    searchHighlightKey === null ? 0 : threadSearchResultKeys.indexOf(searchHighlightKey);
-  const activeSearchResultIndex = Math.max(0, searchHighlightIndex);
-  if (searchHighlightIndex < 0 && !scrollActiveSearchResult) {
-    setScrollActiveSearchResult(true);
-  }
-  const setActiveSearchResultIndex = (index: number | ((index: number) => number)) =>
-    setSearchHighlightKey(
-      threadSearchResultKeys[
-        typeof index === "function" ? index(activeSearchResultIndex) : index
-      ] ?? null,
-    );
+  const activeSearchResultIndex = () =>
+    sidebarSearchIndex(threadSearchResultKeys, searchHighlight.getState()?.key);
   const moveSearchHighlight = (step: 1 | -1) => {
     const count = threadSearchResults.length;
-    setScrollActiveSearchResult(true);
-    setActiveSearchResultIndex((activeSearchResultIndex + step + count) % count);
+    const key = threadSearchResultKeys[(activeSearchResultIndex() + step + count) % count];
+    if (key !== undefined) searchHighlight.setState({ key, scroll: true });
   };
 
   const orderedThreadKeysRef = useRef(orderedThreadKeys);
@@ -2149,27 +2143,53 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     unsubscribeBlocked();
   };
 
-  const clearThreadSearch = () => {
-    useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
-    setThreadSearchQuery("");
-    setScrollActiveSearchResult(true);
-    setSearchHighlightKey(null);
-  };
-  const selectThreadSearchResult = (thread: EnvironmentThreadShell) => {
+  const openThreadSearchResult = (thread: EnvironmentThreadShell) => {
     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     const ref = scopeThreadRef(thread.environmentId, thread.id);
     // A row listed for a message match opens find on it, as the palette does.
-    const match = threadSearchMatchByKey.get(
-      threadSearchMatchKey({ environmentId: thread.environmentId, threadId: thread.id }),
-    );
+    const match = threadSearchMatchByKey.get(scopedThreadKey(ref));
     const query = threadSearch.query;
     navigateToThread(ref);
     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
   };
+  const pendingSearchPick = usePendingSearchPick(
+    threadSearchQuery,
+    threadSearch.waitingForMatches,
+    (key) => {
+      const thread = threadSearchResults[key === null ? 0 : threadSearchResultKeys.indexOf(key)];
+      if (thread) openThreadSearchResult(thread);
+    },
+    threadSearch.flush,
+  );
+  const changeThreadSearch = (value: string) => {
+    pendingSearchPick.cancel();
+    searchHighlight.setState(null);
+    setThreadSearchQuery(value);
+  };
+  const clearThreadSearch = () => {
+    useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+    changeThreadSearch("");
+  };
+  const selectThreadSearchResult = useStableCallback((thread: EnvironmentThreadShell) => {
+    pendingSearchPick.cancel();
+    const key = threadShellKey(thread);
+    if (threadSearch.waitingForMatches && threadSearchMatchByKey.has(key)) {
+      pendingSearchPick.defer(threadSearchInputRef.current, key);
+      return;
+    }
+    openThreadSearchResult(thread);
+  });
   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    pendingSearchPick.cancel();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter" && threadSearchResults.length === 0)
+    if (event.key === "Enter" && threadSearchResults.length === 0) {
       useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+      if (threadSearch.waitingForMatches) {
+        event.preventDefault();
+        pendingSearchPick.defer(event.currentTarget);
+      }
+      return;
+    }
     if (event.key === "Escape" && isSearchingThreads) {
       event.preventDefault();
       event.stopPropagation();
@@ -2189,7 +2209,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     if (event.key === "Enter") {
       event.preventDefault();
-      const result = threadSearchResults[activeSearchResultIndex];
+      const result = threadSearchResults[activeSearchResultIndex()];
       if (result) selectThreadSearchResult(result);
     }
   };
@@ -4034,15 +4054,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               }
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
-              onSearchQueryChange={(value) => {
-                setThreadSearchQuery(value);
-                setScrollActiveSearchResult(true);
-                setSearchHighlightKey(null);
-              }}
+              onSearchQueryChange={changeThreadSearch}
+              onSearchBlur={pendingSearchPick.cancel}
               onSearchKeyDown={handleThreadSearchKeyDown}
               isSearching={isSearchingThreads}
-              searchResultCount={threadSearchResults.length}
-              activeSearchResultIndex={activeSearchResultIndex}
+              searchResultKeys={threadSearchResultKeys}
+              searchHighlight={searchHighlight}
               onClearSearch={clearThreadSearch}
             />
           </SidebarGroup>
@@ -4066,10 +4083,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   className="flex flex-col gap-px"
                 >
                   {threadSearchResults.map((thread, index) => {
-                    const threadKey = scopedThreadKey(
-                      scopeThreadRef(thread.environmentId, thread.id),
-                    );
-                    const isHighlighted = activeSearchResultIndex === index;
+                    const threadKey = threadShellKey(thread);
+                    const searchMatch = threadSearchMatchByKey.get(threadKey) ?? null;
                     return (
                       <SidebarSearchResultRow
                         isSettled={sectionByThreadKey.get(threadKey) === "settled"}
@@ -4094,25 +4109,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           providerEntriesByEnvironment.get(thread.environmentId) ??
                           EMPTY_PROVIDER_ENTRIES
                         }
-                        isHighlighted={isHighlighted}
-                        scrollIntoView={isHighlighted && scrollActiveSearchResult}
+                        highlight={searchHighlight}
+                        fallbackKeys={index === 0 ? threadSearchResultKeys : null}
                         isRouteActive={routeRowThreadKey === threadKey}
                         resultId={threadSearchResultId(index)}
-                        searchMatch={
-                          threadSearchMatchByKey.get(
-                            threadSearchMatchKey({
-                              environmentId: thread.environmentId,
-                              threadId: thread.id,
-                            }),
-                          ) ?? null
-                        }
+                        searchMatch={searchMatch}
                         searchQuery={threadSearchQuery}
-                        searchMatchQuery={threadSearch.query}
-                        onHighlight={() => {
-                          setScrollActiveSearchResult(false);
-                          setActiveSearchResultIndex(index);
-                        }}
-                        onSelect={() => selectThreadSearchResult(thread)}
+                        searchMatchQuery={searchMatch ? threadSearch.query : threadSearchQuery}
+                        onSelect={selectThreadSearchResult}
                         onContextMenu={handleSearchResultContextMenu}
                         onFileDropThreads={handleFileDrop}
                       />

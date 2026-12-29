@@ -1,8 +1,15 @@
+import type { ProjectContentMatch } from "@t3tools/contracts";
 import { characterWidth } from "@t3tools/shared/characterWidth";
 
 interface LineGeometry {
   readonly top: number;
   readonly height: number;
+}
+
+export function searchMatchPosition(match: ProjectContentMatch) {
+  const first = match.matchRanges[0];
+  // A truncated line can still be located even when the hit lies beyond the snippet.
+  return first ? { line: match.lineNumber, column: first.start + 1 } : match.lineNumber;
 }
 
 interface FileLineScrollInput {

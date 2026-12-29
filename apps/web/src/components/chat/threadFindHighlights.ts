@@ -333,25 +333,30 @@ export function useThreadFindHighlights(input: {
     };
     let frame: number | null = null;
     let dirty = false;
+    let scroller: Element | null = null;
+    let paintedTop = 0;
     const schedule = () => {
       if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
+      frame = view.requestAnimationFrame(() => {
         frame = null;
+        if (scroller) paintedTop = scroller.scrollTop;
         if (dirty) repaint();
         else paint.place(cache);
         dirty = false;
       });
     };
-    // The painted zone reaches a screen past the viewport, so it need not follow every frame.
-    let scrollTimer: number | null = null;
     const onScroll = (event: Event) => {
-      if (scrollTimer !== null) return;
+      const target = event.target as Element;
       // Code blocks and command output scroll inside their row, which stays where it is.
-      if ((event.target as Element).closest("[data-timeline-row-id]")) return;
-      scrollTimer = view.setTimeout(() => {
-        scrollTimer = null;
-        schedule();
-      }, 100);
+      if (target.closest("[data-timeline-row-id]")) return;
+      // Recenter before reaching the painted margin, even during a fast trackpad flick.
+      if (
+        scroller === target &&
+        Math.abs(target.scrollTop - paintedTop) < target.clientHeight * 0.6
+      )
+        return;
+      scroller = target;
+      schedule();
     };
     const observer = new MutationObserver((mutations) => {
       // Ignore timer and status mutations outside searchable text and folds.
@@ -394,8 +399,7 @@ export function useThreadFindHighlights(input: {
       observer.disconnect();
       stopResize();
       container.removeEventListener("scroll", onScroll, { capture: true });
-      if (scrollTimer !== null) view.clearTimeout(scrollTimer);
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (frame !== null) view.cancelAnimationFrame(frame);
       cache.clear();
       paintRef.current = null;
       highlights.delete(THREAD_FIND_HIGHLIGHT_NAME);
@@ -484,7 +488,7 @@ function textRuns(row: Element, matches: readonly ThreadFindRange[]): readonly T
 }
 
 // Blink rebuilds every registered highlight Range on any DOM or style change, so
-// only matches within a screen of the viewport are painted; the active one always is.
+// only nearby matches are painted; the active one always is.
 function matchesInZone(
   row: Element,
   matches: readonly ThreadFindRange[],
@@ -497,7 +501,20 @@ function matchesInZone(
   for (const run of textRuns(row, matches)) {
     if (run.hidden) continue;
     const boxes = run.box.getClientRects();
-    if (boxes.length === 0 || ![...boxes].some(intersects)) continue;
+    const box = boxes.length === 1 ? boxes[0] : undefined;
+    if (box ? !intersects(box) : !Array.from(boxes).some(intersects)) continue;
+    // Ordinary paragraphs fit in the zone as a unit. A clipped code block can
+    // still have thousands of offscreen hits even when its box fits.
+    if (
+      box &&
+      box.top >= zone.top &&
+      box.bottom <= zone.bottom &&
+      run.box.clientHeight > 0 &&
+      run.box.scrollHeight <= run.box.clientHeight
+    ) {
+      for (let index = run.start; index < run.end; index++) shown.add(matches[index]!.range);
+      continue;
+    }
     if (!run.ordered) {
       for (let index = run.start; index < run.end; index++)
         if (intersects(matches[index]!.range.getBoundingClientRect()))
@@ -541,7 +558,8 @@ function makeThreadFindHighlightPainter(
   };
   const place = (rows: ReadonlyMap<Element, readonly ThreadFindRange[]>) => {
     const viewport = container.getBoundingClientRect();
-    const zone = { top: viewport.top - viewport.height, bottom: viewport.bottom + viewport.height };
+    const margin = viewport.height * 0.75;
+    const zone = { top: viewport.top - margin, bottom: viewport.bottom + margin };
     for (const [row, previous] of windows) {
       if (rows.get(row)?.length) continue;
       for (const range of previous) hide(range);
@@ -566,8 +584,8 @@ function makeThreadFindHighlightPainter(
       if (foldsHiding(selected, container).length === 0) inactive.add(selected);
     }
     selected = next;
-    active.clear();
-    if (next) inactive.delete(next);
+    if (active.size > 0) active.clear();
+    if (next && inactive.has(next)) inactive.delete(next);
     const key = `${selection.navigationId}:${selection.activeRowId}:${selection.activeOccurrence}`;
     const folds = next ? foldsHiding(next, container) : [];
     // Once the selected match is shown, only folds find never opened (a row that folds itself

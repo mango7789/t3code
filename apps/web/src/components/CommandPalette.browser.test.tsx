@@ -46,7 +46,7 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
-  useVisibleThreadShells: () => entities.threads,
+  useSearchThreadShells: () => entities.threads,
 }));
 
 function setup(state: Partial<typeof entities> = {}) {
@@ -91,10 +91,14 @@ describe("CommandPalette open intents", () => {
       </CommandPalette>,
     );
     const preview = page.getByRole("button", { name: "Source preview" });
-    (preview.element() as HTMLButtonElement).focus();
+    const trigger = preview.element() as HTMLButtonElement;
+    trigger.focus();
     await expect.element(preview).toHaveFocus();
     openCommandPalette();
     await expect.element(page.getByRole("combobox")).toHaveFocus();
+    // A newly opened sheet can still have a pending initial focus on the next frame.
+    trigger.focus();
+    expect(page.getByRole("combobox").element()).toHaveFocus();
     await userEvent.keyboard("{Escape}");
     expect(closeSheet).not.toHaveBeenCalled();
     await expect.element(preview).toHaveFocus();

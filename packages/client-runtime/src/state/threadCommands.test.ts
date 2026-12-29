@@ -209,6 +209,74 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   };
 });
 
+describe("thread visits", () => {
+  const target = { environmentId: ENVIRONMENT_ID, input: { threadId: THREAD_ID } };
+  const visit = { ...target, input: { ...target.input, visitedAt: "2026-04-01T00:00:00.000Z" } };
+  const pick = { ...target, input: { ...visit.input, opened: true, searchQuery: "review" } };
+
+  it.effect.each([true, false])(
+    "shares a pending search visit only on success (accepted=%s)",
+    (accepted) =>
+      Effect.gen(function* () {
+        const { commands, registry, requests } = yield* makeHarness();
+        const send = (input: typeof visit) =>
+          Effect.forkChild(Effect.exit(commands.visit.run(registry, input)), {
+            startImmediately: true,
+          });
+        const search = yield* send(pick);
+        const opening = yield* Queue.take(requests);
+        const watermark = yield* send(visit);
+        const later = {
+          ...visit,
+          input: { ...visit.input, visitedAt: "2026-04-01T00:00:01.000Z" },
+        };
+        const following = yield* send(later);
+        expect(opening.command).toMatchObject({ type: "thread.visit", ...pick.input });
+        if (accepted) {
+          yield* Deferred.succeed(opening.reply, { sequence: 1 });
+        } else {
+          yield* Deferred.fail(opening.reply, new Error("disconnected"));
+          const fallback = yield* Queue.take(requests);
+          expect(fallback.command).toMatchObject({ type: "thread.visit", ...visit.input });
+          expect(fallback.command).not.toHaveProperty("opened");
+          yield* Deferred.succeed(fallback.reply, { sequence: 2 });
+        }
+        const next = yield* Queue.take(requests);
+        expect(next.command).toMatchObject({ type: "thread.visit", ...later.input });
+        yield* Deferred.succeed(next.reply, { sequence: 3 });
+        expect(Exit.isSuccess(yield* Fiber.join(search))).toBe(accepted);
+        expect(Exit.isSuccess(yield* Fiber.join(watermark))).toBe(true);
+        expect(Exit.isSuccess(yield* Fiber.join(following))).toBe(true);
+      }),
+  );
+
+  it.effect("keeps a matching visit queued after a manual mark-unread", () =>
+    Effect.gen(function* () {
+      const { commands, registry, requests } = yield* makeHarness();
+      const search = yield* Effect.forkChild(commands.visit.run(registry, pick), {
+        startImmediately: true,
+      });
+      const opening = yield* Queue.take(requests);
+      const unread = yield* Effect.forkChild(commands.markUnread.run(registry, target), {
+        startImmediately: true,
+      });
+      const returning = yield* Effect.forkChild(commands.visit.run(registry, visit), {
+        startImmediately: true,
+      });
+      yield* Deferred.succeed(opening.reply, { sequence: 1 });
+      const manual = yield* Queue.take(requests);
+      expect(manual.command.type).toBe("thread.mark-unread");
+      yield* Deferred.succeed(manual.reply, { sequence: 2 });
+      const fresh = yield* Queue.take(requests);
+      expect(fresh.command).toMatchObject({ type: "thread.visit", ...visit.input });
+      yield* Deferred.succeed(fresh.reply, { sequence: 3 });
+      yield* Fiber.join(search);
+      yield* Fiber.join(unread);
+      yield* Fiber.join(returning);
+    }),
+  );
+});
+
 describe("history loading", () => {
   it.effect("sends a message on the thread while earlier history is loading", () =>
     Effect.gen(function* () {

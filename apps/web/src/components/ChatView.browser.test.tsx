@@ -11,6 +11,7 @@ import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import { flushSync } from "react-dom";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -388,9 +389,24 @@ it("returns to the middle of a single-line draft after searching commands on a n
   await expect.element(editor).toHaveFocus();
   await insertText("甲乙");
   await userEvent.keyboard("{ArrowLeft}");
-  openCommandPalette();
-  await expect.element(page.getByTestId("command-palette").getByRole("combobox")).toHaveFocus();
+  flushSync(() => openCommandPalette());
+  const search = page.getByTestId("command-palette").getByRole("combobox");
+  // An input event can beat the next frame. Check the commit, without waiting for focus.
+  expect(search.element()).toHaveFocus();
+  // A late focus request from the composer must not redirect the user's next keystrokes.
+  (editor.element() as HTMLElement).focus();
   await userEvent.keyboard("theme");
+  await expect.element(search).toHaveValue("theme");
+  // Some input methods report only keyCode 229 when Escape dismisses their candidates.
+  const dismissCandidate = new KeyboardEvent("keydown", {
+    key: "Escape",
+    keyCode: 229,
+    bubbles: true,
+    cancelable: true,
+  });
+  search.element().dispatchEvent(dismissCandidate);
+  await expect.element(search).toHaveFocus();
+  await expect.element(search).toHaveValue("theme");
   // A hidden contenteditable cannot reliably restore its DOM selection.
   expect(editor.element().closest("[data-chat-composer-mobile-collapsed]")).toHaveAttribute(
     "data-chat-composer-mobile-collapsed",
@@ -399,6 +415,22 @@ it("returns to the middle of a single-line draft after searching commands on a n
   await userEvent.keyboard("{Escape}");
   await insertText("中");
   await expect.element(editor).toHaveTextContent("甲中乙");
+  openCommandPalette();
+  await expect.element(search).toHaveFocus();
+  const backdrop = document.querySelector<HTMLElement>('[data-slot="command-dialog-backdrop"]')!;
+  // This suite renders without the app stylesheet. Give the empty backdrop a hit area.
+  backdrop.style.cssText = "position: fixed; inset: 0; z-index: 50";
+  // A scroll starts with a press, too. Keep the backdrop under the finger until a tap.
+  const touch = { bubbles: true, pointerType: "touch" };
+  flushSync(() => {
+    backdrop.dispatchEvent(new PointerEvent("pointerdown", touch));
+    backdrop.dispatchEvent(new PointerEvent("pointercancel", touch));
+  });
+  expect(search.element()).toHaveFocus();
+  await userEvent.click(page.elementLocator(backdrop), { position: { x: 8, y: 8 } });
+  expect(editor.element()).toHaveFocus();
+  await insertText("文");
+  await expect.element(editor).toHaveTextContent("甲中文乙");
   (editor.element() as HTMLElement).blur();
   await expect.element(page.getByRole("button", { name: "Expand composer" })).toBeVisible();
 });

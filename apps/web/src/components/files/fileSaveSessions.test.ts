@@ -23,12 +23,19 @@ function setup() {
     onWritable: [] as Array<() => void>,
   };
   const persist = vi.fn<FileSaveSessionDeps["persist"]>(async () => AsyncResult.success(undefined));
-  const confirm = vi.fn((_target: FileSaveTarget, _contents: string) => true);
+  const confirm = vi.fn((_target: FileSaveTarget, contents: string) => {
+    if (contents !== state.unsaved) return false;
+    state.unsaved = null;
+    return true;
+  });
   const onPendingChange = vi.fn();
   const dismissFailure = vi.fn();
   const reportFailure = vi.fn<FileSaveSessionDeps["reportFailure"]>(() => dismissFailure);
   const sessions = createFileSaveSessions({
     debounceMs: 500,
+    stage: (_target, contents) => {
+      state.unsaved = contents;
+    },
     canPersist: () => state.writable,
     subscribeWritable: (_target, onWritable) => {
       state.onWritable.push(onWritable);
@@ -76,8 +83,10 @@ describe("file save sessions", () => {
     expect(h.persist).not.toHaveBeenCalled();
     releaseSecond();
     h.sessions.change(target, "stale editor contents");
+    expect(h.state.unsaved).toBe("pending edit");
     await vi.runAllTimersAsync();
     expect(h.writes()).toEqual([[target, "pending edit"]]);
+    expect(h.state.unsaved).toBeNull();
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
   });
 
@@ -85,6 +94,8 @@ describe("file save sessions", () => {
     using h = setup();
     h.state.unsaved = "pending draft";
     h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "reopened", "pending draft");
+    h.sessions.change(target, "pending draft", "reopened");
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
     await vi.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "pending draft"]]);
@@ -141,7 +152,6 @@ describe("file save sessions", () => {
     h.sessions.acquire(target, h.onPendingChange);
     h.state.writable = false;
     h.sessions.change(target, "pending edit");
-    h.state.unsaved = "pending edit";
     await vi.runAllTimersAsync();
     expect(h.persist).not.toHaveBeenCalled();
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", true);
@@ -151,5 +161,28 @@ describe("file save sessions", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(h.writes()).toEqual([[target, "pending edit"]]);
     expect(h.onPendingChange).toHaveBeenLastCalledWith("file.txt", false);
+  });
+
+  it("does not flush a conflicted draft on close, reopen or reconnect before review", async () => {
+    using h = setup();
+    const close = h.sessions.acquire(target, h.onPendingChange);
+    h.sessions.change(target, "first");
+    h.state.writable = false;
+    h.sessions.change(target, "still typing");
+    close();
+    const release = h.sessions.acquire(target, h.onPendingChange);
+    for (const notify of h.state.onWritable) notify();
+    await vi.runAllTimersAsync();
+    expect(h.persist).not.toHaveBeenCalled();
+    expect(h.state.unsaved).toBe("still typing");
+    h.state.writable = true;
+    h.sessions.resume(target, h.onPendingChange);
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([[target, "still typing"]]);
+    h.sessions.change(target, "discard me");
+    expect(h.sessions.discard(target)).toBe(true);
+    release();
+    await vi.runAllTimersAsync();
+    expect(h.writes()).toEqual([[target, "still typing"]]);
   });
 });

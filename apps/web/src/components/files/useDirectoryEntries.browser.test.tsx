@@ -52,7 +52,7 @@ vi.mock("~/state/projects", () => {
 
 import { useDirectoryEntries } from "./useDirectoryEntries";
 
-function setup() {
+function setup(expanded?: ReadonlySet<string>) {
   mocks.reconnect = false;
   mocks.generation++;
   mocks.reachable = Atom.make(false);
@@ -66,7 +66,7 @@ function setup() {
   let activeQueries = 0;
   let peakQueries = 0;
   function HookProbe() {
-    const result = useDirectoryEntries(EnvironmentId.make("files-test"), "/workspace");
+    const result = useDirectoryEntries(EnvironmentId.make("files-test"), "/workspace", expanded);
     useEffect(() => {
       view = result;
     });
@@ -148,6 +148,50 @@ it("rescans mutations during both the initial listing and the follow-up", async 
   });
   await state.settle(4, [folder]);
   expect(state.view.entries).toEqual([folder, child]);
+});
+
+it("restores a folder without a loading flash and still applies changes from the server", async () => {
+  const state = setup(new Set(["src/"]));
+  const root = [{ path: "src", kind: "directory" }] as const;
+  const files = [{ path: "src/app.ts", kind: "file" }] as const;
+  const openFolder = () =>
+    act(() => {
+      void state.view.load("src");
+    });
+  {
+    // The hook probe does not navigate.
+    await using _first = await render(<state.Probe />, { router: false });
+    await state.settle(0, root);
+    await openFolder();
+    expect(state.view.loadingDirectories.has("src")).toBe(true);
+    await state.settle(1, files);
+  }
+  // Remounting the hook represents switching back to a thread in the same workspace.
+  await using _second = await render(<state.Probe />, { router: false });
+  expect(state.view.entries).toEqual([...root, ...files]);
+  await act(() => state.view.expand("src"));
+  expect(state.calls).toHaveLength(3);
+  await act(() => {
+    state.view.revalidate("src");
+    state.view.revalidate("src");
+  });
+  expect(state.calls).toHaveLength(4);
+  expect(state.view.loadingDirectories.has("src")).toBe(false);
+  expect(state.view.isPending).toBe(true);
+  const restored = state.view.entries;
+  await state.settle(2, root);
+  expect(state.view.entries).toBe(restored);
+  expect(state.view.isPending).toBe(true);
+  await state.settle(3, [{ path: "src/lib.ts", kind: "file" }]);
+  expect(state.view.entries.map((entry) => entry.path)).toEqual(["src", "src/lib.ts"]);
+  expect(state.view.isPending).toBe(false);
+  await _second.unmount();
+
+  // A newly connected session must not show the previous session's cached workspace.
+  mocks.connectedSession = Atom.make(2);
+  await using _reconnected = await render(<state.Probe />, { router: false });
+  expect(state.view.entries).toEqual([]);
+  await state.settle(4);
 });
 
 it("retains the four-query concurrency bound across directories and refreshes", async () => {

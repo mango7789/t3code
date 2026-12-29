@@ -2,13 +2,14 @@ import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import type { ProjectEntry } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { createStore } from "zustand";
 
 import type { MessageResolver } from "~/i18n/messages";
 
 import { dispatchCommandPalette } from "~/commandPaletteStore";
 import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useActiveProjectTarget";
+import { usePendingSearchPick } from "~/hooks/usePendingSearchPick";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -150,7 +151,6 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   const [query, setQuery] = useState(props.initialInput?.value ?? "");
   const pendingSelection = useRef(props.initialInput ?? null);
   const [highlight] = useState(() => createStore(() => 0));
-  const pendingEnter = useRef<HTMLInputElement | null>(null);
   const { path, position } = parseProjectFileQuery(query);
   const inCurrentFile = path === "" && position !== undefined;
   const panel = useRightPanelStore((state) =>
@@ -207,7 +207,6 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
   const results = buildCommandPaletteRows(groups);
 
   const executeItem = (item: CommandPaletteActionItem) => {
-    pendingEnter.current = null;
     props.setOpen(false);
     void item.run();
   };
@@ -216,17 +215,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     const item = items[highlight.getState()] ?? items[0];
     if (item) executeItem(item);
   };
-  const submitCurrentQuery = useEffectEvent((input: HTMLInputElement) => {
-    if (input.value !== query || input.ownerDocument.activeElement !== input) return;
-    openHighlighted();
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Enter during a file search belongs to the requested results, never the previous rows still on screen.
-  useLayoutEffect(() => {
-    const input = pendingEnter.current;
-    if (waiting || !input) return;
-    pendingEnter.current = null;
-    submitCurrentQuery(input);
-  }, [waiting]);
+  const pendingPick = usePendingSearchPick(query, waiting, openHighlighted, result.flush);
 
   const emptyStateMessage = getEmptyStateMessage(
     query,
@@ -252,18 +241,15 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       }
       inputProps={{
         placeholder: gt`Search files…`,
-        onBlur: () => {
-          pendingEnter.current = null;
-        },
+        onBlur: pendingPick.cancel,
+        onKeyDownCapture: pendingPick.cancel,
         onKeyDown: (event) => {
-          pendingEnter.current = null;
           if (event.key !== "Enter") return;
           // A virtualized result may have scrolled out of the DOM before the key was pressed.
-          (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventBaseUIHandler();
           event.preventDefault();
           event.stopPropagation();
-          if (waiting) pendingEnter.current = event.currentTarget;
+          if (waiting) pendingPick.defer(event.currentTarget);
           else openHighlighted();
         },
       }}
@@ -278,7 +264,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
         }
       }}
       onValueChange={(value, details) => {
-        pendingEnter.current = null;
+        pendingPick.cancel();
         // The command palette already owns the action filter, including pasted queries.
         if (
           value.startsWith(">") &&
@@ -305,7 +291,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       value={query}
     >
       <CommandPaletteVirtualizedResults
-        rows={results.rows}
+        results={results}
         listRef={resultListRef}
         highlight={highlight}
         isActionsOnly={false}

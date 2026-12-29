@@ -97,6 +97,13 @@ const createFakeSurface = (options: GhosttyTerminalSurfaceOptions): object =>
         if (fixture.emitFocusInput) options.onData("\u001b[I");
       },
       write: (data: string) => fixture.messages.push(data),
+      findMatches: (query: string) =>
+        query === "needle"
+          ? [
+              { row: 0, index: 0 },
+              { row: 1, index: 0 },
+            ]
+          : [],
       resetAndWrite: (data: string) => fixture.resets.push(data),
       setSharedGrid: (grid: { cols: number; rows: number } | null) =>
         fixture.sharedGrids.push(grid),
@@ -482,7 +489,7 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
 it("refocuses and selects the find query when the find shortcut is pressed inside the find bar", async () => {
   const { other: threadRef } = setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
-  await using _screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
+  await using screen = await render(<Drawer threadRef={threadRef} onCloseTerminal={() => {}} />);
   await act(async () => {
     fixture.pendingSurfaces.shift()?.();
   });
@@ -500,6 +507,11 @@ it("refocuses and selects the find query when the find shortcut is pressed insid
   });
   const input = document.querySelector<HTMLInputElement>('input[aria-label="Find in terminal"]')!;
   await userEvent.type(input, "needle");
+  await expect.element(screen.getByText("2/2")).toBeVisible();
+  await userEvent.keyboard("{Control>}g{/Control}");
+  await expect.element(screen.getByText("1/2")).toBeVisible();
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  await expect.element(screen.getByText("2/2")).toBeVisible();
   const next = document.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!;
   next.focus();
 

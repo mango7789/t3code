@@ -63,3 +63,35 @@ export function restoreFileCaret<L>(
     view: { scrollLeft: saved.scrollLeft },
   });
 }
+
+/** Wrap changes row heights and resets horizontal scroll. Leave readers who scrolled away alone. */
+export function keepCaretVisibleOnWrap<L>(host: HTMLElement, editor: Editor<"file", L, undefined>) {
+  const viewport = host.querySelector(".file-preview-virtualizer");
+  const root = viewport?.querySelector("diffs-container")?.shadowRoot;
+  if (!viewport || !root?.activeElement?.hasAttribute("data-content")) return;
+  const mark = root.querySelector("[data-selection-range]") ?? root.querySelector("[data-caret]");
+  if (!mark) return;
+  const bounds = viewport.getBoundingClientRect();
+  const rect = mark.getBoundingClientRect();
+  if (
+    rect.bottom <= bounds.top ||
+    rect.top >= bounds.bottom ||
+    rect.right <= bounds.left ||
+    rect.left >= bounds.right
+  )
+    return;
+
+  // Ask Pierre to reveal the current selection after reflow, preserving direction and extra cursors.
+  host.ownerDocument.defaultView?.requestAnimationFrame(() => {
+    if (!root.activeElement?.hasAttribute("data-content") || !editor.getEditState()) return;
+    const selections = editor.getViewState().selections;
+    if (!selections?.length) return;
+    editor.setSelections(
+      selections.map(({ start, end, direction }) => ({
+        start,
+        end,
+        direction: direction === -1 ? "backward" : direction === 1 ? "forward" : "none",
+      })),
+    );
+  });
+}

@@ -11,19 +11,22 @@ interface PreviewFindBarProps {
 
 export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBarProps) {
   const gt = useGT();
-  const [query, setQuery] = useState("");
-  const [result, setResult] = useState<{ active: number; matches: number } | null>(null);
+  const [{ query, active, matches }, setFind] = useState({ query: "", active: -1, matches: -1 });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to Chromium find results for this tab and stops the search on unmount
   useEffect(() => {
     if (!previewBridge) return;
     const unsubscribe = previewBridge.onFindResult((event) => {
       if (event.tabId !== tabId) return;
-      // Chromium reports -1 for a field an update leaves unchanged.
-      setResult((previous) => ({
-        active: event.activeMatchOrdinal >= 0 ? event.activeMatchOrdinal : (previous?.active ?? 0),
-        matches: event.matches >= 0 ? event.matches : (previous?.matches ?? 0),
-      }));
+      // Chromium can send the ordinal and count separately, using -1 for an unchanged field.
+      setFind((previous) => {
+        if (!previous.query) return previous;
+        const active = event.activeMatchOrdinal >= 0 ? event.activeMatchOrdinal : previous.active;
+        const matches = event.matches >= 0 ? event.matches : previous.matches;
+        return active === previous.active && matches === previous.matches
+          ? previous
+          : { query: previous.query, active, matches };
+      });
     });
     return () => {
       unsubscribe();
@@ -37,9 +40,8 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
   };
 
   const handleQueryChange = (next: string) => {
-    setQuery(next);
+    setFind({ query: next, active: -1, matches: -1 });
     if (next.length === 0) {
-      setResult(null);
       void previewBridge?.stopFindInPage(tabId).catch(() => undefined);
       return;
     }
@@ -51,16 +53,14 @@ export function PreviewFindBar({ tabId, focusRequestId, onClose }: PreviewFindBa
     search(query, { forward, newSession: false });
   };
 
-  const hasQuery = query.length > 0;
+  const canStep = matches > 0 && active >= 0;
   return (
     <FindBar
       label={gt`Find in page`}
       query={query}
-      countLabel={
-        hasQuery && result ? `${result.matches === 0 ? 0 : result.active}/${result.matches}` : ""
-      }
-      noResults={hasQuery && result !== null && result.matches === 0}
-      navigationDisabled={!result || result.matches === 0}
+      countLabel={matches === 0 ? "0/0" : canStep ? `${active}/${matches}` : ""}
+      noResults={matches === 0}
+      navigationDisabled={!canStep}
       focusRequestId={focusRequestId}
       onQueryChange={handleQueryChange}
       onStep={step}

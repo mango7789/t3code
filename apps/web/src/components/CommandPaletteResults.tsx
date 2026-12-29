@@ -1,16 +1,18 @@
 import { startPaletteThreadDrag } from "./CommandPalette.drag";
-import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { useLegendListScrollFade } from "~/hooks/useLegendListRef";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
-import { Fragment, memo, type RefObject, useState, useSyncExternalStore } from "react";
+import { Fragment, memo, type RefObject, useSyncExternalStore } from "react";
 import type { StoreApi } from "zustand";
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
+import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { shortcutLabelForCommand } from "../keybindings";
 import {
+  type buildCommandPaletteRows,
   type CommandPaletteActionItem,
   type CommandPaletteGroup,
   type CommandPaletteRow,
@@ -125,7 +127,7 @@ interface CommandPaletteVirtualizedResultsProps extends Omit<
   CommandPaletteResultsProps,
   "groups" | "highlightedItemValue"
 > {
-  rows: ReadonlyArray<CommandPaletteRow>;
+  results: ReturnType<typeof buildCommandPaletteRows>;
   listRef: RefObject<LegendListRef | null>;
   highlight: PaletteHighlight;
 }
@@ -134,26 +136,18 @@ interface CommandPaletteVirtualizedResultsProps extends Omit<
  * unmounted rows. */
 export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualizedResultsProps) {
   const { listRef } = props;
+  const { rows, itemValues } = props.results;
   // The palette rebuilds its handler every render; a stable one keeps rows from re-rendering.
   const onExecuteItem = useStableCallback(props.onExecuteItem);
-  const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
-  const updateScrollFade = () => {
-    const metrics = listRef.current?.getState();
-    if (!metrics) return;
-    const top = !metrics.isAtStart;
-    const bottom = !metrics.isAtEnd;
-    setScrollFade((current) =>
-      current.top === top && current.bottom === bottom ? current : { top, bottom },
-    );
-  };
-  const scrollRef = useLegendListRef(listRef, updateScrollFade);
+  const { scrollFade, updateScrollFade, scrollRef } = useLegendListScrollFade(listRef);
   // Kept rows re-render only when this changes, so it holds everything rows read besides their item.
   const rowInputs = {
     highlight: props.highlight,
     keybindings: props.keybindings,
+    setSize: itemValues.length,
   };
 
-  if (props.rows.length === 0) {
+  if (rows.length === 0) {
     return <CommandPaletteEmptyState {...props} />;
   }
 
@@ -161,7 +155,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
     <CommandListVirtualized>
       <LegendList<CommandPaletteRow>
         ref={scrollRef}
-        data={props.rows}
+        data={rows}
         initialScrollOffset={0}
         keyExtractor={(row) => row.key}
         itemsAreEqual={commandPaletteRowsAreEqual}
@@ -178,8 +172,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
             <CommandPaletteResultRow
               index={row.itemIndex}
               item={row.item}
-              keybindings={props.keybindings}
-              highlight={props.highlight}
+              {...rowInputs}
               onExecuteItem={onExecuteItem}
             />
           )
@@ -280,9 +273,11 @@ function CommandPaletteResultContent({
 }
 
 function CommandPaletteTimestamp({ timestamp }: { timestamp: string | undefined }) {
-  return timestamp ? (
+  const messages = useMessages();
+  const label = timestamp ? formatRelativeTimeLabel(timestamp, undefined, messages) : "";
+  return label ? (
     <span className="min-w-12 shrink-0 text-right text-xs tabular-nums text-muted-foreground/70">
-      {timestamp}
+      {label}
     </span>
   ) : null;
 }
@@ -310,6 +305,7 @@ function DisabledCommandPaletteResultRow(props: {
 
 const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
   index?: number;
+  setSize?: number;
   item: CommandPaletteActionItem | CommandPaletteSubmenuItem;
   isActive?: boolean | undefined;
   highlight?: PaletteHighlight;
@@ -334,7 +330,9 @@ const CommandPaletteResultRow = memo(function CommandPaletteResultRow(props: {
 
   return (
     <CommandItem
-      {...(props.index === undefined ? {} : { index: props.index })}
+      {...(props.index === undefined
+        ? {}
+        : { index: props.index, "aria-posinset": props.index + 1, "aria-setsize": props.setSize })}
       value={props.item.value}
       {...(isActive === undefined ? {} : { active: isActive })}
       aria-current={props.item.current || undefined}

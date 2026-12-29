@@ -48,6 +48,8 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
     wait: Effect.void as Effect.Effect<void, ProjectReadFileError>,
     missing: false,
     contents: "old",
+    version: undefined as string | undefined,
+    requested: [] as Array<string | undefined>,
   };
   const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
     target: new BearerConnectionTarget({
@@ -59,10 +61,13 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
       Option.some({
         client: {
           [WS_METHODS.projectsEnsureScratch]: () => Effect.succeed({ projectId: PROJECT_ID }),
-          [WS_METHODS.projectsReadFile]: () =>
+          [WS_METHODS.projectsReadFile]: (input: { ifVersion?: string }) =>
             Effect.gen(function* () {
               const byteLength = file.byteLength;
+              readResponse.requested.push(input.ifVersion);
               yield* readResponse.wait;
+              const version = readResponse.version;
+              const unchanged = version !== undefined && input.ifVersion === version;
               return decodeReadFileResult(
                 readResponse.missing
                   ? {
@@ -75,8 +80,10 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
                   : {
                       relativePath: "foo",
                       byteLength,
-                      contents: readResponse.contents,
+                      contents: unchanged ? "" : readResponse.contents,
                       truncated: false,
+                      ...(version ? { contentVersion: version } : {}),
+                      ...(unchanged ? { unchanged: true } : {}),
                     },
               );
             }),
@@ -148,6 +155,39 @@ const makeHarness = Effect.fn("TestProjectCommands.makeHarness")(function* () {
 });
 
 describe("readFile", () => {
+  it.effect("confirms the saved version without treating a newer draft as disk contents", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const target = { environmentId: ENVIRONMENT_ID, cwd: "/repo", relativePath: "foo" };
+      const query = h.commands.readFile({
+        environmentId: ENVIRONMENT_ID,
+        input: { cwd: target.cwd, relativePath: target.relativePath, includeVersion: true },
+      });
+      const overlay = h.commands.optimisticFile(target);
+      h.registry.mount(overlay);
+      h.readResponse.version = "base";
+      h.registry.mount(query);
+      const read = () => AtomRegistry.getResult(h.registry, query, { suspendOnWaiting: true });
+      const original = yield* read();
+      const saved = { ...original, contents: "saved", contentVersion: "written" };
+      h.readResponse.version = "written";
+      h.readResponse.contents = "saved";
+      h.registry.set(overlay, { data: saved, saved: true, confirmingQuery: query });
+      h.registry.refresh(query);
+      expect(yield* read()).toEqual(saved);
+      expect(h.registry.get(overlay)).toBeNull();
+      h.registry.set(overlay, { data: { ...saved, contents: "draft" }, saved: false });
+      h.registry.refresh(query);
+      expect(yield* read()).toEqual(saved);
+      h.readResponse.version = "external";
+      h.readResponse.contents = "other";
+      h.registry.refresh(query);
+      expect((yield* read()).contents).toBe("other");
+      expect(h.registry.get(overlay)?.data.contents).toBe("draft");
+      expect(h.readResponse.requested).toEqual([undefined, "written", "written", "written"]);
+    }),
+  );
+
   it.effect("reads the file afresh when it is reopened after another client changed it", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness();

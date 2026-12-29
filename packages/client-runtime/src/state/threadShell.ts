@@ -1077,6 +1077,17 @@ export function createEnvironmentThreadShellAtoms(input: {
     sameQuietThreadShell,
   ).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
 
+  // Search ranks by opens, including picks from another device. A thread without
+  // a user message also displays its latest update as the fallback timestamp.
+  const searchThreadShellsAtom = quietRows(
+    visibleThreadShellsAtom,
+    shellKey,
+    (held, live) =>
+      (live.latestUserMessageAt != null || held.updatedAt === live.updatedAt) &&
+      sameData(held.opens, live.opens) &&
+      sameQuietThreadShell(held, live),
+  ).pipe(Atom.withLabel("environment-search-thread-shell-list"));
+
   let previousDelegatedUnderParent: ReadonlySet<string> = new Set();
   const delegatedUnderParentAtom = Atom.make((get) => {
     const environmentIds = new Set(enabledEnvironmentIds(get(input.catalogValueAtom)));
@@ -1215,6 +1226,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     hiddenThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
+    searchThreadShellsAtom,
     liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,

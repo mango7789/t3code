@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import type { TimelineEntry } from "../../session-logic";
 import type { ThreadFindMatch } from "./threadFind";
 import { useThreadFindHighlights } from "./threadFindHighlights";
+import type { TimelineViewport } from "./timelineViewport";
 
 const FIND_MATCH_VIEW_MARGIN = 96;
 const FIND_SCROLL_VIEWPORT_SELECTOR =
@@ -27,7 +28,8 @@ interface RevealState {
   settledMatch: string | null;
   activeRange: Range | null;
   pagingPosition: { key: string; entries: FindEntries; top: number } | null;
-  revealedMatch: string | null;
+  /** A null index means the reader took over scrolling after this navigation. */
+  revealedMatch: { key: string; rowIndex: number | null } | null;
   positionedEntries: FindEntries | null;
 }
 
@@ -55,17 +57,30 @@ function revealThreadFindMatch(
     contentInsetEndAdjustment,
     container,
   } = inputs;
-  state.activeRange = range;
   if (!matchKey) {
+    // Escape can close find while older work is still arriving. Hand the
+    // selected row to the list unless the reader already moved elsewhere.
+    const node = state.activeRange?.startContainer;
+    if (state.revealedMatch?.rowIndex != null && node && container?.contains(node)) {
+      const key =
+        node.parentElement?.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
+      if (key) listRef.current?.anchorVisibleContent({ key });
+    }
+    state.activeRange = null;
     state.positioning = null;
+    state.positionedEntries = null;
     state.settledMatch = null;
     state.revealedMatch = null;
     state.pagingPosition = null;
     return;
   }
+  state.activeRange = range;
   const list = listRef.current;
+  const released = () =>
+    state.revealedMatch?.key === matchKey && state.revealedMatch.rowIndex === null;
+  if (released()) return;
   const stillCurrent = () =>
-    list !== null && listRef.current === list && readInputs().matchKey === matchKey;
+    list !== null && listRef.current === list && readInputs().matchKey === matchKey && !released();
   const revealAgain = () => revealThreadFindMatch(state.activeRange, readInputs(), context);
   const pagingPosition = state.pagingPosition;
   if (pagingPosition && pagingPosition.key !== matchKey) state.pagingPosition = null;
@@ -95,8 +110,13 @@ function revealThreadFindMatch(
     );
   }
   if (historyError) state.pagingPosition = null;
-  if (state.revealedMatch === matchKey) return;
   if (!listReady || rowIndex < 0) return;
+  if (state.revealedMatch?.key === matchKey && state.revealedMatch.rowIndex === rowIndex) return;
+  // A prepend can land after the row becomes visible but before scrollToIndex
+  // resolves. Its old DOM bounds cannot confirm the target at the new index.
+  const shifted =
+    state.revealedMatch?.key === matchKey ||
+    (state.positioning?.key === matchKey && state.positioning.rowIndex !== rowIndex);
   const materialize = () => {
     const previous = state.positioning;
     if (
@@ -122,7 +142,14 @@ function revealThreadFindMatch(
         revealAgain();
       });
   };
-  if (!range) {
+  if (shifted) {
+    // Expanding deferred work can prepend several pages after the jump's
+    // history request has finished. The old DOM range still has its old bounds.
+    state.revealedMatch = null;
+    state.settledMatch = null;
+    state.positionedEntries = null;
+  }
+  if (shifted || !range?.startContainer.isConnected) {
     if (container) materialize();
     return;
   }
@@ -177,7 +204,7 @@ function revealThreadFindMatch(
   const scroll = list?.getState?.().scroll;
   state.positionedEntries = entries;
 
-  state.revealedMatch = matchKey;
+  state.revealedMatch = { key: matchKey, rowIndex };
   if (historyLoading) state.pagingPosition = { key: matchKey, entries, top: rect.top - delta };
   if (Math.abs(delta) >= 1 && typeof scroll === "number") {
     list?.scrollToOffset({ offset: scroll + delta, animated: false });
@@ -196,6 +223,7 @@ function revealThreadFindMatch(
 
 export function useThreadFindNavigation({
   container,
+  viewport,
   query,
   match,
   navigationId,
@@ -207,6 +235,7 @@ export function useThreadFindNavigation({
   historyControls,
 }: {
   container: HTMLElement | null;
+  viewport: TimelineViewport | null;
   query: string;
   match: ThreadFindMatch | null;
   navigationId: number;
@@ -253,6 +282,15 @@ export function useThreadFindNavigation({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches a scroll listener to the timeline container to track the active match position
   useEffect(() => {
     if (!container) return;
+    const stopNavigation = viewport?.subscribe(() => {
+      // The opening restore announces its own navigation before find can take over.
+      const { matchKey, listReady } = readInputs();
+      if (!matchKey || !listReady) return;
+      const state = stateRef.current;
+      state.revealedMatch = { key: matchKey, rowIndex: null };
+      state.positioning = null;
+      state.pagingPosition = null;
+    });
     const onScroll = () => {
       const state = stateRef.current;
       const position = state.pagingPosition;
@@ -269,8 +307,11 @@ export function useThreadFindNavigation({
       else position.top = rect.top;
     };
     container.addEventListener("scroll", onScroll, { passive: true });
-    return () => container.removeEventListener("scroll", onScroll);
-  }, [container]);
+    return () => {
+      stopNavigation?.();
+      container.removeEventListener("scroll", onScroll);
+    };
+  }, [container, viewport]);
   const requestedPagesRef = useRef<{ key: string | null; pages: Set<string> }>({
     key: null,
     pages: new Set(),

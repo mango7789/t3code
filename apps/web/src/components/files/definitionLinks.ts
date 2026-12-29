@@ -1,5 +1,6 @@
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isMacPlatform } from "~/lib/utils";
+import { sourceSelectionEndpoint } from "./sourceSelection";
 
 export type DefinitionPosition = { line: number; character: number };
 
@@ -40,14 +41,13 @@ function symbolAt(event: MouseEvent) {
 function nativeCaret(element: HTMLElement) {
   const root = element.querySelector("diffs-container")?.shadowRoot;
   const selection = element.ownerDocument.getSelection();
-  if (!root || !selection?.getComposedRanges) return;
-  const point = selection.getComposedRanges({ shadowRoots: [root] })[0];
-  if (!point || !root.contains(point.startContainer)) return;
-  const row = point.startContainer.parentElement?.closest("[data-line]");
-  if (!row) return;
+  if (!root || !selection) return;
+  const point = sourceSelectionEndpoint(selection, root);
+  if (!point || !root.contains(point.node) || !point.row.hasAttribute("data-line")) return;
+  const { row, node, offset } = point;
   const prefix = element.ownerDocument.createRange();
   prefix.setStart(row, 0);
-  prefix.setEnd(point.startContainer, point.startOffset);
+  prefix.setEnd(node, offset);
   return { line: Number(row.getAttribute("data-line")) - 1, character: prefix.toString().length };
 }
 

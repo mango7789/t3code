@@ -1,10 +1,11 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  deriveThreadQueueWorkflowState,
+  type QueuedThreadRun,
   queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -41,11 +42,19 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  memo,
+  useId,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
-import { threadEnvironment } from "../../state/threads";
-import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
+import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatImageAttachment, type ChatMessage } from "../../types";
@@ -80,11 +89,8 @@ export interface QueuedRunsControlHandle {
   editLatest: (repeat: boolean) => boolean;
 }
 
-type ThreadQueueProjection = Parameters<typeof deriveThreadQueueWorkflowState>[0];
-
-function queuedImageResources(projection: ThreadQueueProjection | undefined) {
-  if (!projection) return [];
-  return deriveThreadQueueWorkflowState(projection).queuedRuns.flatMap(({ attachments }) =>
+function queuedImageResources(queued: ReadonlyArray<QueuedThreadRun>) {
+  return queued.flatMap(({ attachments }) =>
     attachments.flatMap((attachment) =>
       isImageAttachment(attachment)
         ? [{ _tag: "attachment" as const, attachmentId: attachment.id }]
@@ -93,7 +99,12 @@ function queuedImageResources(projection: ThreadQueueProjection | undefined) {
   );
 }
 
-export function QueuedRunsControl({
+function canEditQueuedMessage({ message }: QueuedThreadRun) {
+  // The run can arrive before the text and its guest attribution.
+  return message !== undefined && message.context?.guest === undefined;
+}
+
+export const QueuedRunsControl = memo(function QueuedRunsControl({
   ref,
   ...props
 }: {
@@ -103,9 +114,7 @@ export function QueuedRunsControl({
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly optimisticMessages: ReadonlyArray<
-    Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
-  >;
+  readonly pendingMessages: ReadonlyArray<Pick<ChatMessage, "id" | "text" | "attachments">>;
   readonly editingRunId: RunId | null;
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
@@ -122,9 +131,9 @@ export function QueuedRunsControl({
   const steerShortcutKeyParts = props.steerShortcut
     ? formatShortcutKeyParts(props.steerShortcut)
     : null;
-  const projection = useQuietThreadProjection(
-    scopeThreadRef(props.environmentId, props.threadId),
-  )?.projection;
+  const workflow = useAtomValue(
+    environmentThreadDetails.queueWorkflowAtom(scopeThreadRef(props.environmentId, props.threadId)),
+  );
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
@@ -133,15 +142,12 @@ export function QueuedRunsControl({
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
   const steerInFlightRef = useRef(false);
-  // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
-  const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
-  const queuedImageAttachmentResources = queuedImageResources(projection);
+  const queued = workflow?.queuedRuns ?? [];
+  const queuedImageAttachmentResources = queuedImageResources(queued);
   const queuedImageAttachmentUrls = useAssetUrls(
     props.environmentId,
     queuedImageAttachmentResources,
   );
-  const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
-  const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   const canSendRun = (startsOwnTurn: boolean, stopBlocksPromotion = false) =>
     !props.workspaceMissing &&
@@ -155,33 +161,31 @@ export function QueuedRunsControl({
       return url && resource ? [[resource.attachmentId, url] as const] : [];
     }),
   );
-  const optimisticQueued = props.optimisticMessages.filter(
-    (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
-  );
   const items = [
-    ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
-      key: run.id,
-      message,
-      runId: run.id,
-      messageId: run.userMessageId,
-      startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
-      stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
+    ...queued.map((entry, serverIndex) => ({
+      key: entry.run.id,
+      message: entry.message,
+      runId: entry.run.id,
+      messageId: entry.messageId,
+      startsOwnTurn: entry.startsOwnTurn,
+      stopBlocksPromotion: entry.stopBlocksPromotion,
       serverIndex,
-      text,
-      // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
-      editable: context?.guest === undefined,
-      attachments,
-      thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
-        const previewUrl = queuedImageUrlById.get(attachment.id);
-        return {
-          ...attachment,
-          type: "image",
-          ...(previewUrl ? { previewUrl } : {}),
-        };
-      }),
+      text: entry.message ? entry.text : messages(msg("Queued message")),
+      editable: canEditQueuedMessage(entry),
+      attachments: entry.attachments,
+      thumbnails: entry.attachments
+        .filter(isImageAttachment)
+        .map<ChatImageAttachment>((attachment) => {
+          const previewUrl = queuedImageUrlById.get(attachment.id);
+          return {
+            ...attachment,
+            type: "image",
+            ...(previewUrl ? { previewUrl } : {}),
+          };
+        }),
       pending: false,
     })),
-    ...optimisticQueued.map((message) => ({
+    ...props.pendingMessages.map((message) => ({
       key: message.id,
       message: undefined,
       runId: null,
@@ -233,7 +237,7 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next) return optimisticQueued.length > 0;
+      if (!next) return props.pendingMessages.length > 0;
       // Keep the chord whenever a queued head exists, even if blocked or being edited,
       // so it cannot fall through to submit the composer draft or insert a line break.
       if (
@@ -250,7 +254,7 @@ export function QueuedRunsControl({
       const latest = queued.at(-1);
       if (
         !latest ||
-        latest.context?.guest !== undefined ||
+        !canEditQueuedMessage(latest) ||
         props.editingRunId !== null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
@@ -555,9 +559,9 @@ export function QueuedRunsControl({
       ) : null}
     </section>
   );
-}
+});
 
-type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
+type QueuedRunMessage = NonNullable<QueuedThreadRun["message"]>;
 
 function QueuedMessageText({ text }: { readonly text: string }) {
   const parts: ReactNode[] = [];

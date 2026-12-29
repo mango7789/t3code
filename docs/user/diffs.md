@@ -21,7 +21,9 @@ In [multi-repo projects](./multi-repo-projects.md), use the repository picker be
 
 Open files from agent file links, the file picker, or the Diff pane to read or edit them beside the conversation (editing over a remote connection requires `filesystem:write`).
 
-- Hold `Cmd` on Mac or `Ctrl` elsewhere and click a symbol to open its definition in the workspace. This uses the language tools on the machine running the project. When only declaration search is available, a name with multiple matches stays put.
+- Place the cursor on a symbol and press `F12` to open its definition. You can also `Cmd`-click on Mac or `Ctrl`-click elsewhere. T3 uses the language tools on the machine running the project. When only declaration search is available, a name with multiple matches stays put.
+- To return after a jump, press `Ctrl+-` on Mac or `Alt+Left` on Windows and Linux. To go forward, press `Ctrl+Shift+-` on Mac or `Alt+Right` on Windows and Linux.
+- Press `Option+Z` on Mac or `Alt+Z` elsewhere to toggle word wrap for the current source file.
 - Closing a file returns to the Diff, folder, or file tab that opened it if that tab is still open. Single-clicking another file can reuse a preview tab. Double-click to keep the file open.
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.

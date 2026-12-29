@@ -32,10 +32,11 @@ import {
 } from "lucide-react";
 import { useMessages, msg, T, useGT } from "gt-react";
 import { memo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { textDirection } from "~/textDirection";
 import { cn } from "~/lib/utils";
-import { useQuietThreadProjection } from "~/state/entities";
+import { useQuietThreadProjectionSelector } from "~/state/entities";
 import { filesystemEnvironment, useFilesystemReadAccess } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -250,7 +251,16 @@ function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     environmentId: props.environmentId,
     threadId: props.threadId,
   };
-  const structure = useQuietThreadProjection(props.isServerThread ? threadRef : null);
+  const history = useQuietThreadProjectionSelector(
+    props.isServerThread ? threadRef : null,
+    useShallow(
+      (detail) =>
+        detail && {
+          checkpoints: detail.checkpoints,
+          checkpointScopes: detail.checkpointScopes,
+        },
+    ),
+  );
   const pinned = useThreadRepositoryPins(threadRef);
   const pin = useThreadRepositoryPinsStore((state) => state.pin);
   const unpin = useThreadRepositoryPinsStore((state) => state.unpin);
@@ -270,7 +280,7 @@ function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
 
   const { taskFolder } = props;
   const sections = threadRepositorySections({
-    changed: structure === null ? [] : threadChangedRepositories(structure.projection),
+    changed: history === null ? [] : threadChangedRepositories(history),
     pinned,
     threadCwd: props.threadCwd,
     showAll,

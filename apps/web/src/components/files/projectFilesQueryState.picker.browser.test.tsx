@@ -41,7 +41,7 @@ vi.mock(import("../../state/projects"), async (original) => {
   };
 });
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../../rightPanelStore";
 import { ProjectFilePicker } from "./ProjectFilePicker";
 
@@ -159,9 +159,14 @@ describe("useProjectFilePickerQuery", () => {
     registry.set(narrowedSingle, fileResults("src/delta.ts", "src/denmark.ts"));
     await expect.element(screen.getByRole("option", { name: /denmark\.ts/ })).toBeVisible();
     await userEvent.keyboard("{ArrowDown}");
-    await userEvent.fill(search, "delta-next:19:3");
-    await vi.waitFor(() => expect(searches.requested).toContain("delta-next"));
-    await userEvent.keyboard("{Enter}");
+    {
+      // Confirming a query should start its lookup without waiting for the typing timer.
+      using _typing = fakeTimers();
+      await userEvent.fill(search, "delta-next:19:3");
+      expect(searches.requested).not.toContain("delta-next");
+      await userEvent.keyboard("{Enter}");
+      expect(searches.requested).toContain("delta-next");
+    }
     expect(openFile).not.toHaveBeenCalled();
     registry.set(reordered, fileResults("src/delta-next.ts", "src/delta.ts"));
     await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(1));

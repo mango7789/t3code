@@ -18,10 +18,52 @@ const recentListings = new WeakMap<
   { at: number; generation: number; entries: readonly ProjectEntry[] }
 >();
 
+function recentListing(atom: object, generation: number) {
+  const cached = recentListings.get(atom);
+  return cached && generation === cached.generation && Date.now() - cached.at < 30_000
+    ? cached.entries
+    : undefined;
+}
+
+// Restore reachable, previously expanded folders in one tree update. As with a
+// refresh, validate the selected file's ancestors and visible rows on demand.
+function initialListings(
+  environmentId: EnvironmentId,
+  cwd: string,
+  generation: number,
+  expanded: ReadonlySet<string> | undefined,
+) {
+  const listings = new Map<string, readonly ProjectEntry[]>();
+  const visit = (directoryPath: string) => {
+    const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
+    const entries = recentListing(atom, generation);
+    if (!entries) return;
+    listings.set(directoryPath, entries);
+    if (!expanded?.size) return;
+    for (const entry of entries) {
+      if (entry.kind === "directory" && expanded.has(entry.path + "/")) visit(entry.path);
+    }
+  };
+  visit("");
+  return listings;
+}
+
 function directChildren(entries: readonly ProjectEntry[], directoryPath: string) {
   return entries.filter(
     (entry) => entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/"))) === directoryPath,
   );
+}
+
+function flattenDirectories(directories: ReadonlyMap<string, readonly ProjectEntry[]>) {
+  const entries: ProjectEntry[] = [];
+  const visit = (path: string) => {
+    for (const entry of directories.get(path) ?? []) {
+      entries.push(entry);
+      if (entry.kind === "directory") visit(entry.path);
+    }
+  };
+  visit("");
+  return entries;
 }
 
 function firstReachableError(
@@ -39,14 +81,20 @@ function firstReachableError(
   return null;
 }
 
-export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
+export function useDirectoryEntries(
+  environmentId: EnvironmentId,
+  cwd: string,
+  expanded?: ReadonlySet<string>,
+) {
   const m = useMessages();
   const sessionGeneration = environmentCatalog.sessionGenerationAtom(environmentId);
-  const [directories, setDirectories] = useState(new Map<string, readonly ProjectEntry[]>());
+  const [directories, setDirectories] = useState(() =>
+    initialListings(environmentId, cwd, appAtomRegistry.get(sessionGeneration), expanded),
+  );
   const [errors, setErrors] = useState(new Map<string, string>());
-  const [pending, setPending] = useState(1);
+  const [isPending, setIsPending] = useState(true);
   const [loadingDirectories, setLoadingDirectories] = useState<ReadonlySet<string>>(
-    () => new Set([""]),
+    () => new Set(),
   );
   // Source of truth for `directories`, so a listing can purge folders it no longer holds.
   const listings = useRef(directories);
@@ -54,9 +102,9 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
   const detachedRequests = useRef(new Map<string, Promise<void>>());
   const followUpRefreshes = useRef(new Map<string, Promise<void>>());
   const loaded = useRef(new Set<string>());
-  const requested = useRef(new Set<string>());
-  // Listed folders a refresh has not read again yet. `revalidate` reads one once it is on screen.
-  const stale = useRef(new Set<string>());
+  const requested = useRef(new Set(directories.keys()));
+  // A restored listing, like a refreshed one, is stale until it appears on screen.
+  const stale = useRef(new Set(directories.keys()));
   const active = useRef(true);
   const running = useRef(0);
   const waiting = useRef<Array<() => void>>([]);
@@ -68,16 +116,15 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     const atom = projectEnvironment.listEntries({ environmentId, input: { cwd, directoryPath } });
     const detached = detachedRequests.current.get(directoryPath);
     const generation = appAtomRegistry.get(sessionGeneration);
-    const cached = recentListings.get(atom);
-    if (
-      !refresh &&
-      !detached &&
-      cached &&
-      generation === cached.generation &&
-      Date.now() - cached.at < 30_000
-    ) {
-      listings.current = new Map(listings.current).set(directoryPath, cached.entries);
+    const restored = refresh || detached ? undefined : recentListing(atom, generation);
+    // Revalidate restored rows in the background. Only a cold folder needs a spinner.
+    const showLoading = directoryPath !== "" && !refresh && !restored;
+    if (requests.current.size === 0) setIsPending(true);
+    if (restored && restored !== listings.current.get(directoryPath)) {
+      listings.current = new Map(listings.current).set(directoryPath, restored);
       setDirectories(listings.current);
+    } else if (showLoading) {
+      setLoadingDirectories((previous) => new Set(previous).add(directoryPath));
     }
     const request = (async () => {
       // A shared query still waiting would join the removed folder's read.
@@ -183,8 +230,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
         const current = requests.current.get(directoryPath) === request;
         if (current) requests.current.delete(directoryPath);
         if (!active.current) return;
-        setPending((count) => count - 1);
-        if (!refresh && current)
+        if (current && requests.current.size === 0) setIsPending(false);
+        if (showLoading && current)
           setLoadingDirectories((previous) => {
             const next = new Set(previous);
             next.delete(directoryPath);
@@ -212,8 +259,6 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       return followUp;
     }
     if (!refresh && loaded.current.has(directoryPath)) return Promise.resolve();
-    setPending((count) => count + 1);
-    if (!refresh) setLoadingDirectories((previous) => new Set(previous).add(directoryPath));
     return startRequest(directoryPath, refresh);
   };
 
@@ -234,14 +279,12 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
     for (const path of errors.keys()) void load(path);
   });
 
-  const entries: ProjectEntry[] = [];
-  const visit = (path: string) => {
-    for (const entry of directories.get(path) ?? []) {
-      entries.push(entry);
-      if (entry.kind === "directory") visit(entry.path);
-    }
+  const entries = flattenDirectories(directories);
+  const error = firstReachableError(errors, entries);
+
+  const expand = (directoryPath: string) => {
+    if (!stale.current.has(directoryPath)) void load(directoryPath);
   };
-  visit("");
 
   // Reads the root and every failed folder with its ancestors, so Retry reaches collapsed folders.
   // Every other listed folder waits for `revalidate`, so a refresh costs what is on screen.
@@ -261,18 +304,19 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       end = directoryPath.lastIndexOf("/", end - 1)
     ) {
       const path = directoryPath.slice(0, end);
-      if (stale.current.delete(path)) void load(path, true);
+      if (stale.current.delete(path)) void load(path, loaded.current.has(path));
     }
   };
 
   return {
     entries,
     load,
+    expand,
     refresh,
     revalidate,
-    isPending: pending > 0,
+    isPending,
     loadingDirectories,
     ready: directories.has(""),
-    error: firstReachableError(errors, entries),
+    error,
   };
 }

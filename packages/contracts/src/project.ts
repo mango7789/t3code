@@ -21,6 +21,7 @@ import {
 const PROJECT_SEARCH_ENTRIES_MAX_LIMIT = 200;
 const PROJECT_SEARCH_CONTENTS_MAX_LIMIT = 500;
 export const PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH = 256;
+export const PROJECT_COMPARISON_MAX_BYTES = 10 * 1024 * 1024;
 const PROJECT_FILE_PATH_MAX_LENGTH = 4096;
 
 export const ProjectScriptIcon = Schema.Literals([
@@ -488,7 +489,12 @@ export const ProjectDefinitionInput = Schema.Struct({
 export type ProjectDefinitionInput = typeof ProjectDefinitionInput.Type;
 
 export const ProjectDefinitionResult = Schema.Union([
-  Schema.Struct({ relativePath: Schema.NonEmptyString, line: PositiveInt }),
+  Schema.Struct({
+    relativePath: Schema.NonEmptyString,
+    line: PositiveInt,
+    /** Zero-based UTF-16 offset on the one-based destination line. Older servers omit it. */
+    character: Schema.optional(NonNegativeInt),
+  }),
   Schema.Literals(["unavailable", "notFound"]),
 ]);
 export type ProjectDefinitionResult = typeof ProjectDefinitionResult.Type;
@@ -501,6 +507,12 @@ export const ProjectReadFileInput = Schema.Struct({
   previewMaxBytes: Schema.optional(PositiveInt),
   // Optional files can be absent without failing the read.
   allowMissing: Schema.optional(Schema.Boolean),
+  // Only editors need a version to condition their next save on.
+  includeVersion: Schema.optional(Schema.Boolean),
+  // Only send this with a complete, previously confirmed copy of the file.
+  ifVersion: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(128))),
+  // A user opened the comparison pane and needs both full text inputs.
+  forComparison: Schema.optional(Schema.Literal(true)),
 });
 export type ProjectReadFileInput = typeof ProjectReadFileInput.Type;
 
@@ -513,6 +525,10 @@ export const ProjectReadFileResult = Schema.Struct({
   exists: Schema.optional(Schema.Boolean),
   // True when a link takes a workspace path outside the root, where writes are refused.
   readOnly: Schema.optional(Schema.Boolean),
+  // Omitted by older servers and when the file was not read in full.
+  contentVersion: Schema.optional(Schema.NonEmptyString),
+  // The requested version still matches. Reuse its contents, omitted from this reply.
+  unchanged: Schema.optional(Schema.Literal(true)),
 });
 export type ProjectReadFileResult = typeof ProjectReadFileResult.Type;
 
@@ -521,6 +537,7 @@ export const ProjectFileFailure = Schema.Literals([
   "resolved_path_outside_root",
   "path_not_file",
   "binary_file",
+  "file_changed",
   "operation_failed",
 ]);
 export type ProjectFileFailure = typeof ProjectFileFailure.Type;
@@ -577,11 +594,14 @@ export const ProjectWriteFileInput = Schema.Struct({
   cwd: TrimmedNonEmptyString,
   relativePath: Schema.NonEmptyString.check(Schema.isMaxLength(PROJECT_FILE_PATH_MAX_LENGTH)),
   contents: Schema.String,
+  // A conditional save never creates a missing file.
+  expectedVersion: Schema.optional(Schema.NonEmptyString.check(Schema.isMaxLength(128))),
 });
 export type ProjectWriteFileInput = typeof ProjectWriteFileInput.Type;
 
 export const ProjectWriteFileResult = Schema.Struct({
   relativePath: Schema.NonEmptyString,
+  contentVersion: Schema.optional(Schema.NonEmptyString),
 });
 export type ProjectWriteFileResult = typeof ProjectWriteFileResult.Type;
 

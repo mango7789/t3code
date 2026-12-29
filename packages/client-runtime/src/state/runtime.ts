@@ -98,6 +98,8 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
     input: Input,
     emit: (value: A) => Effect.Effect<void>,
     previous: Option.Option<A>,
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentIdType,
   ) => Effect.Effect<A, E, R>;
   readonly persistence?: QueryPersistence<A>;
   readonly staleTimeMs?: number;
@@ -866,6 +868,8 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                           get.self<AsyncResult.AsyncResult<A, unknown>>(),
                           AsyncResult.value,
                         ),
+                        get.registry,
+                        target.environmentId,
                       )
                       .pipe(pendingOnceSessionReplaced(session.value)),
                   )
@@ -1073,6 +1077,8 @@ export function createEnvironmentRpcQueryAtomFamily<
       input: EnvironmentRpcInput<TTag>,
       emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
       previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentIdType,
     ) => Effect.Effect<
       EnvironmentRpcSuccess<TTag>,
       EnvironmentRpcFailure<TTag> | EnvironmentRpcUnavailableError,
@@ -1105,7 +1111,11 @@ export function createEnvironmentRpcQueryAtomFamily<
       input: EnvironmentRpcInput<TTag>,
       emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
       previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
-    ) => options.execute?.(input, emit, previous) ?? request(options.tag, input),
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentIdType,
+    ) =>
+      options.execute?.(input, emit, previous, registry, environmentId) ??
+      request(options.tag, input),
   });
 }
 

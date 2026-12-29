@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
 import {
   type CheckpointDiffTarget,
@@ -37,7 +37,7 @@ import type {
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 
 import type { MessageResolver } from "../i18n/messages";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -63,12 +63,12 @@ const EMPTY_PROJECT_ENTRIES: ReadonlyArray<ProjectEntry> = [];
 const EMPTY_CONTENT_MATCHES: ReadonlyArray<ProjectContentMatch> = [];
 const INITIAL_BRANCH_CURSORS = [undefined] as const;
 const EMPTY_THREAD_SEARCH_MATCHES: ReadonlyArray<EnvironmentThreadSearchMatch> = Object.freeze([]);
-const EMPTY_THREAD_SEARCH_ATOM = Atom.make<ThreadSearchResultsState>({
+const PENDING_THREAD_SEARCH: ThreadSearchResultsState = {
   matches: EMPTY_THREAD_SEARCH_MATCHES,
-  isLoading: false,
+  isLoading: true,
   failed: false,
   rows: [],
-}).pipe(Atom.withLabel("web:thread-search:empty"));
+};
 
 const olderSettledBeforeAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => get(olderSettledThreads.olderSettledAtom(environmentId))?.before ?? null).pipe(
@@ -92,20 +92,62 @@ const threadSearch = createThreadSearchResultsAtomFamily({
   labelPrefix: "web:thread-search",
 });
 
-export function useDebouncedValue<A>(value: A, delayMs: number): A {
-  const [debounced, setDebounced] = useState(value);
+// A render-time read can start a zero-TTL search, lose its last reader before commit and
+// immediately resend it. Subscribe before reading and only expose the current search's reply.
+function useSubscribedSearch<A>(atom: Atom.Atom<A> | null) {
+  const registry = useContext(RegistryContext);
+  const [reply, setReply] = useState<{
+    atom: Atom.Atom<A>;
+    registry: typeof registry;
+    value: A;
+  } | null>(null);
+  const current = reply?.atom === atom && reply.registry === registry;
+  if (reply && !current) setReply(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the external search subscription for the lifetime of this committed input.
+  useEffect(() => {
+    if (!atom) return;
+    return registry.subscribe(atom, (value) => setReply({ atom, registry, value }), {
+      immediate: true,
+    });
+  }, [atom, registry]);
+  return {
+    value: current ? reply.value : null,
+    refresh: () => {
+      if (atom) registry.refresh(atom);
+    },
+  };
+}
+
+export function useThreadFindQuery<A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>> | null) {
+  const { value, refresh } = useSubscribedSearch(atom);
+  return {
+    data: value === null ? null : AsyncResult.getOrElse(value, () => null),
+    error: value?._tag === "Failure",
+    isPending: atom !== null && (value === null || value.waiting),
+    refresh,
+  };
+}
+
+export function useDebouncedState<A>(value: A, delayMs: number) {
+  const state = useState(value);
+  const [debounced, setDebounced] = state;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- debounce timer that publishes the value after delayMs
   useEffect(() => {
+    if (Object.is(debounced, value)) return;
     const timer = window.setTimeout(() => {
       setDebounced(value);
     }, delayMs);
     return () => {
       window.clearTimeout(timer);
     };
-  }, [delayMs, value]);
+  }, [debounced, delayMs, value]);
 
-  return debounced;
+  return state;
+}
+
+export function useDebouncedValue<A>(value: A, delayMs: number): A {
+  return useDebouncedState(value, delayMs)[0];
 }
 
 /**
@@ -121,6 +163,9 @@ export function useThreadSearch(
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly query: string;
   readonly isPending: boolean;
+  /** Previous message hits may still be visible until the first current results arrive. */
+  readonly waitingForMatches: boolean;
+  readonly flush: () => void;
   /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
   readonly isSettled: boolean;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
@@ -134,7 +179,7 @@ export function useThreadSearch(
       : environmentIds.filter(
           (environmentId) => (scope.projectIdsByEnvironment?.[environmentId]?.length ?? 0) > 0,
         );
-  const debouncedQuery = useDebouncedValue(
+  const [debouncedQuery, setDebouncedQuery] = useDebouncedState(
     normalizedQuery,
     scopedEnvironmentIds.length > 1
       ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS
@@ -150,9 +195,9 @@ export function useThreadSearch(
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
   const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
-  const result = useAtomValue(
-    searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
-  );
+  const result =
+    useSubscribedSearch(searchKey === null ? null : threadSearch.results(searchKey)).value ??
+    PENDING_THREAD_SEARCH;
   const failed = settledQuery !== null && !result.isLoading && result.failed;
   // What fast environments returned shows without waiting for a slow one;
   // callers keep shown rows in place with `nextShownOrder`.
@@ -171,11 +216,9 @@ export function useThreadSearch(
   const shownKey = visible.query === "" ? null : searchKeyOf(visible.query);
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   // Rows reach callers' shells only once mounted, so the search stays pending until then.
+  const waitingForRows = result.rows.length > 0 && mountedKey !== searchKey;
   const isPending =
-    canSearch &&
-    (normalizedQuery !== debouncedQuery ||
-      result.isLoading ||
-      (result.rows.length > 0 && mountedKey !== searchKey));
+    canSearch && (normalizedQuery !== debouncedQuery || result.isLoading || waitingForRows);
   const [settledKey, setSettledKey] = useState<string | null>(null);
   if (settledKey !== null && settledKey !== shownKey) {
     setSettledKey(null);
@@ -222,6 +265,8 @@ export function useThreadSearch(
     matches: visible.matches,
     query: visible.query,
     isPending,
+    waitingForMatches: canSearch && (ready === null || waitingForRows),
+    flush: () => setDebouncedQuery(normalizedQuery),
     isSettled,
     failed,
   };
@@ -379,7 +424,10 @@ export function useProjectPathSearch(
     kind: target.kind,
     imageOnly: target.imageOnly,
   };
-  const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
+  const [debouncedTarget, setDebouncedTarget] = useDebouncedState(
+    normalizedTarget,
+    PROJECT_PATH_SEARCH_DEBOUNCE_MS,
+  );
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const searchTarget =
@@ -442,6 +490,7 @@ export function useProjectPathSearch(
       (hasTarget && (fileAccess.isPending || result.isPending)),
     searchedTarget: shownTarget,
     searchedQuery: shownTarget.query ?? "",
+    flush: () => setDebouncedTarget(normalizedTarget),
     truncated: shownData?.truncated ?? false,
     refresh: result.refresh,
   };
@@ -484,7 +533,10 @@ export function useProjectContentSearch(
   const query = target.query;
   const hasQuery = query.trim().length > 0;
   const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
-  const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
+  const [debouncedQuery, setDebouncedQuery] = useDebouncedState(
+    query,
+    PROJECT_CONTENT_SEARCH_DEBOUNCE_MS,
+  );
   const result = useEnvironmentQuery(
     canReadFiles &&
       target.environmentId !== null &&
@@ -560,6 +612,7 @@ export function useProjectContentSearch(
       isCheckingAccess ||
       (canReadFiles && hasQuery && !queryTooLong && (query !== debouncedQuery || result.isPending)),
     hasQuery,
+    flush: () => setDebouncedQuery(query),
     truncated: shownData?.truncated ?? false,
     invalidRegex: target.useRegex && shownData?.regexFallbackError !== undefined,
   };

@@ -1,3 +1,4 @@
+import type { BaseUIEvent } from "@base-ui/react/types";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { createStore, useStore } from "zustand";
@@ -97,12 +98,11 @@ import { previewBridge } from "./preview/previewBridge";
 import {
   useDeferredValue,
   useEffect,
-  useEffectEvent,
   useId,
-  useLayoutEffect,
   useReducer,
   useRef,
   useState,
+  type FocusEvent,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -126,6 +126,7 @@ import {
   copyPromptLink,
   promptLinkRepositoryOf,
 } from "./promptLinks/copyPromptLink";
+import { usePendingSearchPick } from "../hooks/usePendingSearchPick";
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
@@ -158,9 +159,9 @@ import {
   useHiddenThreadKeys,
   useEnvironmentThreadRefs,
   useProjects,
-  useQuietThreadProjection,
+  useThreadSubagentsSource,
   useServerConfigs,
-  useVisibleThreadShells,
+  useSearchThreadShells,
   waitForProject,
 } from "../state/entities";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
@@ -238,7 +239,7 @@ import {
   getCommandPaletteInputPlaceholder,
   getCommandPaletteMode,
   ITEM_ICON_CLASS,
-  RECENT_THREAD_LIMIT,
+  createPaletteItemScorer,
   createCommandPaletteSearchState,
   type CommandPaletteGroup,
   resolveAddProjectEntry,
@@ -312,7 +313,6 @@ import { readPullRequestListPreferences } from "~/components/pullRequest/pullReq
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
-import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
@@ -358,6 +358,29 @@ function isRunningCustomFrontend(): boolean {
   return runningCustomFrontend;
 }
 
+// Base UI traps Tab, covers the workspace and hides it from assistive technology. It can't
+// stop a late editor.focus(). Catch that case without restyling the whole chat with inert.
+function guardPaletteFocus(event: FocusEvent<HTMLDivElement>) {
+  const workspace = event.currentTarget;
+  // A sheet behind the palette can have a pending initial focus in its portal. Only
+  // intercept covered portals in this document, never dialogs above us or pop-outs.
+  if (
+    !useCommandPaletteStore.getState().open ||
+    event.target.ownerDocument !== workspace.ownerDocument ||
+    (!workspace.contains(event.target) && !event.target.closest('[aria-hidden="true"]'))
+  )
+    return;
+  const popup = workspace.ownerDocument.querySelector<HTMLElement>("[data-command-palette]");
+  if (!popup) return;
+  const previous = event.relatedTarget;
+  const target =
+    previous instanceof HTMLElement && popup.contains(previous) && !previous.matches(":disabled")
+      ? previous
+      : (popup.querySelector<HTMLInputElement>('input:enabled:not([aria-hidden="true"])') ?? popup);
+  event.stopPropagation();
+  target.focus({ preventScroll: true });
+}
+
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
   const state = useCommandPaletteStore();
@@ -370,21 +393,23 @@ export function CommandPalette({ children }: { children: ReactNode }) {
     <ComposerHandleContext value={composerHandleRef}>
       <ThreadContextDragGhost />
       {/* Workspace sheets sit behind the palette. Nesting them in its dialog gives them Escape. */}
-      <div className="contents" inert={state.open}>
+      <div className="contents" onFocusCapture={state.open ? guardPaletteFocus : undefined}>
         {children}
       </div>
       <CommandDialog
         open={state.open}
         onOpenChange={(open, eventDetails) => {
-          // Held Escape emits repeat keydowns; only a fresh press should step back or close.
-          if (!open && eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
-            eventDetails.cancel();
-            return;
-          }
-          if (!open && eventDetails.reason === "escape-key" && state.mode !== "command") {
-            eventDetails.cancel();
-            dispatchCommandPalette({ _tag: "BackToCommand" });
-            return;
+          if (!open && eventDetails.reason === "escape-key") {
+            // A held key isn't a new Back.
+            if (eventDetails.event.repeat) {
+              eventDetails.cancel();
+              return;
+            }
+            if (state.mode !== "command") {
+              eventDetails.cancel();
+              dispatchCommandPalette({ _tag: "BackToCommand" });
+              return;
+            }
           }
           setOpen(open);
         }}
@@ -454,8 +479,7 @@ function CommandPaletteDialog(props: {
         const composer = composerHandleRef?.current;
         // Behind the Settings modal the composer is inert and cannot take focus.
         if (!composer || document.querySelector("[data-app-modal]")) return returnFocus;
-        // The popup unmounts before React removes inert from the workspace. Let that commit
-        // finish, respecting any command that moved focus or navigated in the meantime.
+        // Let the popup finish unmounting. A command may have moved focus or navigated.
         queueMicrotask(() => {
           if (
             composerHandleRef.current === composer &&
@@ -466,9 +490,6 @@ function CommandPaletteDialog(props: {
             composer.focus();
         });
         return false;
-      }}
-      onBackdropPointerDown={() => {
-        props.setOpen(false);
       }}
     >
       <CommandPalettePopupMountMarker />
@@ -554,7 +575,7 @@ function OpenCommandPaletteDialog(props: {
   const viewGeneration = useRef(0);
   const setQuery = (query: string) => dispatchSearch({ type: "query", query });
   const deferredQuery = useDeferredValue(query);
-  const pendingEnter = useRef<HTMLInputElement | null>(null);
+  const [scoreItem] = useState(createPaletteItemScorer);
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlight] = useState(() => createStore<string | null>(() => null));
   const setHighlightedItemValue = highlight.setState;
@@ -681,15 +702,13 @@ function OpenCommandPaletteDialog(props: {
         messages,
       )
     : null;
-  // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
-  const threads = filterSearchableThreads(useVisibleThreadShells());
+  const threads = useSearchThreadShells();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const activeThreadRefForSubagents = activeThread
     ? scopeThreadRef(activeThread.environmentId, activeThread.id)
     : null;
-  const activeThreadProjection =
-    useQuietThreadProjection(activeThreadRefForSubagents)?.projection ?? null;
+  const subagentsSource = useThreadSubagentsSource(activeThreadRefForSubagents);
   const activeDescendantSubagentShells = useDescendantSubagentShells(activeThreadRefForSubagents);
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
@@ -1093,7 +1112,7 @@ function OpenCommandPaletteDialog(props: {
         )
       : null;
     const now = new Date().toISOString();
-    const openableThreads = threads.filter(
+    const openableThreads = filterSearchableThreads(threads).filter(
       (thread) => thread.settledOverride !== "settled" && !effectiveSnoozed(thread, { now }),
     );
     const latestThread = groupedProjectKeys
@@ -1211,9 +1230,12 @@ function OpenCommandPaletteDialog(props: {
 
   const {
     threadItems: allThreadItems,
+    recentThreadItems,
     threadMessageItems,
     now: searchNow,
     isSearchPending: isThreadSearchPending,
+    waitingForMatches,
+    flushSearch,
     isSearchFailed: isThreadSearchFailed,
   } = useCommandPaletteThreadItems({
     activeThread: activeThread ?? null,
@@ -1221,20 +1243,6 @@ function OpenCommandPaletteDialog(props: {
     hasInteractedWithResults:
       threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery,
   });
-  // Recent means used recently: written in or opened, whichever is later. The
-  // open thread would always lead that list, so it is left out.
-  const activeThreadValue = activeThread
-    ? `thread:${activeThread.environmentId}:${activeThread.id}`
-    : null;
-  const recentThreadItems = allThreadItems
-    .filter((item) => item.value !== activeThreadValue)
-    .toSorted(
-      (left, right) =>
-        (right.threadSearch ? threadRecentUse(right.threadSearch) : 0) -
-        (left.threadSearch ? threadRecentUse(left.threadSearch) : 0),
-    )
-    .slice(0, RECENT_THREAD_LIMIT);
-
   const pushPaletteView = useStableCallback((view: CommandPaletteView): void => {
     viewGeneration.current += 1;
     browseNavigation.invalidate();
@@ -1260,7 +1268,7 @@ function OpenCommandPaletteDialog(props: {
   });
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
-    pendingEnter.current = null;
+    pendingPick.cancel();
     if (props.openIntent?.kind === "quick-access" && !currentView && !nextQuery.startsWith(">")) {
       dispatchCommandPalette({
         _tag: "SwitchQuickAccess",
@@ -1865,7 +1873,7 @@ function OpenCommandPaletteDialog(props: {
       (activeThread.runningSubagentCount ?? 0) > 0 ||
       hasAnyThreadSubagents({
         currentThreadId: activeThread.id,
-        projection: activeThreadProjection,
+        projection: subagentsSource,
         shells: activeDescendantSubagentShells,
       });
     actionItems.push({
@@ -2300,6 +2308,7 @@ function OpenCommandPaletteDialog(props: {
             )
           : allThreadItems,
       threadMessageItems: isLinkedThreadSearch ? [] : threadMessageItems,
+      scoreItem,
       now: searchNow,
     },
     messages,
@@ -2469,7 +2478,9 @@ function OpenCommandPaletteDialog(props: {
         return;
       }
       const latestThread = getLatestThreadForProject(
-        threads.filter((thread) => thread.environmentId === existing.environmentId),
+        filterSearchableThreads(threads).filter(
+          (thread) => thread.environmentId === existing.environmentId,
+        ),
         existing.id,
         clientSettings.sidebarThreadSortOrder,
       );
@@ -3106,20 +3117,22 @@ function OpenCommandPaletteDialog(props: {
   const filtering = displayedGroups === filteredGroups && deferredQuery !== query;
   const firstItemValue = autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined;
 
-  const submitFilteredResult = useEffectEvent(() => {
-    if (!useCommandPaletteStore.getState().open || displayedGroups !== filteredGroups) return;
-    const item = findHighlightedCommandPaletteItem(displayedGroups, firstItemValue ?? null);
-    if (item) executeItem(item);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An Enter that beat the deferred filter belongs to the new results, never to the old first row.
-  useLayoutEffect(() => {
-    const input = pendingEnter.current;
-    if (!input) return;
-    pendingEnter.current = null;
-    if (input.value === deferredQuery && input.ownerDocument.activeElement === input) {
-      submitFilteredResult();
-    }
-  }, [deferredQuery]);
+  const waitingForMessages =
+    displayedGroups === filteredGroups && !isLinkedThreadSearch && waitingForMatches;
+  const pendingPick = usePendingSearchPick(
+    query,
+    filtering ? "filtering" : waitingForMessages,
+    (key) => {
+      if (!useCommandPaletteStore.getState().open || displayedGroups !== filteredGroups) return;
+      const item = findHighlightedCommandPaletteItem(
+        displayedGroups,
+        key ?? firstItemValue ?? null,
+      );
+      if (waitingForMessages && (!item || item.threadContentMatch)) return "wait";
+      if (item) executeItem(item);
+    },
+    flushSearch,
+  );
 
   const inputPlaceholder =
     workspaceFolder !== null
@@ -3231,14 +3244,8 @@ function OpenCommandPaletteDialog(props: {
     return useMetaForMod ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
-    pendingEnter.current = null;
+  function handleKeyDown(event: BaseUIEvent<KeyboardEvent<HTMLInputElement>>): void {
     const highlightedItemValue = highlight.getState();
-    if (event.key === "Enter" && (event.nativeEvent.isComposing || event.keyCode === 229)) {
-      // Confirming an IME candidate must not submit a path or select a row.
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
-      return;
-    }
 
     const command = resolveShortcutCommand(event, keybindings, {
       platform: navigator.platform,
@@ -3264,11 +3271,7 @@ function OpenCommandPaletteDialog(props: {
     // Global new-thread handlers ignore shortcuts while the palette is open.
     const isJump = threadJumpIndexFromCommand(command ?? "") !== null;
     const isNewThread =
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229 &&
-      (command === "chat.new" ||
-        command === "chat.newLocal" ||
-        command === "chat.newWithoutProject");
+      command === "chat.new" || command === "chat.newLocal" || command === "chat.newWithoutProject";
     const matchingItem =
       isJump || isNewThread
         ? displayedGroups
@@ -3276,7 +3279,7 @@ function OpenCommandPaletteDialog(props: {
             .find((item) => item.shortcutCommand === command)
         : undefined;
     if (isJump || matchingItem) {
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      event.preventBaseUIHandler();
       event.preventDefault();
       event.stopPropagation();
       if (matchingItem) {
@@ -3293,7 +3296,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     // ChatView ignores shortcuts while the palette is open, so intercept find here.
-    if (command === "chat.find" && activeThreadKey !== null && !event.nativeEvent.isComposing) {
+    if (command === "chat.find" && activeThreadKey !== null) {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
@@ -3316,13 +3319,10 @@ function OpenCommandPaletteDialog(props: {
     if (
       newProjectFlow !== null &&
       event.key === "Enter" &&
-      (!hasHighlightedNewProjectItem || isPrimaryModifierPressed(event)) &&
-      // Enter that confirms an IME composition is part of typing the name.
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229
+      (!hasHighlightedNewProjectItem || isPrimaryModifierPressed(event))
     ) {
       // Base UI would otherwise also click the highlighted row.
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      event.preventBaseUIHandler();
       event.preventDefault();
       void submitNewProject();
       return;
@@ -3345,29 +3345,21 @@ function OpenCommandPaletteDialog(props: {
 
     if (event.shiftKey && (event.key === "Home" || event.key === "End")) {
       // Base UI's list navigation would cancel these; they extend the text selection.
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+      event.preventBaseUIHandler();
       return;
     }
 
     if (event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
 
-    if (
-      event.key === "Backspace" &&
-      query === "" &&
-      isSubmenu &&
-      !event.repeat &&
-      !event.nativeEvent.isComposing &&
-      event.keyCode !== 229
-    ) {
+    if (event.key === "Backspace" && query === "" && isSubmenu && !event.repeat) {
       event.preventDefault();
       popView();
       return;
     }
 
     if (event.key === "Tab" && isBrowsing && !relativePathNeedsActiveProject) {
-      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
       const claimTab = () => {
-        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventBaseUIHandler();
         event.preventDefault();
       };
       if (highlightedItemValue === "browse:up") {
@@ -3395,13 +3387,8 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    if (
-      event.key === "ArrowDown" &&
-      highlightClearedRef.current &&
-      firstItemValue &&
-      !event.nativeEvent.isComposing
-    ) {
-      (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+    if (event.key === "ArrowDown" && highlightClearedRef.current && firstItemValue) {
+      event.preventBaseUIHandler();
       event.preventDefault();
       highlightClearedRef.current = false;
       setHighlightedItemValue(firstItemValue);
@@ -3417,12 +3404,12 @@ function OpenCommandPaletteDialog(props: {
     }
 
     // Virtualization may unmount the highlighted row; handle Enter directly instead of Base UI's click.
-    if (event.key === "Enter" && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-      if (filtering) {
-        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+    if (event.key === "Enter") {
+      if (filtering || (waitingForMessages && !firstItemValue)) {
+        event.preventBaseUIHandler();
         event.preventDefault();
         event.stopPropagation();
-        pendingEnter.current = event.currentTarget;
+        pendingPick.defer(event.currentTarget);
         return;
       }
       const highlightedItem = findHighlightedCommandPaletteItem(
@@ -3430,7 +3417,7 @@ function OpenCommandPaletteDialog(props: {
         highlightedItemValue ?? firstItemValue ?? null,
       );
       if (highlightedItem) {
-        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventBaseUIHandler();
         event.preventDefault();
         event.stopPropagation();
         executeItem(highlightedItem);
@@ -3440,6 +3427,11 @@ function OpenCommandPaletteDialog(props: {
 
   function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem): void {
     if (filtering || item.disabled) {
+      return;
+    }
+    pendingPick.cancel();
+    if (item.threadContentMatch && waitingForMessages) {
+      pendingPick.defer(document.activeElement, item.value);
       return;
     }
 
@@ -3748,6 +3740,8 @@ function OpenCommandPaletteDialog(props: {
           : isBrowsing
             ? { startAddon: workspaceFolder === null ? <FolderPlusIcon /> : <FolderIcon /> }
             : {}),
+        onBlur: pendingPick.cancel,
+        onKeyDownCapture: pendingPick.cancel,
         onKeyDown: handleKeyDown,
       }}
       mode="none"
@@ -3811,7 +3805,7 @@ function OpenCommandPaletteDialog(props: {
       ) : null}
       <CommandPaletteThreadQueryContext value={threadSearchQuery}>
         <CommandPaletteVirtualizedResults
-          rows={resultRows.rows}
+          results={resultRows}
           listRef={resultListRef}
           highlight={highlight}
           isActionsOnly={isActionsOnly}

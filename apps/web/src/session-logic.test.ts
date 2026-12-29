@@ -1011,6 +1011,30 @@ describe("V2 session presentation", () => {
     ]);
     const input = { visibleTurnItems, optimisticMessages: [], attempts, nodes };
     const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+    const lateParentId = NodeId.make("late-parent");
+    const pendingNodes = [
+      node(supersededChildNodeId, supersededChildNodeId, lateParentId),
+      ...nodes.slice(2),
+    ];
+    const pending = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      { ...input, nodes: pendingNodes },
+      previous,
+    );
+    expect(pending.entries[0]?.attempt).toBeUndefined();
+    const linkedNodes = [...pendingNodes, node(lateParentId, activeRootNodeId, activeRootNodeId)];
+    const linked = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      { ...input, nodes: linkedNodes },
+      pending,
+    );
+    expect(linked.entries[0]?.attempt?.id).toBe(activeAttemptId);
+    const completed = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      {
+        ...input,
+        nodes: linkedNodes.map((item) => ({ ...item, status: "completed" as const })),
+      },
+      linked,
+    );
+    expect(completed.entries).toBe(linked.entries);
     const nextInput = {
       ...input,
       attempts: attempts.map((attempt) =>

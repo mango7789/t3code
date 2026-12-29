@@ -146,6 +146,7 @@ import {
   missingInterruptRequests,
   DEFERRED_WORK_ITEM_TYPES,
   decodeThreadHistoryCursor,
+  deferredWorkPagePolicy,
   deferWorkHistoryRows,
   findCursorEndIndex,
   selectDeferredWorkPage,
@@ -10004,14 +10005,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : "work";
             const workMode: "deferred" | "work" | undefined =
               mode === "work" ? "work" : mode !== undefined ? "deferred" : undefined;
-            const decodedCursor = Result.try(() => decodeThreadHistoryCursor(cursor));
-            const isDeferredTurnWork =
-              workMode === "work" &&
-              Result.isSuccess(decodedCursor) &&
-              decodedCursor.success.dt === true;
-            const deferredTurnSubagents = isDeferredTurnWork
-              ? decodedCursor.success.ds !== false
-              : undefined;
+            const workCursor =
+              workMode === "work"
+                ? Result.getOrUndefined(Result.try(() => decodeThreadHistoryCursor(cursor)))
+                : undefined;
+            const isDeferredTurnWork = workCursor?.dt === true;
+            const deferredTurnSubagents = isDeferredTurnWork ? workCursor.ds !== false : undefined;
             const withWork = workMode !== undefined;
             const withTurnFoldMeta =
               (workMode === "deferred" && deferWorkMode === "turn") || isDeferredTurnWork;
@@ -10094,7 +10093,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const indexed = isDeferredTurnWork ? restoreInheritedTurnFoldRun(rows) : rows;
               const policy =
                 workMode === "work"
-                  ? OLDER_THREAD_HISTORY_PAGE_POLICY
+                  ? deferredWorkPagePolicy(workCursor)
                   : yield* Effect.try({
                       try: () =>
                         pagePolicy ??
@@ -10226,9 +10225,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               olderUserTurn,
               interruptRequests,
             } = window ?? (yield* whole);
-            const { page } = selection;
-            const policy =
-              workMode === "work" ? OLDER_THREAD_HISTORY_PAGE_POLICY : selection.policy;
+            const { page, policy } = selection;
             const end = (page.items.at(-1)?.canonicalPosition ?? -1) + 1;
             const hasUserTurns =
               conversationOnly === true &&

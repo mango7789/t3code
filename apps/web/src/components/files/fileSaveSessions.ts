@@ -1,5 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { AuthFilesystemWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthFilesystemWriteScope,
+  type EnvironmentId,
+  type ProjectReadFileResult,
+  ProjectWriteFileError,
+} from "@t3tools/contracts";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -7,6 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { getMessages, msg } from "gt-react";
+import * as Schema from "effect/Schema";
 import { useEffect } from "react";
 
 import { toastManager } from "~/components/ui/toast";
@@ -17,20 +23,25 @@ import { environmentSession, readEnvironmentScope, sessionHasScope } from "~/sta
 
 import { FileSaveCoordinator } from "./fileSaveCoordinator";
 import {
+  clearProjectFileQueryData,
   confirmProjectFileQueryData,
-  getUnsavedProjectFileQueryData,
+  getUnsavedProjectFile,
+  setProjectFileQueryData,
+  updateProjectFileVersion,
 } from "./projectFilesQueryState";
 
 export interface FileSaveTarget {
   readonly environmentId: EnvironmentId;
   readonly cwd: string;
   readonly relativePath: string;
+  readonly contentVersion?: string | undefined;
 }
 
 export type FilePendingListener = (relativePath: string, pending: boolean) => void;
 
 export interface FileSaveSessionDeps {
   readonly debounceMs: number;
+  readonly stage: (target: FileSaveTarget, contents: string) => void;
   readonly canPersist: (target: FileSaveTarget) => boolean;
   /** Calls `onWritable` each time the target environment regains write access. */
   readonly subscribeWritable: (target: FileSaveTarget, onWritable: () => void) => () => void;
@@ -47,7 +58,7 @@ export interface FileSaveSessionDeps {
     target: FileSaveTarget,
     result: AtomCommandResult<unknown, unknown>,
     onDismissed: () => void,
-  ) => () => void;
+  ) => (() => void) | undefined;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
 }
 
@@ -102,7 +113,7 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         const dismiss = deps.reportFailure(target, result, () => {
           if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
         });
-        visibleFailures.set(key, dismiss);
+        if (dismiss) visibleFailures.set(key, dismiss);
       },
       onSettled: () => {
         if (!session.flushingOnRelease) return;
@@ -158,10 +169,35 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   return {
     /** Holds the file's session open until the returned release runs. */
     acquire,
+    discard(target: FileSaveTarget): boolean {
+      const key = fileSaveKey(target);
+      if (sessions.get(key)?.coordinator.discard() === false) return false;
+      visibleFailures.get(key)?.();
+      visibleFailures.delete(key);
+      return true;
+    },
+    resume(target: FileSaveTarget, listener: FilePendingListener): void {
+      const existing = sessions.get(fileSaveKey(target));
+      if (existing) {
+        recover(target, existing.coordinator);
+        existing.coordinator.flush();
+      } else {
+        // A read-only preview can still hold a draft after the editor unmounted.
+        const release = acquire(target, listener);
+        release();
+      }
+    },
     /** Edits for a file nobody holds open are dropped, so retired editors stay inert. */
-    change(target: FileSaveTarget, contents: string): void {
+    change(target: FileSaveTarget, contents: string, previous?: string): void {
       const session = sessions.get(fileSaveKey(target));
-      if (session && session.leases > 0) session.coordinator.change(contents);
+      if (!session || session.leases === 0) return;
+      const { coordinator } = session;
+      const original =
+        coordinator.unconfirmedContents === null && deps.readUnsaved(target) === null
+          ? previous
+          : undefined;
+      deps.stage(target, contents);
+      coordinator.change(contents, original);
     },
   };
 }
@@ -170,9 +206,14 @@ function fileSaveKey({ environmentId, cwd, relativePath }: FileSaveTarget): stri
   return `${environmentId}\u0000${cwd}\u0000${relativePath}`;
 }
 
+const isWriteError = Schema.is(ProjectWriteFileError);
 const fileSaveSessions = createFileSaveSessions({
   debounceMs: 500,
-  canPersist: ({ environmentId }) => readEnvironmentScope(environmentId, AuthFilesystemWriteScope),
+  stage: ({ environmentId, cwd, relativePath, contentVersion }, contents) =>
+    setProjectFileQueryData(environmentId, cwd, relativePath, contents, contentVersion),
+  canPersist: ({ environmentId, cwd, relativePath }) =>
+    readEnvironmentScope(environmentId, AuthFilesystemWriteScope) &&
+    !getUnsavedProjectFile(environmentId, cwd, relativePath)?.conflict,
   subscribeWritable: ({ environmentId }, onWritable) => {
     const sessionStateAtom = environmentSession.sessionStateAtom(environmentId);
     // A dropped connection keeps the stale grant while waiting, and reconnecting
@@ -186,14 +227,27 @@ const fileSaveSessions = createFileSaveSessions({
       writable = next;
     });
   },
-  persist: ({ environmentId, cwd, relativePath }, contents) =>
-    runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
+  persist: async ({ environmentId, cwd, relativePath }, contents) => {
+    const expectedVersion = getUnsavedProjectFile(environmentId, cwd, relativePath)?.data
+      .contentVersion;
+    const result = await runAtomCommand(appAtomRegistry, projectEnvironment.writeFile, {
       environmentId,
-      input: { cwd, relativePath, contents },
-    }),
+      input: { cwd, relativePath, contents, ...(expectedVersion ? { expectedVersion } : {}) },
+    });
+    if (result._tag === "Success" && result.value?.contentVersion) {
+      updateProjectFileVersion(environmentId, cwd, relativePath, result.value.contentVersion);
+    } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      if (isWriteError(cause) && cause.failure === "file_changed") {
+        updateProjectFileVersion(environmentId, cwd, relativePath, null);
+      }
+    }
+    return result;
+  },
   confirm: ({ environmentId, cwd, relativePath }, contents) =>
     confirmProjectFileQueryData(environmentId, cwd, relativePath, contents),
-  reportFailure: (_target, result, onDismissed) => {
+  reportFailure: ({ environmentId, cwd, relativePath }, result, onDismissed) => {
+    if (getUnsavedProjectFile(environmentId, cwd, relativePath)?.conflict) return;
     let closed = false;
     let dismiss: (() => void) | undefined;
     void getMessages().then((m) => {
@@ -216,8 +270,30 @@ const fileSaveSessions = createFileSaveSessions({
     };
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
-    getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
+    getUnsavedProjectFile(environmentId, cwd, relativePath)?.data.contents ?? null,
 });
+
+export function resolveFileSaveConflict(
+  target: FileSaveTarget,
+  reviewedDraft: ProjectReadFileResult,
+  choice: { discard: true } | { overwriteVersion: string },
+  onPendingChange: FilePendingListener,
+): boolean {
+  const { environmentId, cwd, relativePath } = target;
+  const draft = getUnsavedProjectFile(environmentId, cwd, relativePath);
+  // A second view can edit or resolve the file while confirmation is open.
+  if (!draft?.conflict || draft.data !== reviewedDraft) return false;
+  if ("discard" in choice) {
+    if (!fileSaveSessions.discard(target)) return false;
+    clearProjectFileQueryData(environmentId, cwd, relativePath);
+    onPendingChange(relativePath, false);
+  } else {
+    if (!readEnvironmentScope(environmentId, AuthFilesystemWriteScope)) return false;
+    updateProjectFileVersion(environmentId, cwd, relativePath, choice.overwriteVersion);
+    fileSaveSessions.resume(target, onPendingChange);
+  }
+  return true;
+}
 
 /** Holds the file's save session while the surface is mounted; the last surface to leave flushes. */
 export function useFileSaveSession(
@@ -231,6 +307,10 @@ export function useFileSaveSession(
   );
 }
 
-export function changeFileSaveSession(target: FileSaveTarget, contents: string): void {
-  fileSaveSessions.change(target, contents);
+export function changeFileSaveSession(
+  target: FileSaveTarget,
+  contents: string,
+  previous?: string,
+): void {
+  fileSaveSessions.change(target, contents, previous);
 }

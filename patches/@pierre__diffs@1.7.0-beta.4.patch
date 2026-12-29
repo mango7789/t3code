@@ -1,8 +1,16 @@
 diff --git a/dist/components/CodeView.js b/dist/components/CodeView.js
-index 0b14f54..257f7e2 100644
+index 0b14f54..f997c47 100644
 --- a/dist/components/CodeView.js
 +++ b/dist/components/CodeView.js
-@@ -667,7 +667,7 @@ var CodeView = class CodeView {
+@@ -448,6 +448,7 @@ var CodeView = class CodeView {
+ 		dequeueRender(this.computeRenderRangeAndEmit);
+ 		this.clearReadySubscription();
+ 		this.closeSearch();
++		this.lastSearch = void 0;
+ 		this.restoreScrollInteractions();
+ 		this.cleanAllRenderedItems();
+ 		const { items: discardedItems } = this;
+@@ -667,7 +668,7 @@ var CodeView = class CodeView {
  	}
  	isSearchMatchHidden(item, match) {
  		if (item.item.collapsed === true) return true;
@@ -11,7 +19,7 @@ index 0b14f54..257f7e2 100644
  	}
  	revealSearchMatch(item, match) {
  		const { item: collapsedItem } = item;
-@@ -681,7 +681,7 @@ var CodeView = class CodeView {
+@@ -681,7 +682,7 @@ var CodeView = class CodeView {
  			const { onItemCollapsedChange } = this.options;
  			onItemCollapsedChange?.(collapsedItem, openedItem);
  		}
@@ -20,7 +28,46 @@ index 0b14f54..257f7e2 100644
  	}
  	getSearchTopInset() {
  		const { root, searchPanel } = this;
-@@ -2471,7 +2471,8 @@ var CodeView = class CodeView {
+@@ -740,7 +741,7 @@ var CodeView = class CodeView {
+ 				};
+ 			},
+ 			replaceAll: (matches, params) => {
+-				editor.replaceSearchMatches(matches.map(toOffsets), params);
++				editor.replaceSearchMatches(matches.map(toOffsets), params, true);
+ 			}
+ 		};
+ 	}
+@@ -816,7 +817,7 @@ var CodeView = class CodeView {
+ 		const scopedItem = scope != null ? this.idToItem.get(scope.itemId) : void 0;
+ 		const items = scope == null ? this.items : scopedItem == null ? [] : [scopedItem];
+ 		for (const item of items) {
+-			const remaining = MAX_SEARCH_MATCHES - matches.length;
++			const remaining = MAX_SEARCH_MATCHES + 1 - matches.length;
+ 			if (remaining <= 0) break;
+ 			const nextMatches = (scope != null || item.type === "file" ? this.searchEditedItem(item, searchParams, remaining) : void 0) ?? (item.type === "file" ? this.searchFileItem(item, searchParams, remaining) : this.searchDiffItem(item, searchParams, remaining));
+ 			const collapsed = item.item.collapsed === true;
+@@ -1113,10 +1114,11 @@ var CodeView = class CodeView {
+ 			return;
+ 		}
+ 		this.searchHighlighter ??= SearchHighlighter.create(container.ownerDocument);
++		const previousQuery = this.lastSearch?.itemId === this.searchState.scope?.itemId ? this.lastSearch?.query : void 0;
+ 		searchPanel = new SearchPanelWidget({
+ 			containerElement: this.header.element ?? container,
+ 			unsafeCSS: this.options.unsafeCSS,
+-			defaultQuery: query ?? this.getSearchQueryFromScope(),
++			defaultQuery: query ?? (this.getSearchQueryFromScope() || previousQuery || ""),
+ 			defaults: this.options.searchOptions?.defaults,
+ 			mode,
+ 			replace: this.getSearchReplaceHandlers(),
+@@ -1167,6 +1169,7 @@ var CodeView = class CodeView {
+ 		this.searchPanel = void 0;
+ 		this.resetSearchState();
+ 		if (searchPanel == null) return;
++		this.lastSearch = { itemId: scope?.itemId, query: searchPanel.getQuery() };
+ 		searchPanel.cleanup();
+ 		if (panelHadFocus) this.returnSearchPanelFocus(scope?.itemId);
+ 		const { onSearchStateChange } = this.options;
+@@ -2471,7 +2474,8 @@ var CodeView = class CodeView {
  		if (shortcut != null && this.options.searchOptions?.disableShortcuts !== true) {
  			event.preventDefault();
  			event.stopPropagation();
@@ -213,9 +260,18 @@ index 6f7294d..de2f0df 100644
  }
  function resolveFindAgainShortcut(event, isMac = isMacLike()) {
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c2803..c595121 100644
+index b4c2803..3815fe5 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
+@@ -5,7 +5,7 @@ import { applyDocumentChangeToLineAnnotations } from "./lineAnnotations.js";
+ import { addEventListener, clampDomOffset, extend, getLineNumberAttr, h, lookupScrollContainer, round } from "./utils.js";
+ import { applyDeleteCharacterToSelections, applyDeleteHardLineForwardToSelections, applyDeleteSoftLineBackwardToSelections, applyDeleteWordBackwardToSelections, applyTextChangeToSelections, applyTextReplaceToSelections, applyTransposeToSelections, comparePosition, convertSelection, createSelectionFrom, expandCollapsedSelectionToWord, extendSelection, extendSelections, findNextMatch, getAutoSurroundReplacementTexts, getCaretPosition, getDocumentBoundarySelection, getDocumentFullSelection, getSearchQueryFromSelection, getSelectedLineBlocks, getSelectionAnchor, getSelectionClipboardTexts, getSelectionText, isCollapsedSelection, isLineEditable, mapCursorMove, mapSelectionShift, mergeOverlappingSelections, remapOffsetThroughEdits, remapSelectionsAfterEdits, resolveIndentEdits, resolveSelectionCut, selectionIntersects, shiftSelectionLines, snapCharacterToGraphemeBoundary } from "./selection.js";
+ import { dequeueRender, queueRender } from "../managers/UniversalRenderingManager.js";
+-import { buildSearchReplacementText } from "../search/index.js";
++import { MAX_SEARCH_MATCHES, buildAllReplacementEdits, buildSearchReplacementText } from "../search/index.js";
+ import { revealMatchHorizontally } from "../search/revealMatchHorizontally.js";
+ import { SearchHighlighter } from "../search/SearchHighlighter.js";
+ import { createSpriteElement } from "./sprite.js";
 @@ -95,6 +95,8 @@ var Editor = class {
  	#deletionsColumn;
  	#overlayElement;
@@ -233,7 +289,55 @@ index b4c2803..c595121 100644
  	#deletedSelectionText = "";
  	#reservedSelections;
  	#initSelections;
-@@ -536,6 +539,7 @@ var Editor = class {
+@@ -334,31 +337,29 @@ var Editor = class {
+ 	* Replace search matches in document order as one undoable edit. Returns a
+ 	* collapsed range after the final replacement, without moving focus or scroll.
+ 	*/
+-	replaceSearchMatches(matches, searchParams) {
++	replaceSearchMatches(matches, searchParams, replaceAll = false) {
+ 		const textDocument = this.#editSession?.document;
+ 		if (textDocument == null) throw new Error("Editor.replaceSearchMatches: Editor is not attached");
+ 		if (matches.length === 0) return;
+-		const edits = matches.map(([start, end]) => ({
+-			range: {
+-				start: textDocument.positionAt(start),
+-				end: textDocument.positionAt(end)
+-			},
+-			newText: buildSearchReplacementText(textDocument, searchParams, start, end)
+-		}));
+ 		const selectionsBefore = this.#selections;
+ 		const selectionOffsets = selectionsBefore?.map((selection) => [textDocument.offsetAt(selection.start), textDocument.offsetAt(selection.end)]);
+-		const resolvedEdits = textDocument.resolveEdits(edits).sort((a, b) => a.start - b.start);
++		const scanAll = replaceAll && (matches.length >= MAX_SEARCH_MATCHES || searchParams.regex && matches.length > 1);
++		const edits = scanAll ? buildAllReplacementEdits(textDocument, searchParams, selectionOffsets) : matches.map(([start, end]) => ({
++			start,
++			end,
++			text: buildSearchReplacementText(textDocument, searchParams, start, end)
++		}));
++		const change = textDocument.applyResolvedEdits(edits, true, selectionsBefore);
++		if (change == null) return;
++		const resolvedEdits = change.changes;
+ 		let replacementEnd = resolvedEdits.at(-1).end;
+ 		for (const { start, end, text } of resolvedEdits) replacementEnd += text.length - (end - start);
+-		const change = textDocument.applyEdits(edits, true, selectionsBefore);
+-		if (change != null) {
+-			const nextSelections = selectionsBefore != null && selectionOffsets != null ? remapSelectionsAfterEdits(textDocument, selectionsBefore, selectionOffsets, resolvedEdits) : void 0;
+-			if (nextSelections != null) textDocument.setLastUndoSelectionsAfter(nextSelections);
+-			this.#applyChange(change, nextSelections, this.#applyChangeToLineAnnotations(change), {
+-				skipSearchRefresh: true,
+-				skipFocus: true
+-			});
+-		}
++		const nextSelections = selectionsBefore != null && selectionOffsets != null ? remapSelectionsAfterEdits(textDocument, selectionsBefore, selectionOffsets, resolvedEdits) : void 0;
++		if (nextSelections != null) textDocument.setLastUndoSelectionsAfter(nextSelections);
++		this.#applyChange(change, nextSelections, this.#applyChangeToLineAnnotations(change), {
++			skipSearchRefresh: true,
++			skipFocus: true
++		});
+ 		return [replacementEnd, replacementEnd];
+ 	}
+ 	/** Whether there is an edit to undo. */
+@@ -536,6 +537,7 @@ var Editor = class {
  		const fileInstance = this.#fileInstance;
  		const recycle = reason === "recycle";
  		this.#virtualizedInstance?.cancelScroll(this.#handleCaretRevealDone);
@@ -241,7 +345,7 @@ index b4c2803..c595121 100644
  		this.#cancelEditPrediction(true, false);
  		if (!recycle) this.#editPredictionHistory = [];
  		const editSession = this.#editSession;
-@@ -584,6 +588,7 @@ var Editor = class {
+@@ -584,6 +586,7 @@ var Editor = class {
  		this.#contentHasFocus = false;
  		this.#overlayElement?.remove();
  		this.#overlayElement = void 0;
@@ -249,7 +353,7 @@ index b4c2803..c595121 100644
  		this.#resizeObserver?.disconnect();
  		this.#resizeObserver = void 0;
  		this.#fontRemeasureScheduled = false;
-@@ -657,6 +662,7 @@ var Editor = class {
+@@ -657,6 +660,7 @@ var Editor = class {
  	}
  	/** @internal */
  	__captureFocusForDOMReplacement() {
@@ -257,7 +361,7 @@ index b4c2803..c595121 100644
  		const contentElement = this.#contentElement;
  		const shadowActiveElement = this.#fileContainer?.shadowRoot?.activeElement;
  		if (contentElement != null && (this.#contentHasFocus || shadowActiveElement === contentElement || shadowActiveElement != null && contentElement.contains(shadowActiveElement))) {
-@@ -839,7 +845,9 @@ var Editor = class {
+@@ -839,9 +843,14 @@ var Editor = class {
  				this.#initSelections = void 0;
  				this.#scrollToPrimaryCaret(false, "center");
  			} else if (this.#scrollingToLine !== void 0) this.#scrollToLine(this.#scrollingToLine, this.#scrollingToLineChar, this.#scrollingToLineNoFocus);
@@ -266,9 +370,15 @@ index b4c2803..c595121 100644
 +				if (this.#focusRequest?.restore != null) this.#cancelFocusRequest();
 +			} else if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus();
  			else if (this.#selections !== void 0 && this.#selections.length > 0 && this.#contentHasFocus && !this.#retainSearchPanelFocus) this.focus({ preventScroll: true });
- 			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
+-			if (this.#retainSearchPanelFocus) this.#searchPanel?.focus();
++			if (this.#retainSearchPanelFocus && this.#searchPanel != null) {
++				const doc = this.#searchPanel.getHostElement().ownerDocument;
++				if (doc.activeElement === doc.body) this.#searchPanel.focus();
++			}
  			if (restoreEditorStateOnSync) {
-@@ -898,18 +906,18 @@ var Editor = class {
+ 				this.#restoreEditorStateOnSync = false;
+ 				if (retainedEditorState !== void 0) this.setViewState(retainedEditorState);
+@@ -898,18 +907,18 @@ var Editor = class {
  		return isVirtualizedEditorComponent(this.#fileInstance) ? this.#fileInstance : void 0;
  	}
  	#isLineInCollapsedContext(line) {
@@ -291,7 +401,7 @@ index b4c2803..c595121 100644
  	}
  	get #diffSyle() {
  		return this.#fileDiffInstance?.options.diffStyle ?? "split";
-@@ -1022,6 +1030,19 @@ var Editor = class {
+@@ -1022,6 +1031,19 @@ var Editor = class {
  		this.#tokenizer?.applyStyle();
  		this.#spriteElement = createSpriteElement();
  		this.#overlayElement = h("div", { dataset: "editorOverlay" });
@@ -311,10 +421,48 @@ index b4c2803..c595121 100644
  		const replacementFocusTargetIsContent = (event) => {
  			const target = event.composedPath()[0];
  			return target instanceof Node && this.#contentElement?.contains(target) === true;
-@@ -1034,7 +1055,11 @@ var Editor = class {
+@@ -1031,16 +1053,56 @@ var Editor = class {
+ 			this.#cancelFocusRequest();
+ 			this.#contentHasFocus = false;
+ 		};
++		let pendingClick = false;
++		const syncNativeSelection = () => {
++			const fromClick = pendingClick;
++			pendingClick = false;
++			const shadowRoot = this.#fileContainer?.shadowRoot;
++			if (shadowRoot == null || !this.#canReadNativeSelection()) return;
++			if (this.#selections !== void 0 && this.#selections.length > 1 && !this.#isContentMouseDown && !fromClick) return;
++			const composedRange = getComposedSelectionRange(shadowRoot);
++			if (composedRange === void 0 || !this.#rangeBelongsToEditor(composedRange)) return;
++			let selection = convertSelection(composedRange, 0);
++			if (this.#isContentMouseDown && !this.#shiftKeyPressed && this.#selectionStart !== void 0) selection = this.#resolveMouseDragSelection(composedRange, selection);
++			if (selection === void 0) return;
++			if (this.#isContentMouseDown && this.#shiftKeyPressed && this.#selections !== void 0 && this.#selections.length > 0) {
++				const primarySelection = this.#selections.at(-1);
++				this.#updateSelections([extendSelection(primarySelection, selection)]);
++				return;
++			}
++			if (this.#selectionStart !== void 0) {
++				if (!this.#dragAnchorUnmounted) selection.direction = createSelectionFrom(this.#selectionStart, selection).direction;
++			} else if (this.#isContentMouseDown) this.#selectionStart = selection;
++			else if (this.#selections !== void 0 && this.#selections.length === 1) {
++				const previous = this.#selections[0];
++				if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
++			}
++			if (this.#altColumnDrag !== void 0) {
++				this.#altColumnDrag.focusLine = getCaretPosition(selection).line;
++				if (this.#updateAltColumnSelections()) return;
++			}
++			if (this.#reservedSelections !== void 0) this.#updateSelections([...this.#reservedSelections.filter((reservedSelection) => !selectionIntersects(reservedSelection, selection)), selection]);
++			else this.#updateSelections([selection]);
++		};
  		const finishMouseSelection = (event) => {
  			if (event.pointerType !== "mouse") return;
  			const refocusEditor = this.#isGutterMouseDown;
++			const clicked = event.type === "pointerup" && event.button === 0 && this.#isContentMouseDown;
++			// A modifier-click needs its reserved cursors until the new caret is read.
++			if (clicked && this.#reservedSelections != null) syncNativeSelection();
++			pendingClick = clicked && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey;
 +			const primarySelection = this.#isContentMouseDown ? this.#selections?.at(-1) : void 0;
 +			const renderRange = this.#renderRange;
 +			const selectionLeavesRenderRange = primarySelection !== void 0 && renderRange !== void 0 && (primarySelection.start.line < renderRange.startingLine || primarySelection.end.line >= renderRange.startingLine + renderRange.totalLines);
@@ -323,28 +471,60 @@ index b4c2803..c595121 100644
  			if (refocusEditor) this.#focus();
  			if (this.#options.enabledSelectionAction === true && this.#selections !== void 0 && this.#selections.length > 0 && !isCollapsedSelection(this.#selections.at(-1))) this.#updateSelections(this.#selections);
  		};
-@@ -1061,15 +1086,17 @@ var Editor = class {
- 				if (this.#selections !== void 0 && this.#selections.length > 1 && !this.#isContentMouseDown) return;
- 				const composedRange = getComposedSelectionRange(shadowRoot);
- 				if (composedRange === void 0 || !this.#rangeBelongsToEditor(composedRange)) return;
--				const selection = convertSelection(composedRange, 0);
-+				let selection = convertSelection(composedRange, 0);
-+				if (this.#isContentMouseDown && !this.#shiftKeyPressed && this.#selectionStart !== void 0) selection = this.#resolveMouseDragSelection(composedRange, selection);
- 				if (selection === void 0) return;
- 				if (this.#isContentMouseDown && this.#shiftKeyPressed && this.#selections !== void 0 && this.#selections.length > 0) {
- 					const primarySelection = this.#selections.at(-1);
- 					this.#updateSelections([extendSelection(primarySelection, selection)]);
- 					return;
+ 		this.#globalEventDisposes = [
+ 			addEventListener(document, "focusin", (event) => {
+ 				if (!replacementFocusTargetIsContent(event)) {
++					pendingClick = false;
+ 					if (this.#focusRequest != null) {
+ 						this.#cancelFocusRequest();
+ 						this.#contentHasFocus = false;
+@@ -1049,38 +1111,19 @@ var Editor = class {
  				}
+ 			}, { passive: true }),
+ 			addEventListener(document, "pointerdown", (event) => {
++				pendingClick = false;
+ 				if (replacementFocusTargetIsContent(event)) this.#cancelFocusRequest();
+ 				else queueMicrotask(cancelReplacementFocus);
+ 			}, {
+ 				capture: true,
+ 				passive: true
+ 			}),
+-			addEventListener(document, "selectionchange", () => {
+-				const shadowRoot = this.#fileContainer?.shadowRoot;
+-				if (shadowRoot == null || !this.#canReadNativeSelection()) return;
+-				if (this.#selections !== void 0 && this.#selections.length > 1 && !this.#isContentMouseDown) return;
+-				const composedRange = getComposedSelectionRange(shadowRoot);
+-				if (composedRange === void 0 || !this.#rangeBelongsToEditor(composedRange)) return;
+-				const selection = convertSelection(composedRange, 0);
+-				if (selection === void 0) return;
+-				if (this.#isContentMouseDown && this.#shiftKeyPressed && this.#selections !== void 0 && this.#selections.length > 0) {
+-					const primarySelection = this.#selections.at(-1);
+-					this.#updateSelections([extendSelection(primarySelection, selection)]);
+-					return;
+-				}
 -				if (this.#selectionStart !== void 0) selection.direction = createSelectionFrom(this.#selectionStart, selection).direction;
 -				else if (this.#isContentMouseDown) this.#selectionStart = selection;
-+				if (this.#selectionStart !== void 0) {
-+					if (!this.#dragAnchorUnmounted) selection.direction = createSelectionFrom(this.#selectionStart, selection).direction;
-+				} else if (this.#isContentMouseDown) this.#selectionStart = selection;
- 				else if (this.#selections !== void 0 && this.#selections.length === 1) {
- 					const previous = this.#selections[0];
- 					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
-@@ -1104,8 +1131,50 @@ var Editor = class {
+-				else if (this.#selections !== void 0 && this.#selections.length === 1) {
+-					const previous = this.#selections[0];
+-					if (comparePosition(previous.start, selection.start) === 0 && comparePosition(previous.end, selection.end) === 0) selection.direction = previous.direction;
+-				}
+-				if (this.#altColumnDrag !== void 0) {
+-					this.#altColumnDrag.focusLine = getCaretPosition(selection).line;
+-					if (this.#updateAltColumnSelections()) return;
+-				}
+-				if (this.#reservedSelections !== void 0) this.#updateSelections([...this.#reservedSelections.filter((reservedSelection) => !selectionIntersects(reservedSelection, selection)), selection]);
+-				else this.#updateSelections([selection]);
+-			}, { passive: true }),
++			addEventListener(document, "selectionchange", syncNativeSelection, { passive: true }),
++			addEventListener(document, "keydown", () => {
++				// A key can arrive before selectionchange, and a click inside the
++				// previous selection may not collapse it until after mouseup.
++				if (pendingClick) syncNativeSelection();
++			}, { capture: true, passive: true }),
+ 			addEventListener(document, "pointerup", finishMouseSelection, { passive: true }),
+ 			addEventListener(document, "pointercancel", finishMouseSelection, { passive: true }),
+ 			addEventListener(document, "keydown", (e) => {
+@@ -1104,8 +1147,50 @@ var Editor = class {
  		this.#altColumnDrag = void 0;
  		this.#shiftKeyPressed = false;
  		this.#selectionStart = void 0;
@@ -395,7 +575,7 @@ index b4c2803..c595121 100644
  	#replaceSelectEventListeners(disposes) {
  		this.#selectEventDisposes?.forEach((dispose) => dispose());
  		this.#selectEventDisposes = disposes;
-@@ -1130,6 +1199,7 @@ var Editor = class {
+@@ -1130,6 +1215,7 @@ var Editor = class {
  		this.#editorEventDisposes = [
  			addEventListener(contentEl, "focus", () => {
  				this.#contentHasFocus = true;
@@ -403,7 +583,7 @@ index b4c2803..c595121 100644
  				onFocus?.();
  				if (!this.#isContentMouseDown && !this.#isComposing && this.#focusRequest == null && this.#selections !== void 0 && this.#selections.length > 0) this.#setWindowSelection(this.#selections.at(-1));
  			}, { passive: true }),
-@@ -1163,6 +1233,7 @@ var Editor = class {
+@@ -1163,6 +1249,7 @@ var Editor = class {
  				this.#isContentMouseDown = true;
  				const isAltColumnDrag = e.button === 0 && e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey;
  				this.#selectionStart = void 0;
@@ -411,7 +591,7 @@ index b4c2803..c595121 100644
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1397,6 +1468,7 @@ var Editor = class {
+@@ -1397,6 +1484,7 @@ var Editor = class {
  		this.#resizeObserver = new ResizeObserver(this.#handleLayoutResize);
  		this.#resizeObserver.observe(contentEl);
  		this.#resizeObserver.observe(contentEl.parentElement);
@@ -419,7 +599,7 @@ index b4c2803..c595121 100644
  		this.#computeContentOffset(contentEl);
  	}
  	#handleCustomPasteEvent = async () => {
-@@ -1852,7 +1924,9 @@ var Editor = class {
+@@ -1852,7 +1940,9 @@ var Editor = class {
  		const change = textDocument.applyEdits(edits, true, selections, nextSelections, true);
  		if (change !== void 0) this.#applyChange(change, nextSelections);
  	}
@@ -430,7 +610,7 @@ index b4c2803..c595121 100644
  		const lineAnnotations = this.#lineAnnotations?.length ?? 0;
  		const prevGutterWidth = this.#gutterWidthCache;
  		const prevContentWidth = this.#contentWidthCache;
-@@ -1860,12 +1934,12 @@ var Editor = class {
+@@ -1860,12 +1950,12 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		const gutterWidthChanged = this.#getGutterWidth() !== prevGutterWidth;
  		const contentWidthChanged = this.#getContentWidth() !== prevContentWidth;
@@ -446,7 +626,7 @@ index b4c2803..c595121 100644
  		}
  		if (this.#selections !== void 0 || this.#matches !== void 0 || this.#markerRenderer !== void 0) {
  			this.#updateSelections(this.#selections ?? []);
-@@ -2013,7 +2087,13 @@ var Editor = class {
+@@ -2013,7 +2103,13 @@ var Editor = class {
  			return;
  		}
  		const primaryPosition = primarySelection.direction === -1 ? primarySelection.end : primarySelection.start;
@@ -461,7 +641,7 @@ index b4c2803..c595121 100644
  		this.#focus(primaryPosition, true, restore);
  	}
  	#replacementFocusIsAvailable(contentElement) {
-@@ -2123,6 +2203,16 @@ var Editor = class {
+@@ -2123,6 +2219,16 @@ var Editor = class {
  			this.#scrollCaretIntoView(line, character, "nearest");
  		}
  	};
@@ -478,7 +658,7 @@ index b4c2803..c595121 100644
  	#focusAt(position) {
  		if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus(position);
  		else this.#focus(position);
-@@ -2145,6 +2235,19 @@ var Editor = class {
+@@ -2145,6 +2251,19 @@ var Editor = class {
  			this.#scrollingToLineNoFocus = false;
  			return;
  		}
@@ -498,7 +678,7 @@ index b4c2803..c595121 100644
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -3258,6 +3361,9 @@ var Editor = class {
+@@ -3258,6 +3377,9 @@ var Editor = class {
  	}
  	#openSearchPanel(mode) {
  		if (this.#searchPanel !== void 0) {
@@ -508,14 +688,113 @@ index b4c2803..c595121 100644
  			this.#searchPanel.setMode(mode);
  			return;
  		}
-@@ -3370,6 +3476,7 @@ var Editor = class {
+@@ -3335,7 +3457,7 @@ var Editor = class {
+ 			replace: {
+ 				replaceMatch: (match, searchParams) => this.replaceSearchMatches([match], searchParams),
+ 				replaceAll: (matches, searchParams) => {
+-					this.replaceSearchMatches(matches, searchParams);
++					this.replaceSearchMatches(matches, searchParams, true);
+ 				}
+ 			},
+ 			onUpdate: ({ matches: allMatches, preferredMatch }, options) => {
+@@ -3359,21 +3481,40 @@ var Editor = class {
+ 				return current;
+ 			},
+ 			onClose: () => {
++				const returnFocus = searchPanel.getHostElement().shadowRoot?.activeElement != null;
++				const match = this.#currentSearchMatch;
+ 				this.#searchPanel = void 0;
+ 				this.#retainSearchPanelFocus = false;
+ 				this.#matches = void 0;
+ 				this.#currentSearchMatch = void 0;
+ 				this.#pendingSearchHorizontalReveal = false;
+ 				this.#renderSearchMatches();
++				if (returnFocus) {
++					if (match != null) this.#updateSelections([{
++						start: textDocument.positionAt(match[0]),
++						end: textDocument.positionAt(match[1]),
++						direction: match[0] === match[1] ? 0 : 1
++					}]);
++					this.#focus();
++				}
+ 			}
+ 		});
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();
 +		searchPanel.getHostElement().dataset.searchPanelOverlay = "";
  	}
  	#searchWithNavigationTarget(textDocument, searchParams) {
++		// Start at the selection or visible caret. A scrolled-away caret leaves the viewport in charge.
++		const primary = this.#selections?.at(-1);
  		const viewport = this.#getSearchViewportBounds();
+ 		const { rendered, visible } = this.#getEditableLineRanges(viewport);
++		if (primary != null && (!isCollapsedSelection(primary) || visible.some(([first, last]) => first <= primary.start.line && primary.start.line <= last))) {
++			const anchor = textDocument.offsetAt(primary.start);
++			const matches = textDocument.search(searchParams, MAX_SEARCH_MATCHES + 1);
++			const preferredMatch = matches.find((match) => match[1] > anchor) ?? matches[0];
++			return { matches, preferredMatch };
++		}
+ 		const toOffsets = ([first, last]) => [textDocument.offsetAt({
+ 			line: first,
+ 			character: 0
+@@ -3389,7 +3530,7 @@ var Editor = class {
+ 		let firstVisible;
+ 		let firstRendered;
+ 		let firstAfterRendered;
+-		const matches = textDocument.search(searchParams, void 0, (match, index) => {
++		const matches = textDocument.search(searchParams, MAX_SEARCH_MATCHES + 1, (match, index) => {
+ 			const [start] = match;
+ 			while (rangeIndex < offsets.length && start > offsets[rangeIndex][1]) rangeIndex++;
+ 			while (visibleRangeIndex < visibleOffsets.length && start > visibleOffsets[visibleRangeIndex][1]) visibleRangeIndex++;
+diff --git a/dist/editor/textDocument.js b/dist/editor/textDocument.js
+index 9f89b03..f70df53 100644
+--- a/dist/editor/textDocument.js
++++ b/dist/editor/textDocument.js
+@@ -237,14 +237,40 @@ var TextDocument = class TextDocument {
+ 		const table = this.#pieceTable;
+ 		const previousLineCount = table.lineCount;
+ 		const previousLastLineLength = table.getLineLength(previousLineCount - 1);
+-		const editPositions = this.positionsAt(edits.flatMap((edit) => [edit.start, edit.end]));
++		// Replace All and its inverse are sorted, non-overlapping edits on LF-normalized text.
++		// Scan it once for dense batches. Sparse changes should not copy the entire document.
++		let editPositions;
++		if (edits.length >= 256 && edits.length * 1024 >= table.offsetAt({ line: previousLineCount - 1, character: previousLastLineLength })) {
++			const original = table.getText();
++			let line = 0, lineStart = 0, next = original.indexOf("\n");
++			const position = (offset) => {
++				while (next !== -1 && next < offset) {
++					line++;
++					lineStart = next + 1;
++					next = original.indexOf("\n", lineStart);
++				}
++				return { line, character: offset - lineStart };
++			};
++			editPositions = [];
++			const pieces = [];
++			let offset = 0;
++			for (const edit of edits) {
++				editPositions.push(position(edit.start), position(edit.end));
++				pieces.push(original.slice(offset, edit.start), edit.text);
++				offset = edit.end;
++			}
++			pieces.push(original.slice(offset));
++			this.#pieceTable = new PieceTable(pieces.join(""));
++		} else {
++			editPositions = this.positionsAt(edits.flatMap((edit) => [edit.start, edit.end]));
++			table.applyEdits(edits);
++		}
+ 		const startPosition = editPositions[0];
+ 		const endPosition = editPositions[editPositions.length - 1];
+ 		const endedAtDocumentEnd = endPosition.line === previousLineCount - 1 && endPosition.character === previousLastLineLength;
+-		table.applyEdits(edits);
+ 		this.#text = void 0;
+ 		const changedLineRange = this.#computeChangedLineRange(edits, editPositions, previousLineCount - 1, previousLastLineLength);
+-		const lineCount = table.lineCount;
++		const lineCount = this.lineCount;
+ 		return {
+ 			changes: edits.map((edit, index) => ({
+ 				...edit,
 diff --git a/dist/editor/textMeasure.d.ts b/dist/editor/textMeasure.d.ts
 index 89e938d89eca77d351aeed65f3c5495383effd97..cde1d6ba89a97bbb1614754a48f8994388c186bd 100644
 --- a/dist/editor/textMeasure.d.ts
@@ -560,6 +839,36 @@ index 96d4fb137ea683b66381b1ce6e47e8708a89366c..13f2564897a5bf53a8f311300003b3ea
  	}
  	/**
  	* Re-measure the '0' character width against the font that is loaded right
+diff --git a/dist/highlighter/highlights-editor.js b/dist/highlighter/highlights-editor.js
+index f8a2da8..7c63c03 100644
+--- a/dist/highlighter/highlights-editor.js
++++ b/dist/highlighter/highlights-editor.js
+@@ -160,10 +160,21 @@ var HighlightsEditorTokenizer = class {
+ 		const document = this.options.textDocument;
+ 		const options = { renderRange };
+ 		if (Math.abs(document.version - this.#version) === 1 && change.changes.length > 0 && this.#tokenizer.lineCount === change.previousLineCount) try {
+-			const update = this.#tokenizer.applyEdits(change.changes.map(({ range, text }) => ({
+-				range,
+-				newText: text
+-			})), options);
++			const changes = change.changes;
++			const first = changes[0];
++			const last = changes.at(-1);
++			let edits;
++			if (changes.length >= 256 && last.end - first.start < changes.length * 512) {
++				// The lexer only needs the resulting text. Send one span instead of encoding
++				// thousands of small replacements into separate Wasm buffers.
++				let end = last.end;
++				for (const edit of changes) end += edit.text.length - (edit.end - edit.start);
++				edits = [{
++					range: { start: first.range.start, end: last.range.end },
++					newText: document.getTextSlice(first.start, end)
++				}];
++			} else edits = changes.map(({ range, text }) => ({ range, newText: text }));
++			const update = this.#tokenizer.applyEdits(edits, options);
+ 			if (this.#tokenizer.lineCount === document.lineCount) return update;
+ 		} catch (error) {
+ 			if (!(error instanceof RangeError)) throw error;
 diff --git a/dist/layout/FileLayout.js b/dist/layout/FileLayout.js
 index 2ef0e20..b92af7d 100644
 --- a/dist/layout/FileLayout.js
@@ -636,6 +945,309 @@ index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940
  function areTokensEqual(a, b) {
  	if (a === b) return true;
  	if (a.length !== b.length) return false;
+diff --git a/dist/search/SearchPanelWidget.js b/dist/search/SearchPanelWidget.js
+index 14970e0..baeceb9 100644
+--- a/dist/search/SearchPanelWidget.js
++++ b/dist/search/SearchPanelWidget.js
+@@ -1,3 +1,4 @@
++import { MAX_SEARCH_MATCHES } from "./index.js";
+ import { UNSAFE_CSS_ATTRIBUTE } from "../constants.js";
+ import { resolveFindAgainShortcut, resolveSearchShortcut } from "../editor/command.js";
+ import { h } from "../editor/utils.js";
+@@ -58,6 +59,7 @@ var SearchPanelWidget = class {
+ 			},
+ 			textContent: i18n.t("noSearchResults")
+ 		});
++		let limited = false;
+ 		const updateCurrentMatch = (currentMatch) => {
+ 			if (currentMatch === void 0) matchResultElement.textContent = i18n.t("searchResultCount", { count: matches.all.length });
+ 			else {
+@@ -67,12 +69,22 @@ var SearchPanelWidget = class {
+ 					count: matches.all.length
+ 				});
+ 			}
++			if (limited) matchResultElement.textContent += "+";
+ 			matches.current = currentMatch;
+ 		};
+ 		let matchesUpdated = false;
+ 		const updateMatches = (options) => {
+ 			matchesUpdated = true;
+-			const result = searchParams.text !== "" ? search(getSearchParamsSnapshot()) : { matches: [] };
++			let result = searchParams.text !== "" ? search(getSearchParamsSnapshot()) : { matches: [] };
++			limited = result.matches.length > MAX_SEARCH_MATCHES;
++			if (limited) {
++				const preferred = result.preferredMatch;
++				const extra = result.matches[MAX_SEARCH_MATCHES];
++				result = {
++					matches: result.matches.slice(0, MAX_SEARCH_MATCHES),
++					preferredMatch: preferred != null && isSameMatch(preferred, extra) ? result.matches[0] : preferred
++				};
++			}
+ 			matches.all = result.matches;
+ 			const noMatches = matches.all.length === 0;
+ 			prevButton.disabled = noMatches;
+@@ -140,17 +152,20 @@ var SearchPanelWidget = class {
+ 			this.cleanup();
+ 		};
+ 		this.#close = close;
+-		const iconButton = (opts) => h("button", {
+-			type: "button",
+-			title: opts.label,
+-			ariaLabel: opts.label,
+-			dataset: {
+-				searchIcon: "",
+-				...opts.dataset
+-			},
+-			innerHTML: getEditorIconSvg(opts.icon, opts.size ?? 16),
+-			onclick: opts.onClick
+-		});
++		const labels = new Map();
++		const iconButton = (opts) => {
++			const button = h("button", {
++				type: "button",
++				dataset: {
++					searchIcon: "",
++					...opts.dataset
++				},
++				innerHTML: getEditorIconSvg(opts.icon, opts.size ?? 16),
++				onclick: opts.onClick
++			});
++			labels.set(button, opts.label);
++			return button;
++		};
+ 		const makeToggle = (icon, title, key) => {
+ 			const button = iconButton({
+ 				icon,
+@@ -165,12 +180,11 @@ var SearchPanelWidget = class {
+ 			button.ariaPressed = String(searchParams[key]);
+ 			return button;
+ 		};
+-		const caseSensitiveToggle = makeToggle("case", i18n.t("matchCase"), "caseSensitive");
+-		const wholeWordToggle = makeToggle("whole-word", i18n.t("wholeWord"), "wholeWord");
+-		const regexToggle = makeToggle("regex", i18n.t("regularExpression"), "regex");
++		const caseSensitiveToggle = makeToggle("case", "matchCase", "caseSensitive");
++		const wholeWordToggle = makeToggle("whole-word", "wholeWord", "wholeWord");
++		const regexToggle = makeToggle("regex", "regularExpression", "regex");
+ 		this.#inputElement = h("input", {
+ 			type: "text",
+-			placeholder: i18n.t("searchPlaceholder"),
+ 			dataset: "search",
+ 			value: defaultQuery,
+ 			oninput: (e) => {
+@@ -180,10 +194,7 @@ var SearchPanelWidget = class {
+ 			onkeydown: (e) => {
+ 				if (e.isComposing || e.keyCode === 229) return;
+ 				const shortcut = resolveSearchShortcut(e);
+-				if (e.key === "Escape") {
+-					e.preventDefault();
+-					close();
+-				} else if (e.key === "Enter") {
++				if (e.key === "Enter") {
+ 					e.preventDefault();
+ 					findNextMatch(e.shiftKey, true);
+ 				} else if (shortcut === "next" || shortcut === "previous") {
+@@ -218,14 +229,14 @@ var SearchPanelWidget = class {
+ 		});
+ 		const prevButton = iconButton({
+ 			icon: "arrow-up",
+-			label: i18n.t("previousMatch"),
++			label: "previousMatch",
+ 			onClick: () => {
+ 				findNextMatch(true);
+ 			}
+ 		});
+ 		const nextButton = iconButton({
+ 			icon: "arrow-down",
+-			label: i18n.t("nextMatch"),
++			label: "nextMatch",
+ 			onClick: () => {
+ 				findNextMatch();
+ 			}
+@@ -238,13 +249,12 @@ var SearchPanelWidget = class {
+ 		});
+ 		const closeElement = iconButton({
+ 			icon: "close",
+-			label: i18n.t("closeSearch"),
++			label: "closeSearch",
+ 			onClick: close,
+ 			dataset: { searchClose: "" }
+ 		});
+ 		const replaceInputElement = h("input", {
+ 			type: "text",
+-			placeholder: i18n.t("replacePlaceholder"),
+ 			dataset: "replace",
+ 			value: "",
+ 			oninput: (e) => {
+@@ -254,10 +264,7 @@ var SearchPanelWidget = class {
+ 			onkeydown: (e) => {
+ 				if (e.isComposing || e.keyCode === 229) return;
+ 				const findAgain = resolveFindAgainShortcut(e);
+-				if (e.key === "Escape") {
+-					e.preventDefault();
+-					close();
+-				} else if (e.key === "Enter") {
++				if (e.key === "Enter") {
+ 					e.preventDefault();
+ 					replaceCurrentMatch();
+ 				} else if (findAgain !== void 0) {
+@@ -281,17 +288,17 @@ var SearchPanelWidget = class {
+ 			},
+ 			children: [iconButton({
+ 				icon: "replace",
+-				label: i18n.t("replaceMatch"),
++				label: "replaceMatch",
+ 				onClick: replaceCurrentMatch
+ 			}), iconButton({
+ 				icon: "replace-all",
+-				label: i18n.t("replaceAllMatches"),
++				label: "replaceAllMatches",
+ 				onClick: replaceAllMatches
+ 			})]
+ 		});
+ 		const replaceToggleElement = iconButton({
+ 			icon: "chevron",
+-			label: i18n.t("toggleReplace"),
++			label: "toggleReplace",
+ 			dataset: { replaceToggle: "" },
+ 			onClick: () => {
+ 				if (gridElement.dataset.mode === "replace") applyMode("find");
+@@ -302,6 +309,13 @@ var SearchPanelWidget = class {
+ 			}
+ 		});
+ 		const gridElement = h("div", {
++			onkeydown: (e) => {
++				if (e.key !== "Escape") return;
++				e.stopPropagation();
++				if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
++				e.preventDefault();
++				close();
++			},
+ 			dataset: {
+ 				searchGrid: "",
+ 				mode: normalizeMode(mode)
+@@ -359,7 +373,16 @@ var SearchPanelWidget = class {
+ 			if (matchesUpdated || !this.#host.isConnected) return;
+ 			updateMatches();
+ 		};
++		this.onMessagesChange = () => {
++			for (const [button, key] of labels) button.title = button.ariaLabel = i18n.t(key);
++			this.#inputElement.placeholder = this.#inputElement.ariaLabel = i18n.t("searchPlaceholder");
++			replaceInputElement.placeholder = replaceInputElement.ariaLabel = i18n.t("replacePlaceholder");
++			if (matches.all.length > 0) updateCurrentMatch(matches.current);
++			else matchResultElement.textContent = i18n.t("noSearchResults");
++		};
+ 		this.#mount = () => {
++			this.onMessagesChange();
++			i18n.subscribe(this);
+ 			containerElement.before(this.#host);
+ 			this.#inputElement.select();
+ 			emitState();
+@@ -375,6 +398,9 @@ var SearchPanelWidget = class {
+ 	getBounds() {
+ 		return this.#widgetElement.getBoundingClientRect();
+ 	}
++	getQuery() {
++		return this.#inputElement.value;
++	}
+ 	hasQuery() {
+ 		return this.#inputElement.value !== "";
+ 	}
+@@ -405,6 +431,7 @@ var SearchPanelWidget = class {
+ 	}
+ 	cleanup() {
+ 		this.#closed = true;
++		i18n.unsubscribe(this);
+ 		dequeueRender(this.#initializeMatches);
+ 		this.#host.remove();
+ 	}
+diff --git a/dist/search/index.js b/dist/search/index.js
+index 0b892e0..81341eb 100644
+--- a/dist/search/index.js
++++ b/dist/search/index.js
+@@ -37,6 +37,16 @@ function isNewlineSpanningSearch(text, isRegex) {
+ }
+ function collectSearchMatchesLineByLine(document, pattern, wholeWord, limit, onMatch) {
+ 	const out = [];
++	visitSearchMatches(document, pattern, wholeWord, (start, match, line) => {
++		const end = start + match[0].length;
++		const range = [start, end];
++		out.push(range);
++		onMatch?.(range, out.length - 1, line, match.index, match.index + match[0].length);
++		return out.length >= limit;
++	});
++	return out;
++}
++function visitSearchMatches(document, pattern, wholeWord, visit) {
+ 	const charAt = (offset) => document.charAt(offset);
+ 	for (let line = 0; line < document.lineCount; line++) {
+ 		const lineText = document.getLineText(line);
+@@ -50,24 +60,60 @@ function collectSearchMatchesLineByLine(document, pattern, wholeWord, limit, onM
+ 				pattern.lastIndex = advancePastEmptyMatch(lineText, rel);
+ 				continue;
+ 			}
++			if (!pattern.unicode && match.some((part) => part != null && !part.isWellFormed())) continue;
+ 			const docStart = lineStart + rel;
+ 			if (!wholeWord || isWholeWordAtDocOffsets(docStart, fragment.length, document.textLength, charAt)) {
+-				const range = [docStart, docStart + fragment.length];
+-				out.push(range);
+-				onMatch?.(range, out.length - 1, line, rel, rel + fragment.length);
+-				if (out.length >= limit) return out;
++				if (visit(docStart, match, line)) return;
+ 			}
+ 			if (rel === pattern.lastIndex) pattern.lastIndex = advancePastEmptyMatch(lineText, rel);
+ 		}
+ 	}
+-	return out;
++}
++// The navigation list is bounded. Replace All must still visit every match in the
++// original document exactly once and keep a single undo step.
++export function buildAllReplacementEdits(document, params, selectionOffsets) {
++	const source = document.getTextSlice(0, Infinity);
++	const pattern = compileSearchRegExp(params.text, params.regex, params.caseSensitive);
++	const edges = selectionOffsets?.flat().sort((a, b) => a - b) ?? [];
++	let edge = 0;
++	const edits = [];
++	const expand = params.regex && params.replaceText.includes("$");
++	visitSearchMatches({
++		textLength: source.length,
++		lineCount: document.lineCount,
++		getLineText: (line) => document.getLineText(line),
++		getLineStartOffset: (line) => document.offsetAt({ line, character: 0 }),
++		charAt: (offset) => source.charAt(offset)
++	}, pattern, params.wholeWord, (start, match) => {
++		const end = start + match[0].length;
++		const text = expand ? expandReplaceString(params.replaceText, match) : params.replaceText;
++		// Bound the number of undo records on repetitive text, but never group
++		// across a selection edge: an offset inside an edit maps to its end.
++		const last = edits.at(-1);
++		if (last != null && end <= (edges[edge] ?? Infinity) && end - last.start <= 512 && start - last.end <= 32) {
++			last.text += source.slice(last.end, start) + text;
++			last.end = end;
++		} else {
++			while (edge < edges.length && edges[edge] < start) edge++;
++			edits.push({ start, end, text });
++		}
++	});
++	return edits;
+ }
+ function escapeRegExp(text) {
+ 	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+ }
+ function compileSearchRegExp(source, isRegex, caseSensitive) {
+ 	const body = isRegex ? source : escapeRegExp(source);
+-	return new RegExp(body, `g${caseSensitive ? "" : "i"}${isRegex ? "m" : ""}`);
++	const flags = (caseSensitive ? "g" : "gi") + (isRegex ? "m" : "");
++	try {
++		// Match a code point once. Half a surrogate pair normalizes to the same
++		// editor range as the other half, producing overlapping replacements.
++		return new RegExp(body, flags + "u");
++	} catch {
++		// Keep accepting legacy identity escapes such as backslash-hyphen.
++		return new RegExp(body, flags);
++	}
+ }
+ function isWordSeparatorCharCode(charCode) {
+ 	if (charCode <= 32 || charCode === 127) return true;
 diff --git a/dist/utils/areRenderRangesEqual.js b/dist/utils/areRenderRangesEqual.js
 index 68f88da..ddbbb11 100644
 --- a/dist/utils/areRenderRangesEqual.js

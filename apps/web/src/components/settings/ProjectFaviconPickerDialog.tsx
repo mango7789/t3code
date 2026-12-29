@@ -98,11 +98,7 @@ export function ProjectFaviconPickerDialog(props: {
   return (
     <CommandDialog open={props.open} onOpenChange={props.onOpenChange}>
       {props.open ? (
-        <CommandDialogPopup
-          aria-label={gt`Choose project icon`}
-          className="overflow-hidden"
-          onBackdropPointerDown={() => props.onOpenChange(false)}
-        >
+        <CommandDialogPopup aria-label={gt`Choose project icon`} className="overflow-hidden">
           <CommandPaletteContent
             aria-label={gt`Choose project icon`}
             autoHighlight="always"

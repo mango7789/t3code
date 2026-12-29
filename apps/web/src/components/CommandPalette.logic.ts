@@ -41,7 +41,6 @@ import { filterFilesystemBrowseEntries } from "@t3tools/client-runtime/state/fil
 import { type ReactNode } from "react";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
-import { formatRelativeTimeLabel } from "../timestampFormat";
 import { type Project, type SidebarThreadSummary, type Thread } from "../types";
 
 export const RECENT_THREAD_LIMIT = 12;
@@ -249,6 +248,7 @@ export interface CommandPaletteItem {
   /** Keeps project paths and thread details on their own line. */
   readonly descriptionBelow?: boolean;
   readonly threadContentMatch?: CommandPaletteThreadContentMatch;
+  /** Raw ISO timestamp. Only visible rows need a localized relative label. */
   readonly timestamp?: string;
   /** Thread rows rank by this, with use history, instead of by `searchTerms`. */
   readonly threadSearch?: ThreadSearchSubject;
@@ -558,11 +558,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
         title: thread.title,
         description,
         descriptionBelow: true,
-        timestamp: formatRelativeTimeLabel(
-          thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
-          undefined,
-          resolve,
-        ),
+        timestamp: thread.latestUserMessageAt ?? thread.updatedAt ?? thread.createdAt,
         icon: input.icon,
       },
       leadingContent ? { titleLeadingContent: leadingContent } : {},
@@ -585,6 +581,7 @@ function rankPaletteItem(
   normalizedQuery: string,
   now: number,
   options: { readonly typos: boolean },
+  scoreItem = scorePaletteItem,
 ): {
   readonly score: number;
   readonly quality: number;
@@ -595,7 +592,7 @@ function rankPaletteItem(
   readonly pickedAt?: number;
   readonly pickedExactly?: boolean;
 } | null {
-  const match = scorePaletteItem(item, normalizedQuery, now, options);
+  const match = scoreItem(item, normalizedQuery, now, options);
   // A row listed last in its group (a keybinding setting, the open thread)
   // does not decide where the group sits.
   return match && item.secondary ? { ...match, groupQuality: 0 } : match;
@@ -619,6 +616,28 @@ function scorePaletteItem(
   return match && (item.title === terms[0] ? match : { ...match, ranges: [] });
 }
 
+// Message results and keyboard interaction can update the groups several times for a single
+// keystroke. Reuse only the score, so order, hints and actions still come from the latest groups.
+export function createPaletteItemScorer(): typeof scorePaletteItem {
+  type Match = ReturnType<typeof scorePaletteItem>;
+  const scores = new WeakMap<
+    ThreadSearchSubject | PaletteItem,
+    { query: string; now: number; exact?: Match; fuzzy?: Match }
+  >();
+  return (item, query, now, options) => {
+    const key = item.threadSearch ?? item;
+    let entry = scores.get(key);
+    if (!entry || entry.query !== query || entry.now !== now) {
+      entry = { query, now };
+      scores.set(key, entry);
+    }
+    const mode = options.typos ? "fuzzy" : "exact";
+    // A miss is a reusable null. An absent entry has not been scored in this mode yet.
+    if (entry[mode] === undefined) entry[mode] = scorePaletteItem(item, query, now, options);
+    return entry[mode];
+  };
+}
+
 /**
  * Equal match classes put commands before threads, so "new" runs "New thread".
  * Exact message phrases go after whole names and before weaker matches.
@@ -638,6 +657,7 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    scoreItem?: typeof scorePaletteItem;
     now?: number;
   },
   resolve: MessageResolver = mSource,
@@ -712,7 +732,7 @@ export function filterCommandPaletteGroups(
   const now = input.now ?? Date.now();
   const ranked = rankSearchGroups(
     searchableGroups.map((group) => ({ group, items: group.items })),
-    (item, options) => rankPaletteItem(item, normalizedQuery, now, options),
+    (item, options) => rankPaletteItem(item, normalizedQuery, now, options, input.scoreItem),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const messageItems = searchesEverything ? (input.threadMessageItems ?? []) : [];

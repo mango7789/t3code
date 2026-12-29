@@ -10,6 +10,7 @@ import { FILE_EXPLORER_ROW_CLASS, FilePanelLayoutContext } from "./filePanelLayo
 import { includeLanguage } from "./sourceDecorations";
 import { SOURCE_PANE_CLASS, SourceTools } from "./SourceTools";
 import { useFileFolding } from "./fileFolding";
+import { mixedLineEndings } from "./editorLineEndings";
 import { useGitGutter, withChangeBlock, InlineChange } from "./useGitGutter";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
@@ -18,6 +19,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "~/i18n/messages";
 import { useFilePreviewReveal } from "~/fileContextMenu";
 import { FileComparison } from "./FileComparison";
+import { FileSaveConflict } from "./FileSaveConflict";
 import { joinHostPath } from "./filePath";
 import { ProjectContentSearch } from "../search/ProjectContentSearchDialog";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
@@ -43,8 +45,7 @@ import {
   binaryPreviewKind,
   filePreviewKind,
 } from "@t3tools/shared/filePreview";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import { useAtomValue } from "@effect/atom-react";
 import { normalizeLineBreaks, type FileContents, type SelectedLineRange } from "@pierre/diffs";
 import {
   Editor,
@@ -55,7 +56,6 @@ import {
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "./useEditableAfterHighlight";
-import { useFilesystemReadAccess } from "~/state/filesystem";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -67,6 +67,7 @@ import {
   lazy,
   Suspense,
   useContext,
+  useId,
   useImperativeHandle,
   useLayoutEffect,
   useEffect,
@@ -87,7 +88,7 @@ import { MediaActions, type MediaActionSource } from "~/components/media/MediaAc
 import { useRemoteOpenState } from "~/remoteOpen";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
-import { sourceCharacter } from "./fileLineReveal";
+import { searchMatchPosition, sourceCharacter } from "./fileLineReveal";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
@@ -128,6 +129,7 @@ import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import {
+  keepCaretVisibleOnWrap,
   PreviewPositionKey,
   previewPositionKey,
   rememberFileCaret,
@@ -180,16 +182,11 @@ import {
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
-import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import {
   getOptimisticProjectFileQueryData,
   getProjectFileContents,
-  getProjectFileQueryAtom,
-  setProjectFileQueryData,
   useProjectFileQuery,
 } from "./projectFilesQueryState";
-
-const NO_FILE_REVISION_ATOM = Atom.make(null);
 
 interface FilePreviewPanelProps {
   secondary?: boolean;
@@ -670,13 +667,14 @@ function editableFileContents(
   cwd: string,
   relativePath: string,
   contents: string,
-): FileContents {
-  return {
+) {
+  const file: FileContents = {
     name: relativePath,
     contents,
     ...includeLanguage(relativePath, contents),
     cacheKey: `editor:${environmentId}:${projectFileCacheKey(cwd, relativePath, contents)}`,
   };
+  return { file, preserveEndings: mixedLineEndings(contents) };
 }
 
 function WorkspaceSourcePreview({
@@ -699,6 +697,7 @@ interface EditableFileSurfaceProps {
   relativePath: string;
   composerDraftTarget: ScopedThreadRef | DraftId;
   contents: string;
+  contentVersion: string | undefined;
   resolvedTheme: "light" | "dark";
   revealRequestId: number;
   wordWrap: boolean;
@@ -719,6 +718,7 @@ function EditableFileSurface({
   relativePath,
   composerDraftTarget,
   contents,
+  contentVersion,
   resolvedTheme,
   revealRequestId,
   wordWrap,
@@ -755,10 +755,10 @@ function EditableFileSurface({
     surfaceRef.current = node;
     setScrollContainer(node?.querySelector<HTMLElement>(".file-preview-virtualizer") ?? null);
   };
-  const saveTarget = { environmentId, cwd, relativePath };
+  const saveTarget = { environmentId, cwd, relativePath, contentVersion };
   useFileSaveSession(saveTarget, onPendingChange);
   // Retain file identity for echoed editor changes; only external changes replace the editor's draft.
-  const [externalFile, setExternalFile] = useState(() =>
+  const [{ file: externalFile, preserveEndings }, setExternalFile] = useState(() =>
     editableFileContents(environmentId, cwd, relativePath, contents),
   );
   const [editedContents, setEditedContents] = useState<string | null>(null);
@@ -833,16 +833,20 @@ function EditableFileSurface({
       editor.getEditState()?.document?.clearHistory();
       return;
     }
-    if (file.contents === getProjectFileContents(environmentId, cwd, relativePath)) return;
+    const previous = getProjectFileContents(environmentId, cwd, relativePath) ?? contents;
     const document = editor.getEditState()?.document;
+    const nextContents =
+      document && preserveEndings
+        ? preserveEndings(file.contents, changes, document)
+        : file.contents;
+    if (nextContents === previous) return;
     const change = changes.length === 1 ? changes[0] : undefined;
     if (change && document && change.range.start.line === change.range.end.line) {
       const { line } = change.range.start;
       folding.noteLineEdit(file.contents, document, line);
     }
-    setEditedContents(file.contents);
-    setProjectFileQueryData(environmentId, cwd, relativePath, file.contents);
-    changeFileSaveSession(saveTarget, file.contents);
+    setEditedContents(nextContents);
+    changeFileSaveSession(saveTarget, nextContents, previous);
     if (!nextLineAnnotations || (nextLineAnnotations.length === 0 && lineAnnotations.length === 0))
       return;
     const remapped = remapFileCommentAnnotations(
@@ -1151,6 +1155,7 @@ function RenderedMarkdownSurface({
   cwd,
   relativePath,
   contents,
+  contentVersion,
   threadRef,
   workspaceMutationId,
   readOnly,
@@ -1169,7 +1174,7 @@ function RenderedMarkdownSurface({
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
-  const saveTarget = { environmentId, cwd, relativePath };
+  const saveTarget = { environmentId, cwd, relativePath, contentVersion };
   useFileSaveSession(saveTarget, onPendingChange);
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const onTaskListChange = readOnly
@@ -1179,8 +1184,7 @@ function RenderedMarkdownSurface({
           getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? contents;
         const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
         if (nextContents === currentContents) return;
-        setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-        changeFileSaveSession(saveTarget, nextContents);
+        changeFileSaveSession(saveTarget, nextContents, currentContents);
       };
 
   return (
@@ -1367,16 +1371,17 @@ function FilePreviewPanelContent({
   const isHtml = relativePath !== null && !isPdf && isBrowserPreviewFile(relativePath);
   const isHostFile =
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
-  const fileAccess = useFilesystemReadAccess(environmentId, m);
-  const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope) && !mirror;
   const file = useProjectFileQuery(
     environmentId,
     cwd,
     relativePath,
     attachment === undefined && relativePath !== null,
+    selectedFilePending ? undefined : workspaceMutationId,
     m,
   );
+  const fileAccess = file.access;
+  const { canReadFiles } = fileAccess;
   const previewLimit = previewLimitBytes(filePreviewKind({ name: relativePath ?? "" }));
   const blockedSize =
     attachment === undefined && file.data?.truncated && file.data.byteLength > previewLimit
@@ -1533,12 +1538,15 @@ function FilePreviewPanelContent({
     file.data?.truncated === true;
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
   const contentFocusRef = useRef<HTMLDivElement>(null);
+  const contentFocusId = useId();
   const fileEditorRef = useRef<FileEditor | null>(null);
   const navigation = useFileNavigation();
   const definitionHost = useRef<HTMLDivElement | null>(null);
-  const caret = useStableCallback(
-    () => fileEditorRef.current?.getViewState().selections?.[0]?.start,
-  );
+  const caret = useStableCallback(() => {
+    // Pierre keeps the primary selection last and stores its bounds in document order.
+    const primary = fileEditorRef.current?.getViewState().selections?.at(-1);
+    return primary?.direction === -1 ? primary.start : primary?.end;
+  });
   const currentLocation = useStableCallback((): FileLocation => {
     const position = caret();
     if (position)
@@ -1559,7 +1567,9 @@ function FilePreviewPanelContent({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- record position requests while this editor is the active source of navigation
   useEffect(() => {
     if (mirror || !relativePath || attachment || !mayOpenEditor) return;
-    return navigation.trackReveals(threadRef, relativePath, currentLocation);
+    return navigation.trackReveals(threadRef, relativePath, () =>
+      fileEditorRef.current ? currentLocation() : undefined,
+    );
   }, [mirror, relativePath, attachment, mayOpenEditor, navigation, threadRef, currentLocation]);
   const openLocation = (target: FileLocation) => {
     definitionHost.current?.focus({ preventScroll: true });
@@ -1630,7 +1640,11 @@ function FilePreviewPanelContent({
         });
         return;
       }
-      const destination = { path: target.relativePath, line: target.line, character: 0 };
+      const destination = {
+        path: target.relativePath,
+        line: target.line,
+        character: target.character ?? 0,
+      };
       navigation.jump(
         { path: relativePath, line: position.line + 1, character: position.character },
         destination,
@@ -1671,10 +1685,15 @@ function FilePreviewPanelContent({
     revealRequestId,
     threadRef.threadId,
   ]);
+  const positionKey = useContext(PreviewPositionKey);
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;
     if (!editor || content === null || content.ownerDocument.activeElement !== content) return;
+    // Clicking outside dismisses the selection. Resume at the saved end, never a stale range.
+    if (!editor.getViewState().selections?.length) {
+      restoreFileCaret(positionKey, revealRequestId, editor);
+    }
     // Without a caret the editor focuses with no selection, so no caret shows and typing
     // lands on whatever the browser selection held.
     const hasCaret = Boolean(editor.getViewState().selections?.length);
@@ -1740,7 +1759,6 @@ function FilePreviewPanelContent({
         ? resolvePathLinkTarget(relativePath, cwd)
         : null;
   const previewReveal = useFilePreviewReveal(environmentId, previewPath ? absolutePath : null, cwd);
-  const positionKey = useContext(PreviewPositionKey);
   const fileLineReveal = useFileLineReveal(
     relativePath,
     positionKey,
@@ -1754,16 +1772,6 @@ function FilePreviewPanelContent({
         }
       : undefined,
   );
-  // Mounting the file read under the workspace mutation id refetches it after each mutation.
-  useAtomMount(
-    canReadFiles && attachment === undefined && relativePath !== null && !selectedFilePending
-      ? revisionedQuery(
-          getProjectFileQueryAtom(environmentId, cwd, relativePath),
-          workspaceMutationId,
-        )
-      : NO_FILE_REVISION_ATOM,
-  );
-
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the current crumb is in view after commit and when it narrows
   useEffect(() => {
     const breadcrumbs = breadcrumbRef.current;
@@ -1982,8 +1990,33 @@ function FilePreviewPanelContent({
       !attachment &&
       !isHostFile &&
       !mirror &&
-      !canWriteFiles &&
-      !fileAccess.isPending ? (
+      file.data &&
+      file.conflictingFile !== undefined ? (
+        <FileSaveConflict
+          key={relativePath}
+          target={{ environmentId, cwd, relativePath }}
+          draft={file.data}
+          disk={file.conflictingFile}
+          canWrite={canWriteFiles}
+          pending={file.isPending}
+          refresh={file.refresh}
+          onPendingChange={handlePendingChange}
+          onResolved={() => {
+            // The trigger disappears. Wait for both dialogs to release this exact pane.
+            const content = contentFocusRef.current;
+            if (content)
+              requestWorkspaceFocus(
+                { area: "panel", selector: `[data-file-content-focus="${contentFocusId}"]` },
+                content.ownerDocument,
+              );
+          }}
+        />
+      ) : relativePath &&
+        !attachment &&
+        !isHostFile &&
+        !mirror &&
+        !canWriteFiles &&
+        !fileAccess.isPending ? (
         <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
@@ -2017,6 +2050,8 @@ function FilePreviewPanelContent({
             event.preventDefault();
             event.stopPropagation();
             if (event.repeat) return;
+            if (fileEditorRef.current)
+              keepCaretVisibleOnWrap(event.currentTarget, fileEditorRef.current);
             const next = new Set(wrappedFiles);
             if (wordWrap) next.delete(relativePath);
             else next.add(relativePath);
@@ -2034,7 +2069,7 @@ function FilePreviewPanelContent({
               ref={contentFocusRef}
               tabIndex={-1}
               data-workspace-focus-default
-              data-file-content-focus
+              data-file-content-focus={contentFocusId}
               aria-label={gt`File contents`}
               className="sr-only"
               onFocus={() => queueMicrotask(focusEditorFromContent)}
@@ -2190,6 +2225,7 @@ function FilePreviewPanelContent({
                 relativePath={relativePath}
                 threadRef={threadRef}
                 contents={file.data.contents}
+                contentVersion={file.data.contentVersion}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
                 readOnly={
@@ -2229,6 +2265,7 @@ function FilePreviewPanelContent({
                   relativePath={relativePath}
                   composerDraftTarget={composerDraftTarget}
                   contents={file.data.contents}
+                  contentVersion={file.data.contentVersion}
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
@@ -2344,7 +2381,9 @@ function FilePreviewPanelContent({
                 );
                 if (compact) setBrowseRequest(null);
                 layout.update({ comparison: null, search: !compact });
-                useRightPanelStore.getState().openFile(threadRef, path, match.lineNumber, "kept");
+                useRightPanelStore
+                  .getState()
+                  .openFile(threadRef, path, searchMatchPosition(match), "kept");
               }}
             />
           ) : null}

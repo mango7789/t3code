@@ -376,4 +376,13 @@ it("clears pointer highlights on leave and keeps the current thread marked", asy
   expect(page.getByText("Thread thread-c").element().closest('[aria-current="true"]')).toBeTruthy();
   await userEvent.keyboard("{ArrowDown}");
   await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
+
+  // Clearing the query must also reset virtual focus, even when the old index is still valid.
+  await search.fill("thread-");
+  await userEvent.keyboard("{End}");
+  await expect.element(row).toHaveAttribute("data-highlighted");
+  await search.fill("");
+  await expect.element(page.getByRole("option").first()).toHaveAttribute("data-highlighted");
+  await expect.element(row).toHaveAttribute("aria-posinset", "2");
+  await expect.element(row).toHaveAttribute("aria-setsize", "2");
 });

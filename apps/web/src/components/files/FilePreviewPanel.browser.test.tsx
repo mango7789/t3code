@@ -6,7 +6,7 @@ import {
   type ProjectReadFileResult,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { StrictMode, type ReactNode } from "react";
+import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
+  fileListeners: new Set<() => void>(),
   writeFile: vi.fn(),
   assetUrl: { _tag: "Loading" } as import("~/assets/assetUrls").AssetUrlState,
   assetUrlForRevision: null as
@@ -163,24 +164,47 @@ vi.mock(import("../DiffWorkerPoolProvider"), () => ({
 }));
 vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
-  useProjectFileQuery: () => ({
-    data: state.file,
-    error: null,
-    isPending: false,
-    readError: state.readError,
-    isNotFile: false,
-    isFile: true,
-    refresh: state.fileRefresh,
-  }),
+  useProjectFileQuery: () => {
+    // Without this notification the parent keeps supplying the disk version
+    // and the editor treats an immediate undo as a reload.
+    const staged = useSyncExternalStore(
+      (notify) => {
+        state.fileListeners.add(notify);
+        return () => state.fileListeners.delete(notify);
+      },
+      () => state.optimistic,
+    );
+    return {
+      access: { canReadFiles: true, isPending: false, error: null },
+      data: staged && staged.relativePath === state.file?.relativePath ? staged : state.file,
+      error: null,
+      isPending: false,
+      readError: state.readError,
+      isNotFile: false,
+      isFile: true,
+      refresh: state.fileRefresh,
+    };
+  },
   getOptimisticProjectFileQueryData: () => state.optimistic,
-  getUnsavedProjectFileQueryData: () => null,
+  getProjectFileContents: (_environmentId, _cwd, relativePath) =>
+    state.optimistic?.relativePath === relativePath ? state.optimistic.contents : undefined,
+  getUnsavedProjectFile: () =>
+    state.optimistic ? { saved: false as const, data: state.optimistic } : null,
   setProjectFileQueryData: (
     _environmentId: EnvironmentId,
     _cwd: string,
     relativePath: string,
     contents: string,
+    contentVersion?: string,
   ) => {
-    state.optimistic = { relativePath, contents, truncated: false, byteLength: contents.length };
+    state.optimistic = {
+      relativePath,
+      contents,
+      truncated: false,
+      byteLength: contents.length,
+      contentVersion,
+    };
+    for (const listener of state.fileListeners) listener();
   },
   confirmProjectFileQueryData: () => true,
 }));
@@ -188,9 +212,18 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { FileNavigation, FileNavigationContext } from "./fileNavigation";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
+// Constrain the real viewport so large-file tests only mount their visible rows.
+function installAppStyles() {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  return { [Symbol.dispose]: () => style.remove() };
+}
+
 function setup() {
   const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
   const previous = keys.map((key) => localStorage.getItem(key));
@@ -291,13 +324,10 @@ function toggleWordWrap() {
 
 describe("source file focus", () => {
   it.each(["src/find.ts", "/outside/find.ts"])(
-    "refreshes an open Find field from the new selection in %s",
+    "updates Find from the selection and returns focus to %s on Escape",
     async (relativePath) => {
       using _settings = setup();
-      const style = document.createElement("style");
-      style.textContent = appCss;
-      document.head.append(style);
-      using _style = { [Symbol.dispose]: () => style.remove() };
+      using _style = installAppStyles();
       await getSyntaxHighlighterPromise("typescript");
       const contents = "\n\n\nconst server = 1;\nconst client = server;\nconst serverName = 2;\n";
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
@@ -326,6 +356,29 @@ describe("source file focus", () => {
         ]),
       );
       expect(document.querySelector("[data-file-selection-toolbar]")).toBeNull();
+      // A narrow window hosts the file in a sheet that also dismisses on Escape.
+      const dismiss = vi.fn();
+      screen.container.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") dismiss();
+      });
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          isComposing: true,
+          composed: true,
+          bubbles: true,
+        }),
+      );
+      expect(deepActiveElement()).toBe(input);
+      await userEvent.keyboard("{Tab}");
+      expect(deepActiveElement()).toBeInstanceOf(HTMLButtonElement);
+      await userEvent.keyboard("{Escape}");
+      expect(dismiss).not.toHaveBeenCalled();
+      expect(input.isConnected).toBe(false);
+      await vi.waitFor(() => expect(screen.container.contains(document.activeElement)).toBe(true));
+      await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+      expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement);
+      expect((deepActiveElement() as HTMLInputElement).value).toBe("client");
     },
   );
 
@@ -333,10 +386,7 @@ describe("source file focus", () => {
     "folds nested blocks and reveals original lines in %s",
     async (relativePath) => {
       using _settings = setup();
-      const style = document.createElement("style");
-      style.textContent = appCss;
-      document.head.append(style);
-      using _style = { [Symbol.dispose]: () => style.remove() };
+      using _style = installAppStyles();
       await getSyntaxHighlighterPromise("typescript");
       const contents = [
         "export function formatNames(users: User[]) {",
@@ -401,10 +451,7 @@ describe("source file focus", () => {
 
   it("keeps line selection separate from comments and protects a draft inside a fold", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    using _style = installAppStyles();
     await getSyntaxHighlighterPromise("typescript");
     const contents = "function run() {\n  return [1,2];\n}\n";
     state.file = {
@@ -439,10 +486,7 @@ describe("source file focus", () => {
     "jumps with Ctrl+G and tracks the function in %s",
     async (relativePath) => {
       using _settings = setup();
-      const style = document.createElement("style");
-      style.textContent = appCss;
-      document.head.append(style);
-      using _style = { [Symbol.dispose]: () => style.remove() };
+      using _style = installAppStyles();
       await getSyntaxHighlighterPromise("typescript");
       const contents = [
         "export function buildIndex() {",
@@ -450,8 +494,11 @@ describe("source file focus", () => {
         "}",
       ].join("\n");
       state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      const navigation = new FileNavigation();
       await using screen = await render(
-        <div className="flex h-96 w-96 flex-col">{filePreview(relativePath)}</div>,
+        <FileNavigationContext value={navigation}>
+          <div className="flex h-96 w-96 flex-col">{filePreview(relativePath)}</div>
+        </FileNavigationContext>,
       );
       const root = () => screen.container.querySelector("diffs-container")?.shadowRoot;
       const row = (line: number) => root()?.querySelector<HTMLElement>(`[data-line="${line}"]`);
@@ -483,6 +530,7 @@ describe("source file focus", () => {
           const caret = root()?.querySelector<HTMLElement>("[data-caret]");
           expect(caret?.offsetWidth).toBeGreaterThan(2);
         });
+        await userEvent.keyboard("{Shift>}{ArrowDown}{ArrowDown}{/Shift}");
       } else {
         expect(root()?.querySelector("[data-caret]")).toBeNull();
         const caret = screen.container.querySelector<HTMLElement>("[data-reading-caret]")!;
@@ -494,6 +542,10 @@ describe("source file focus", () => {
       await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
       await userEvent.keyboard("401{Enter}");
       await vi.waitFor(() => expect(row(401)?.hasAttribute("data-jump-line")).toBe(true));
+      if (relativePath.startsWith("src/")) {
+        const target = { path: relativePath, line: 401, character: 0 };
+        expect(navigation.move("back", target, "editor")?.line).toBe(4);
+      }
       if (relativePath.startsWith("/outside/")) {
         expect(getComputedStyle(row(401)!).backgroundColor).not.toBe(
           getComputedStyle(row(402)!).backgroundColor,
@@ -515,10 +567,7 @@ describe("source file focus", () => {
 
   it("keeps long lines intact and enables wrapping only for the chosen file", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    using _style = installAppStyles();
     await getSyntaxHighlighterPromise("typescript");
     const contents = "export const value = " + "item + ".repeat(35) + "last;";
     const panel = (relativePath: string) => {
@@ -539,6 +588,22 @@ describe("source file focus", () => {
     }
     toggleWordWrap();
     await vi.waitFor(() => expect(height()).toBeGreaterThan(initial));
+    await userEvent.click(row()!);
+    await userEvent.keyboard("{Control>}g{/Control}");
+    await vi.waitFor(() => expect(deepActiveElement()).toBeInstanceOf(HTMLInputElement));
+    await userEvent.keyboard("1:188{Enter}");
+    await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
+    toggleWordWrap();
+    await vi.waitFor(() => {
+      expect(height()).toBe(initial);
+      const code = row()!.closest("[data-code]")!;
+      const cursor = code.querySelector("[data-caret]")!.getBoundingClientRect();
+      expect(code.scrollLeft).toBeGreaterThan(0);
+      expect(cursor.left).toBeGreaterThan(code.getBoundingClientRect().left);
+      expect(cursor.right).toBeLessThan(code.getBoundingClientRect().right);
+    });
+    toggleWordWrap();
+    await vi.waitFor(() => expect(height()).toBeGreaterThan(initial));
     await screen.rerender(panel("second.ts"));
     await vi.waitFor(() => expect(height()).toBe(initial));
     expect(state.writeFile).not.toHaveBeenCalled();
@@ -546,10 +611,7 @@ describe("source file focus", () => {
 
   it("hands panel focus to the file's editor, which owns mod+f", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    using _style = installAppStyles();
     await getSyntaxHighlighterPromise("typescript");
     const panel = () => (
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
@@ -591,6 +653,40 @@ describe("source file focus", () => {
     await vi.waitFor(() => expect(editor.textContent).toContain("xabconst server"));
     expect(findField.value).toBe("server");
     editorHasFocus();
+
+    // An outside click clears the editor's selection before panel focus returns.
+    await userEvent.click(findField);
+    expect(focus.focus("panel", false, "[data-file-content-focus]")).toBe(true);
+    await vi.waitFor(editorHasFocus);
+    await userEvent.keyboard("c");
+    await vi.waitFor(() => expect(editor.textContent).toContain("xabcconst server"));
+  });
+
+  it("replaces matches beyond the navigation limit in one undoable edit", async () => {
+    using _settings = setup();
+    using _style = installAppStyles();
+    const contents = "xxxxx\r\nxxxxx\n".repeat(10_001);
+    const relativePath = "matches.txt";
+    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+    await using screen = await render(
+      <div className="flex h-96 w-96 flex-col">{filePreview(relativePath)}</div>,
+    );
+    const editor = () =>
+      screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+    await vi.waitFor(() => expect(editor()).toBeTruthy());
+    editor()!.focus();
+    await userEvent.keyboard("{ControlOrMeta>}{Alt>}f{/Alt}{/ControlOrMeta}");
+    await page.getByRole("textbox", { name: "Search", exact: true }).fill("x");
+    await page.getByRole("textbox", { name: "Replace", exact: true }).fill("y");
+    await page.getByRole("button", { name: "Replace All", exact: true }).click();
+    const replaced = contents.replaceAll("x", "y");
+    await vi.waitFor(() => expect(state.optimistic?.contents === replaced).toBe(true));
+    await userEvent.keyboard("{Escape}");
+    expect(deepActiveElement()).toBe(editor());
+    await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
+    await vi.waitFor(() => expect(state.optimistic?.contents === contents).toBe(true));
   });
 
   it("does not undo a reload from disk back over the reloaded file", async () => {
@@ -689,10 +785,7 @@ describe("source file focus", () => {
 describe("source file scroll", () => {
   it("returns a file tab to where it was scrolled after another file was shown", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    using _style = installAppStyles();
     await getSyntaxHighlighterPromise("typescript");
     const sourceFile = (relativePath: string, lines: number) => {
       const contents = Array.from({ length: lines }, (_, i) => `const line${i} = ${i};`).join("\n");
@@ -722,10 +815,7 @@ describe("source file scroll", () => {
 
   it("places a linked line a quarter down a scrolled read-only file, and again when the viewer is rebuilt", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    using _style = installAppStyles();
     await getSyntaxHighlighterPromise("text");
     // Wrapped lines of differing lengths, so the viewer estimates heights until it measures them.
     const contents = Array.from(
@@ -827,10 +917,7 @@ describe("source file scroll", () => {
     }) => {
       using _settings = setup();
       localStorage.setItem("t3code.renderMarkdown", "false");
-      const style = document.createElement("style");
-      style.textContent = appCss;
-      document.head.append(style);
-      using _style = { [Symbol.dispose]: () => style.remove() };
+      using _style = installAppStyles();
       await getSyntaxHighlighterPromise("markdown");
 
       const lines = Array.from({ length: 400 }, (_, index) => `line ${index + 1} markdown content`);
@@ -992,6 +1079,38 @@ describe("rendered Markdown task saves", () => {
       },
     });
   });
+
+  it("uses a newly confirmed version even when the rendered Markdown row has not changed", async () => {
+    using _settings = setup();
+    const contents = "- [x] First\n- [ ] Second\n";
+    const panel = (contentVersion: string) => {
+      state.file = {
+        relativePath: "tasks.md",
+        contents,
+        byteLength: contents.length,
+        truncated: false,
+        contentVersion,
+      };
+      return filePreview("tasks.md");
+    };
+    await using screen = await render(panel("base"));
+    await expect.element(screen.getByRole("checkbox").last()).toBeInTheDocument();
+    await screen.rerender(panel("after-first-save"));
+    using _timers = fakeTimers();
+    const checkboxes =
+      screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    await act(async () => checkboxes[1]!.click());
+    await vi.advanceTimersByTimeAsync(500);
+    expect(state.writeFile).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        cwd: "/workspace",
+        relativePath: "tasks.md",
+        contents: "- [x] First\n- [x] Second\n",
+        expectedVersion: "after-first-save",
+      },
+    });
+  });
 });
 
 describe("workspace document previews", () => {
@@ -1150,10 +1269,7 @@ describe("rendered Markdown select all", () => {
 describe("rendered Markdown fragment links", () => {
   it("scrolls to a heading in a piece the list has not mounted yet", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    using _style = installAppStyles();
     const sections = Array.from(
       { length: 40 },
       (_, index) => `## Part ${index}\n\n${"Words. ".repeat(80)}`,
@@ -1198,10 +1314,7 @@ describe("rendered Markdown relative images", () => {
 describe("source file highlight quoting", () => {
   it("quotes a multi-line highlighted selection into the composer and opens comment form from the context menu", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    using _style = installAppStyles();
     await getSyntaxHighlighterPromise("typescript");
     const quoteThread = {
       environmentId,
@@ -1297,10 +1410,7 @@ describe("source file highlight quoting", () => {
 
   it("clears the selection on Escape and when the file reloads from disk", async () => {
     using _settings = setup();
-    const style = document.createElement("style");
-    style.textContent = appCss;
-    document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    using _style = installAppStyles();
     await getSyntaxHighlighterPromise("typescript");
     const dismissThread = {
       environmentId,
@@ -1357,10 +1467,7 @@ describe("live mirror reading anchor", () => {
     "keeps the visible line anchored across edits above and below the viewport (wordWrap=%s)",
     async (wordWrap) => {
       using _settings = setup();
-      const style = document.createElement("style");
-      style.textContent = appCss;
-      document.head.append(style);
-      using _style = { [Symbol.dispose]: () => style.remove() };
+      using _style = installAppStyles();
       await getSyntaxHighlighterPromise("typescript");
       const { default: ReadOnlySourcePreview } = await import("./ReadOnlySourcePreview");
       const lines = Array.from(

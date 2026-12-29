@@ -704,6 +704,8 @@ type MessagesTimelineRowContent =
       message: ChatMessage;
       projectedItem?: OrchestrationV2ProjectedTurnItem;
       showAssistantMeta: boolean;
+      /** Original estimate group when a streamed reply or its action strip changes height. */
+      heightGroup?: string;
       /** The footer moved to an assistant-meta row below this run's trailing rows. */
       assistantMetaBelow?: boolean;
       suppressEmptyResponse?: boolean;
@@ -3216,6 +3218,29 @@ export function deriveMessagesTimelineRowsWithState(
   };
 }
 
+const INDIVIDUAL_HEIGHT_THRESHOLD = 4000;
+
+// LegendList reuses type averages across threads. A table can be many times
+// taller than a paragraph with the same number of characters.
+export function timelineItemType(row: MessagesTimelineRow): string {
+  if (row.kind !== "message") return row.kind;
+  const { id, role, text, streaming } = row.message;
+  // Extreme heights need their own estimates to avoid nested-update loops.
+  if (text.length >= INDIVIDUAL_HEIGHT_THRESHOLD) return `message:${id}`;
+  if (row.heightGroup) return row.heightGroup;
+  // Keep prompt and attachment recycling pools together.
+  if (role === "user") return text.length < 2000 ? "message:user:0" : "message:user:1";
+  if (streaming) return "message:live";
+
+  // Approximate wrapped lines, including explicit breaks, without measuring layout.
+  let lines = 1;
+  for (let at = text.indexOf("\n"); at !== -1 && lines < 32; at = text.indexOf("\n", at + 1)) {
+    lines++;
+  }
+  const bucket = Math.floor(Math.log2(lines + text.length / 100));
+  return `message:${row.showAssistantMeta ? "final" : role}:${bucket}`;
+}
+
 export function computeStableMessagesTimelineRows(
   rows: MessagesTimelineRow[],
   previous: MessagesTimelineRow[],
@@ -3235,13 +3260,36 @@ export function computeStableMessagesTimelineRows(
       for (const old of previous) byId.set(old.id, old);
     }
     const old = byId ? byId.get(row.id) : sameSlot;
-    if (old && old !== row && isRowUnchanged(old, row)) {
-      if (result === rows) result = rows.slice();
-      result[index] = old;
+    if (old && old !== row) {
+      const stable = stabilizeTimelineRow(old, row);
+      if (stable !== row) {
+        if (result === rows) result = rows.slice();
+        result[index] = stable;
+      }
     }
     if (result[index] !== sameSlot) unchanged = false;
   }
   return unchanged ? previous : result;
+}
+
+function stabilizeTimelineRow(
+  old: MessagesTimelineRow,
+  row: MessagesTimelineRow,
+): MessagesTimelineRow {
+  if (isRowUnchanged(old, row)) return old;
+
+  // LegendList applies a height delta to the current type's average. Keep
+  // it with the original measurement, even when the reply finishes.
+  if (
+    old.kind === "message" &&
+    row.kind === "message" &&
+    row.message.role === "assistant" &&
+    row.message.text.length < INDIVIDUAL_HEIGHT_THRESHOLD
+  ) {
+    const heightGroup = timelineItemType(old);
+    if (heightGroup !== timelineItemType(row)) return { ...row, heightGroup };
+  }
+  return row;
 }
 
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {

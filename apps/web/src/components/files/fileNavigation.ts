@@ -24,7 +24,7 @@ export class FileNavigation {
   #pending: FileLocation | undefined;
 
   /** Capture the outgoing caret before a quick-open or link reveal replaces its editor. */
-  trackReveals(ref: ScopedThreadRef, path: string, location: () => FileLocation) {
+  trackReveals(ref: ScopedThreadRef, path: string, location: () => FileLocation | undefined) {
     return useRightPanelStore.subscribe((next, previous) => {
       const to = selectActiveRightPanelSurface(next.byThreadKey, ref);
       if (to?.kind !== "file" || to.revealColumn === undefined || to.revealLine === null) return;
@@ -35,7 +35,16 @@ export class FileNavigation {
         (tab) => tab.id === to.id,
       );
       if (existing?.kind === "file" && existing.revealRequestId === to.revealRequestId) return;
-      this.jump(location(), {
+      // A second jump can arrive before the first editor attaches. History
+      // requests carry their column here, explicit reveals carry it on the tab.
+      const pending = this.takePending(path, from.revealLine);
+      const origin = location() ??
+        pending ?? {
+          path,
+          line: from.revealLine ?? 1,
+          character: (from.revealColumn ?? 1) - 1,
+        };
+      this.jump(origin, {
         path: to.relativePath,
         line: to.revealLine,
         character: to.revealColumn - 1,

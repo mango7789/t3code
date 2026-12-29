@@ -36,7 +36,11 @@ import {
   type ThreadSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import {
+  useQuietThreadProjection,
+  useQuietThreadProjectionSelector,
+  useQuietThreadShell,
+} from "../../state/entities";
 import { useEnvironmentProviders } from "../../state/environments";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
@@ -194,7 +198,7 @@ export default function SideThreadPane(props: {
     renderState,
     unlistedDetail.error,
   );
-  const projection = useQuietThreadProjection(threadRef)?.projection;
+  const projection = useQuietThreadProjection(shell === null ? threadRef : null)?.projection;
   const providers = useEnvironmentProviders().get(parentRef.environmentId);
   const thread = shell ?? projection?.thread ?? null;
   // `EnvironmentThreadShell` omits `creationSource`; read the underlying wire shell or projection thread.
@@ -204,7 +208,10 @@ export default function SideThreadPane(props: {
     ownerParentId !== null && ownerParentId !== threadId
       ? scopeThreadRef(parentRef.environmentId, ownerParentId)
       : parentRef;
-  const ownerParentProjection = useQuietThreadProjection(ownerParentRef)?.projection;
+  const ownerSubagents = useQuietThreadProjectionSelector(
+    ownerParentRef,
+    (detail) => detail?.subagents,
+  );
   // A tab opens for side chats and subagents only, so an unloaded one is still one of them.
   const liveKind = sideThreadKindOf(threadMeta);
   // A deleted thread takes its data with it, so the tab remembers what it showed.
@@ -276,7 +283,7 @@ export default function SideThreadPane(props: {
 
   const matchedSubagent = isSideChat
     ? undefined
-    : selectLatestSubagentsByChildThread(ownerParentProjection?.subagents ?? []).get(threadId);
+    : selectLatestSubagentsByChildThread(ownerSubagents ?? []).get(threadId);
   const timingSource = shell?.source ?? projectionToTimingSource(projection);
   const reconciledSubagent =
     matchedSubagent === undefined

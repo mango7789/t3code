@@ -1733,8 +1733,35 @@ export function hasThreadStartCheckpoint(
   );
 }
 
+// Changes to tool output and execution nodes leave the rewind history intact.
+export function selectRevertHistory(projection: ThreadStructure | null) {
+  if (projection === null) return null;
+  const {
+    thread,
+    providerThreads,
+    providerTurns,
+    attempts,
+    runs,
+    contextHandoffs,
+    checkpoints,
+    checkpointScopes,
+  } = projection;
+  return {
+    thread,
+    providerThreads,
+    providerTurns,
+    attempts,
+    runs,
+    contextHandoffs,
+    checkpoints,
+    checkpointScopes,
+  };
+}
+
 /** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
-export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
+export function deriveAvailableRevertTurnCounts(
+  projection: ReturnType<typeof selectRevertHistory>,
+) {
   const available = new Map<RunId | null, number>();
   const providerThread = projection?.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,

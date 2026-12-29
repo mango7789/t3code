@@ -12,6 +12,7 @@ import {
 import { hastPlainTextDeep } from "~/components/chat/markdownHast.logic";
 import { Spinner } from "~/components/ui/spinner";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { serverEnvironment } from "~/state/server";
 import { type MarkdownExtensions, wordsHast } from "~/markdown/wordsHast";
 import {
@@ -262,7 +263,12 @@ export function ChunkedMarkdown(props: {
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
 }) {
-  const { chunks, onTaskListChange } = props;
+  const { chunks } = props;
+  // An unchanged virtual row can outlive a save response. Always use the current revision.
+  const changeTask = useStableCallback((input: { markerOffset: number; checked: boolean }) =>
+    props.onTaskListChange?.(input),
+  );
+  const onTaskListChange = props.onTaskListChange && changeTask;
   const items: ChunkItem[] = [];
   let start = 0;
   let lines = 0;
@@ -480,7 +486,7 @@ export function ChunkedMarkdown(props: {
   };
 
   // Rows re-render only when this changes; a new workspace revision re-mints their images.
-  const extraData = `${props.workspaceMutationId ?? ""}\0${
+  const extraData = `${onTaskListChange ? "w" : "r"}\0${props.workspaceMutationId ?? ""}\0${
     props.footnotes
       ? `${props.definitions}\0${props.footnotes.stubs}\0${props.footnotes.definitions}\0${props.footnotes.chunkRefs.map((refs) => refs.join(",")).join("|")}`
       : props.definitions

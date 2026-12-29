@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
+import { subscribeDiffMessages } from "../i18n/diffMessages";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 import { subscribeToThemeSyntax } from "../themePalette";
@@ -28,7 +29,7 @@ function resolveDiffWorkerPoolSize() {
 let sharedWorkerPool:
   | {
       readonly pool: WorkerPoolManager;
-      readonly unsubscribeTheme: () => void;
+      readonly unsubscribe: () => void;
       consumers: number;
       idleTimer: ReturnType<typeof setTimeout> | undefined;
     }
@@ -75,11 +76,13 @@ function createDiffWorkerPool(poolSize: number) {
   );
   const unsubscribeAppearance = subscribeRenderedAppearance(() => applyDiffWorkerTheme(pool));
   const unsubscribeSyntax = subscribeToThemeSyntax(() => applyDiffWorkerTheme(pool));
+  const unsubscribeMessages = subscribeDiffMessages();
   return {
     pool,
-    unsubscribeTheme: () => {
+    unsubscribe: () => {
       unsubscribeAppearance();
       unsubscribeSyntax();
+      unsubscribeMessages();
     },
     consumers: 0,
     idleTimer: undefined,
@@ -143,7 +146,7 @@ function subscribeSharedWorkerPool(onStoreChange: () => void) {
     if (entry.consumers !== 0) return;
     entry.idleTimer = setTimeout(() => {
       entry.idleTimer = undefined;
-      entry.unsubscribeTheme();
+      entry.unsubscribe();
       entry.pool.terminate();
       if (sharedWorkerPool === entry) sharedWorkerPool = undefined;
     }, DIFF_WORKER_IDLE_TTL_MS);

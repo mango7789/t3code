@@ -64,6 +64,7 @@ import {
   useRef,
   useState,
   type ComponentRef,
+  type PointerEvent,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
@@ -110,6 +111,7 @@ import {
   TIMELINE_MINIMAP_MIN_ITEMS,
   resolveTimelineMinimapHitStrip,
   TIMELINE_MINIMAP_TARGET_OFFSET,
+  timelineItemType,
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
@@ -577,11 +579,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
   const normalizedFindQuery = findQuery.trim();
   const findActive = findExpanded;
+  const viewportRef = useRef<TimelineViewport | null>(null);
+  const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
 
   const preserveDisclosurePosition = useStableCallback(
     (anchorKey: string, pauseLiveFollow = false) => {
       const list = listRef.current;
       if (!list || (!pauseLiveFollow && isWorking && list.getState().isFollowingEnd)) return;
+      // A fold can open from a list that previously fit. Remember the reader's
+      // place even when their first scroll through the newly revealed work is down.
+      navigateTimeline();
       list.cancelScroll();
       list.anchorVisibleContent({ key: anchorKey });
     },
@@ -886,11 +893,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const nextOpening = nextListOpening(listOpening, !showsEmptyState, listIdentityKey);
   if (nextOpening !== listOpening) setListOpening(nextOpening);
   const listOpenedOn = nextOpening.mounted ? nextOpening.identity : null;
-  const viewportRef = useRef<TimelineViewport | null>(null);
   // The list can attach twice on a cold open; a restore holding the first viewport would
   // release follow where nothing listens.
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
-  const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
   const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
   const [heldOpeningTarget, setHeldOpeningTarget] = useState<{
@@ -1710,6 +1715,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyControls,
     entries: timelineEntries,
     container: timelineViewportElement,
+    viewport: attachedViewport,
     query: normalizedFindQuery,
     match: activeFindMatch,
     navigationId: findNavigationId,
@@ -1883,7 +1889,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               data={rows}
               extraData={listExtraData}
               keyExtractor={keyExtractor}
-              getItemType={getItemType}
+              getItemType={timelineItemType}
               renderItem={renderItem}
               estimatedItemSize={90}
               initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
@@ -1898,7 +1904,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               // A restore owns the scroll position until it lands. Anchoring would
               // move it for the previous thread's header as the list swaps threads.
               maintainVisibleContentPosition={
-                findActive || citationPositioning || restoringThreadPosition
+                citationPositioning || restoringThreadPosition
                   ? false
                   : maintainVisibleContentPosition
               }
@@ -2101,22 +2107,44 @@ function createTimelineKeyExtractor() {
   return (item: MessagesTimelineRow) => item.id;
 }
 
-// LegendList estimates unmeasured rows from their type's average. Long messages of equal length
-// can differ in height by orders of magnitude, so each gets its own type to avoid nested-update loops.
-function getItemType(item: MessagesTimelineRow) {
-  if (item.kind !== "message") return item.kind;
-  const lengthBucket = Math.max(0, Math.floor(Math.log2(item.message.text.length / 1000)));
-  return lengthBucket < 2
-    ? `message:${item.message.role}:${lengthBucket}`
-    : `message:${item.message.id}`;
+// :hover and group variants make Chromium recheck the whole Markdown subtree as replies
+// cross a stationary pointer. A direct attribute selector targets just the action strip.
+function updateAssistantHover(event: PointerEvent<HTMLDivElement>) {
+  event.currentTarget.toggleAttribute(
+    "data-assistant-hovered",
+    event.type === "pointerenter" && event.pointerType !== "touch",
+  );
+}
+
+function timelineRowPadding(row: TimelineRow) {
+  switch (row.kind) {
+    case "turn-fold":
+    case "working":
+      return "pb-1.5";
+    case "message":
+      if (row.groupedWithNext) return "pb-1";
+      return row.message.role === "assistant" && !row.showAssistantMeta ? "pb-2" : "pb-4";
+    case "event":
+      return row.projectedItem.item.type === "subagent" ||
+        row.projectedItem.item.type === "run_interrupt_result"
+        ? undefined
+        : "pb-2";
+    case "worktree-setup":
+    case "context-compaction":
+    case "attempt-fold":
+    case "html-render":
+    case "sent-message":
+    case "mcp-app":
+    case "viewed-images":
+      return "pb-2";
+    default:
+      return "pb-4";
+  }
 }
 
 const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: TimelineRow }) {
+  const isAssistantMessage = row.kind === "message" && row.message.role === "assistant";
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
-  const isWorkLogEvent =
-    row.kind === "event" &&
-    (row.projectedItem.item.type === "subagent" ||
-      row.projectedItem.item.type === "run_interrupt_result");
   const isWorkLogRow =
     row.kind === "work" ||
     row.kind === "work-live" ||
@@ -2128,31 +2156,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
 
   return (
     <div
-      className={cn(
-        isWorkLogRow || isWorkLogEvent
-          ? undefined
-          : row.kind === "turn-fold" || row.kind === "working"
-            ? "pb-1.5"
-            : row.kind === "message" && row.groupedWithNext
-              ? "pb-1"
-              : (row.kind === "message" &&
-                    row.message.role === "assistant" &&
-                    !row.showAssistantMeta) ||
-                  row.kind === "worktree-setup" ||
-                  row.kind === "context-compaction" ||
-                  row.kind === "event" ||
-                  row.kind === "attempt-fold" ||
-                  row.kind === "html-render" ||
-                  row.kind === "sent-message" ||
-                  row.kind === "mcp-app" ||
-                  row.kind === "viewed-images"
-                ? "pb-2"
-                : "pb-4",
-        (row.kind === "message" && row.message.role === "assistant") ||
-          row.kind === "assistant-meta"
-          ? "group/assistant"
-          : null,
-      )}
+      className={isWorkLogRow ? undefined : timelineRowPadding(row)}
+      onPointerEnter={isAssistantMessage ? updateAssistantHover : undefined}
+      onPointerLeave={isAssistantMessage ? updateAssistantHover : undefined}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind}
       data-message-id={

@@ -1,8 +1,12 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { type ComponentProps, useLayoutEffect } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { useIncrementalTimelineEntries } from "../../hooks/useIncrementalTimelineEntries";
 import type { TimelineEntriesInput, TimelineEntry } from "../../session-logic";
-import { useTimelineVisibleTurnItems } from "../../state/entities";
+import {
+  useQuietThreadProjectionSelector,
+  useTimelineVisibleTurnItems,
+} from "../../state/entities";
 import {
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -28,7 +32,7 @@ export function ThreadTimeline({
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
   threadDetailRef: ScopedThreadRef | null;
-  entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems">;
+  entriesInput: Omit<TimelineEntriesInput, "visibleTurnItems" | "nodes" | "attempts" | "plans">;
   /** A local draft's optimistic rows; null for a server thread. */
   draftEntries: ReadonlyArray<TimelineEntry> | null;
   activeThreadKey: string | null;
@@ -36,11 +40,23 @@ export function ThreadTimeline({
   detailLoading: boolean;
 }) {
   const visibleTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
+  const metadata = useQuietThreadProjectionSelector(
+    threadDetailRef,
+    useShallow(
+      (thread) =>
+        thread && {
+          attempts: thread.attempts,
+          nodes: thread.nodes,
+          plans: thread.plans,
+        },
+    ),
+  );
   const remembered = peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
   const serverEntries = useIncrementalTimelineEntries(
     activeThreadKey,
     {
       ...entriesInput,
+      ...metadata,
       visibleTurnItems,
     },
     remembered,

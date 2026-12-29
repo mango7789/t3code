@@ -46,7 +46,7 @@ let highlights: {
 } | null = null;
 let scroller: HTMLElement | null = null;
 let userScrolledAt: number | null = null;
-let hoveredAt: number | null = null;
+let hovered: { id: string; word: Range; at: number } | null = null;
 let readingId: string | null = null;
 let alignedBlock: { root: HTMLElement; start: number; element: HTMLElement } | null = null;
 // The word being read, for the player's way back to it.
@@ -124,9 +124,14 @@ export function readAloudHighlightRoot(id: string) {
       markReading();
     }
     roots.set(id, element);
-    paint();
+    // Virtualizing another reply must not repaint the spoken word or resume following it.
+    if (readAloudController.getHighlight()?.id === id) paint();
     return () => {
-      if (roots.get(id) === element) roots.delete(id);
+      if (roots.get(id) !== element) return;
+      clearReadAloudHover(id);
+      roots.delete(id);
+      if (alignedBlock?.root === element) alignedBlock = null;
+      if (readingId === id) paint();
     };
   };
 }
@@ -164,6 +169,7 @@ function formulaAt(root: HTMLElement, start: number, end: number) {
 /** The hover underline shows as soon as a reply is being read, before its first word is spoken. */
 function markReading() {
   const { status } = readAloudController.getSnapshot();
+  if (hovered && !readAloudController.isReading(hovered.id)) clearReadAloudHover(hovered.id);
   document.documentElement.toggleAttribute(
     HIGHLIGHT_MARKER,
     status !== "idle" && status !== "error",
@@ -181,7 +187,6 @@ function paint() {
     readingId = null;
     alignedBlock = null;
     readingRange = null;
-    highlights.hover.clear();
     watchScroller(null);
     measureAway();
     return;
@@ -386,16 +391,27 @@ function caretAt(x: number, y: number) {
 export function hoverReadAloudWord(id: string, event: MouseEvent) {
   if (!highlights) return;
   const word = wordAtPoint(id, event);
-  highlights.hover.clear();
-  if (word) highlights.hover.add(word);
-  hoveredAt = word ? performance.now() : null;
+  if (!word) return clearReadAloudHover(id);
+  if (
+    hovered?.id === id &&
+    hovered.word.startContainer === word.startContainer &&
+    hovered.word.startOffset === word.startOffset &&
+    hovered.word.endOffset === word.endOffset
+  ) {
+    hovered.at = performance.now();
+    return;
+  }
+  if (hovered) clearReadAloudHover(hovered.id);
+  hovered = { id, word, at: performance.now() };
+  highlights.hover.add(word);
   const root = roots.get(id);
-  if (root) root.style.cursor = word ? "pointer" : "";
+  if (root) root.style.cursor = "pointer";
 }
 
 export function clearReadAloudHover(id: string) {
+  if (hovered?.id !== id) return;
   highlights?.hover.clear();
-  hoveredAt = null;
+  hovered = null;
   const root = roots.get(id);
   if (root) root.style.cursor = "";
 }
@@ -522,7 +538,7 @@ function range(text: SpokenText, start: number, end: number) {
 
 function follow(target: Range | null, force = false) {
   if (!target || !scroller) return;
-  if (!force && hoveredAt !== null && performance.now() - hoveredAt < HOVER_HOLD_MS) return;
+  if (!force && hovered && performance.now() - hovered.at < HOVER_HOLD_MS) return;
   const rect = target.getClientRects()[0] ?? target.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return;
   const view = scroller.getBoundingClientRect();
@@ -545,7 +561,7 @@ function follow(target: Range | null, force = false) {
 
 // The text moved under the pointer, so the hovered word may no longer be the one under it.
 const onScroll = () => {
-  highlights?.hover.clear();
+  if (hovered) clearReadAloudHover(hovered.id);
   measureAway();
 };
 const markUserScroll = () => {

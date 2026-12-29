@@ -10,12 +10,12 @@ import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
 // Thread pop-outs follow their own size while the main window's palette is open.
 const lastLayout = new WeakMap<Window, boolean>();
 
-function readSheetLayout(view: Window) {
+function readSheetLayout(view: Window, query: MediaQueryList) {
   if (view.document.fullscreenElement) return lastLayout.get(view) ?? false;
   if (view === window && useCommandPaletteStore.getState().open && lastLayout.has(view)) {
     return lastLayout.get(view)!;
   }
-  const sheetLayout = view.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches;
+  const sheetLayout = query.matches;
   lastLayout.set(view, sheetLayout);
   return sheetLayout;
 }
@@ -26,21 +26,21 @@ function getServerSnapshot() {
 
 export function useRightPanelSheetLayout(): boolean {
   const view = useOwnerWindow();
+  const query = view.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
   const subscribe = (callback: () => void) => {
-    const mql = view.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY);
     const unsubscribe =
       view === window
         ? useCommandPaletteStore.subscribe((next, previous) => {
             if (previous.open && !next.open) callback();
           })
         : undefined;
-    mql.addEventListener("change", callback);
+    query.addEventListener("change", callback);
     view.document.addEventListener("fullscreenchange", callback);
     return () => {
       unsubscribe?.();
-      mql.removeEventListener("change", callback);
+      query.removeEventListener("change", callback);
       view.document.removeEventListener("fullscreenchange", callback);
     };
   };
-  return useSyncExternalStore(subscribe, () => readSheetLayout(view), getServerSnapshot);
+  return useSyncExternalStore(subscribe, () => readSheetLayout(view, query), getServerSnapshot);
 }

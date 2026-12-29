@@ -221,6 +221,7 @@ import {
 } from "../markdown-clipboard";
 import { readAloudController } from "../speech/readAloud";
 import {
+  hoverReadAloudWord,
   jumpReadAloudOnClick,
   readAloudHighlightRoot,
   readAloudSourceAt,
@@ -304,6 +305,8 @@ it("reads from a clicked block or a selected point only while that reply is read
   await using screen = await render(
     <div
       ref={readAloudHighlightRoot("reply")}
+      data-testid="speech"
+      onMouseMove={(event) => hoverReadAloudWord("reply", event.nativeEvent)}
       onClick={(event) => void jumpReadAloudOnClick("reply", markdown, event.nativeEvent)}
     >
       <ChatMarkdown cwd={undefined} text={markdown} />
@@ -338,8 +341,14 @@ it("reads from a clicked block or a selected point only while that reply is read
   const cell = screen.getByText("Edit", { exact: true }).element().firstChild;
   expect(cell && readAloudSourceAt("reply", markdown, cell, 0)).toBe(markdown.indexOf("Edit"));
   expect(readAloudSourceAt("other", markdown, document.body, 0)).toBeNull();
+  await screen.getByText("part").hover();
+  const root = screen.getByTestId("speech").element() as HTMLElement;
+  expect(root.style.cursor).toBe("pointer");
+  expect([...(CSS.highlights.get("t3-read-aloud-hover") ?? [])].map(String)).toEqual(["part"]);
   readAloudController.stop();
   await reading;
+  expect(root.style.cursor).toBe("");
+  expect(CSS.highlights.get("t3-read-aloud-hover")?.size).toBe(0);
 });
 
 it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {

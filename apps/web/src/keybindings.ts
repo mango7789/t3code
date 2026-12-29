@@ -634,6 +634,13 @@ export function findStepFromShortcut(
   return event.shiftKey ? -1 : 1;
 }
 
+/** Only a focused find field owns Enter and Mod+G. Let the IME commit first. */
+export function findInputStep(event: KeyboardEvent): 1 | -1 | null {
+  if (event.isComposing || event.keyCode === 229) return null;
+  if (event.key === "Enter") return event.shiftKey ? -1 : 1;
+  return findStepFromShortcut(event);
+}
+
 export function terminalDeleteShortcutData(
   event: ShortcutEventLike,
   platform = navigator.platform,

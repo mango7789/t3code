@@ -1010,6 +1010,47 @@ describe("MessagesTimeline work rows", () => {
 });
 
 describe("MessagesTimeline messages", () => {
+  it("does not size paragraphs from tall lists or count streamed growth as new replies", async () => {
+    const props = baseProps();
+    const reply = (id: string, text: string, streaming = false) =>
+      message(text, { role: "assistant", streaming, runId: RunId.make(id) }, id);
+    const body = "Check this. ".repeat(40);
+    const lists = Array.from({ length: 6 }, (_, i) =>
+      reply(`list-${i}`, "- Check one\n".repeat(40)),
+    );
+    await using screen = await renderTimeline(lists, props);
+    const list = props.listRef.current!;
+    await vi.waitFor(() => expect(list.getState().sizeAtIndex(0)).toBeGreaterThan(0));
+
+    const timeline = (entries: Entry[]) => (
+      <MessagesTimeline
+        {...props}
+        routeThreadKey={`${props.routeThreadKey}-other`}
+        timelineEntries={entries}
+      />
+    );
+    const done = [reply("first", body)];
+    await screen.rerender(timeline(done.slice()));
+    await vi.waitFor(() => expect(screen.text()).toContain("Check this."));
+    const height = list.getState().sizeAtIndex(0)!;
+    for (let i = 1; i < 7; i++) {
+      const id = `growing-${i}`;
+      await screen.rerender(timeline([...done, reply(id, "Check", true)]));
+      await vi.waitFor(() => expect(list.getState().sizeAtIndex(i)).toBeLessThan(height));
+      done.push(reply(id, body));
+      await screen.rerender(timeline(done.slice()));
+      await vi.waitFor(() => expect(list.getState().sizeAtIndex(i)).toBe(height));
+    }
+
+    // Most of these identical paragraphs haven't mounted yet.
+    const history = Array.from({ length: 120 }, (_, i) => reply(`history-${i}`, body));
+    await screen.rerender(timeline([...history, ...done]));
+    const count = history.length + done.length;
+    await vi.waitFor(() =>
+      expect(list.getScrollableNode()!.scrollHeight / count).toBeLessThan(2 * height),
+    );
+  });
+
   it("settles when equally long messages have very different rendered heights", async () => {
     const props = baseProps();
     const tall = message("a\n\n".repeat(6000), { role: "assistant" }, "tall");
@@ -2283,7 +2324,7 @@ describe("MessagesTimeline thread find", () => {
       expect(onLoadGap).toHaveBeenCalledWith("gap-scroll-12");
     });
   });
-  it("reveals find's match, not the remembered row, on a thread it switches to", async () => {
+  it("reveals find's match over the remembered row and keeps it through earlier pages", async () => {
     setup();
     const base = baseProps();
     const other = "environment-local:thread-find-open-match";
@@ -2302,27 +2343,37 @@ describe("MessagesTimeline thread find", () => {
     await using screen = await renderElement(
       <MessagesTimeline {...base} timelineEntries={[message("Short thread")]} />,
     );
-    await screen.rerender(
-      <MessagesTimeline
-        {...base}
-        routeThreadKey={other}
-        timelineEntries={replies}
-        liveFollowEnabled={false}
-        findOpen
-        findExpanded
-        findQuery="Needle"
-        activeFindMatch={{ entryId: "entry-r-5", runId: null, occurrence: 0 }}
-      />,
+    const show = (entries: Entry[]) =>
+      screen.rerender(
+        <MessagesTimeline
+          {...base}
+          routeThreadKey={other}
+          timelineEntries={entries}
+          liveFollowEnabled={false}
+          findOpen
+          findExpanded
+          findQuery="Needle"
+          activeFindMatch={{ entryId: "entry-r-5", runId: null, occurrence: 0 }}
+        />,
+      );
+    const expectMatchInView = () =>
+      vi.waitFor(() => {
+        const viewport = base.listRef.current!.getScrollableNode()!;
+        const row = screen.container.querySelector('[data-timeline-row-id="entry-r-5"]');
+        expect(row).not.toBeNull();
+        const bounds = viewport.getBoundingClientRect();
+        const top = row!.getBoundingClientRect().top;
+        expect(top).toBeGreaterThanOrEqual(bounds.top);
+        expect(top).toBeLessThan(bounds.bottom);
+      });
+    await show(replies);
+    await expectMatchInView();
+    // Expanding the turn can insert older work after the match has already landed.
+    const earlier = Array.from({ length: 60 }, (_, i) =>
+      message(`Earlier ${i}`, { role: "assistant" }, `earlier-${i}`),
     );
-    const viewport = base.listRef.current!.getScrollableNode()!;
-    await vi.waitFor(() => {
-      const row = screen.container.querySelector('[data-timeline-row-id="entry-r-5"]');
-      expect(row).not.toBeNull();
-      const bounds = viewport.getBoundingClientRect();
-      const top = row!.getBoundingClientRect().top;
-      expect(top).toBeGreaterThanOrEqual(bounds.top);
-      expect(top).toBeLessThan(bounds.bottom);
-    });
+    await show([...earlier, ...replies]);
+    await expectMatchInView();
   });
 });
 

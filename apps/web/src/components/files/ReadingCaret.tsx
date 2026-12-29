@@ -1,23 +1,6 @@
 import { useEffect, useEffectEvent, useRef, type RefObject } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
-import { isElementOfAnyWindow } from "~/lib/ownerWindow";
-
-function endpoint(selection: Selection, root: ShadowRoot | null) {
-  const range =
-    root && selection.getComposedRanges
-      ? selection.getComposedRanges({ shadowRoots: [root] })[0]
-      : selection.rangeCount
-        ? selection.getRangeAt(0)
-        : null;
-  if (!range) return null;
-  const backward = selection.direction === "backward";
-  const node = backward ? range.startContainer : range.endContainer;
-  const offset = backward ? range.startOffset : range.endOffset;
-  const row = (isElementOfAnyWindow(node) ? node : node.parentElement)?.closest<HTMLElement>(
-    "[data-line],[data-source-cell]",
-  );
-  return row ? { row, node, offset, collapsed: range.collapsed } : null;
-}
+import { sourceSelectionEndpoint } from "./sourceSelection";
 
 // A native, non-editable selection keeps the browser's line wrapping and grapheme navigation.
 export function ReadingCaret({
@@ -51,7 +34,7 @@ export function ReadingCaret({
       const root = plain ? null : scroller.querySelector("diffs-container")?.shadowRoot;
       const selection = doc.getSelection();
       if (!selection || (!root && !plain)) return null;
-      const point = endpoint(selection, root ?? null);
+      const point = sourceSelectionEndpoint(selection, root ?? null);
       return point && (root ?? scroller).contains(point.row) ? { ...point, selection } : null;
     };
     const draw = () => {

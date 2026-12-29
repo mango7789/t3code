@@ -29,7 +29,7 @@ import {
 } from "lucide-react";
 import { BackgroundThreadContext } from "./backgroundThread";
 import { use, useEffect, useRef, useState } from "react";
-import { definitionLanguage } from "@t3tools/shared/definitionLanguage";
+import { definitionLanguage, definitionNameAt } from "@t3tools/shared/definitionLanguage";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { bindDefinitionLinks, type DefinitionPosition } from "../files/definitionLinks";
 import type { CppMethods } from "../files/cppDefinition.worker";
@@ -346,14 +346,15 @@ export default function SshFilePanel({
     ) => {
       if (!local || !allowed || !read || !meta?.sshHost || folder || !surface.sshText) return;
       const source = surface.sshText.split("\n", line + 1)[line];
-      const symbol = source?.slice(character).match(/^[a-zA-Z_]\w*/u)?.[0];
-      if (!symbol) return;
+      const token = definitionNameAt(source, character, "cpp");
+      if (!token || !/^[a-zA-Z_]\w*$/u.test(token.name)) return;
+      const { name: symbol, offset } = token;
       const isCurrent = () =>
         !signal.aborted &&
         selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef) ===
           surface;
       const lookup = await client
-        .call("find", { contents: surface.sshText, line, character, symbol }, { signal })
+        .call("find", { contents: surface.sshText, line, character: offset, symbol }, { signal })
         .catch(() => null);
       if (!isCurrent()) return;
       if (typeof lookup === "number") {

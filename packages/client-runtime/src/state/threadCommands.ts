@@ -30,7 +30,9 @@ import {
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
+  type MarkThreadUnreadInput,
   type UpdateThreadMetadataInput,
+  type VisitThreadInput,
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,
@@ -269,6 +271,66 @@ export function createThreadEnvironmentAtoms<R, E>(
         history: registry.get(commandHistoryAtom(environmentId)),
       }));
 
+  // A search pick records the open before navigation. The mounted thread may still
+  // see the old shell and queue the same watermark before that write finishes.
+  type VisitReceipt = Effect.Success<ReturnType<typeof visitThread>>;
+  type PendingOpen = { readonly visitedAt: string; receipt?: VisitReceipt };
+  const pendingOpens = new WeakMap<AtomRegistry.AtomRegistry, Map<string, PendingOpen>>();
+  const readStateCommand = <I extends VisitThreadInput | MarkThreadUnreadInput, E2>(
+    command: AtomCommand<
+      { readonly environmentId: EnvironmentId; readonly input: I },
+      VisitReceipt,
+      E2
+    >,
+  ): typeof command => ({
+    label: command.label,
+    run: (registry, target) =>
+      Effect.suspend(() => {
+        const { input } = target;
+        const key = concurrency.key(target);
+        const pending = pendingOpens.get(registry);
+        const opening = pending?.get(key);
+        const send = command.run(registry, target);
+        const serial = (task: typeof send) =>
+          scheduler.schedule(registry, concurrency, target, task);
+        if (!("visitedAt" in input) || input.commandId !== undefined) {
+          pending?.delete(key);
+          return serial(send);
+        }
+        if (
+          !input.opened &&
+          input.searchQuery === undefined &&
+          opening?.visitedAt === input.visitedAt
+        ) {
+          // Keep the queue position. A failed or interrupted open leaves no receipt
+          // and the tracker still dispatches its own visit.
+          return serial(
+            Effect.suspend(() => (opening.receipt ? Effect.succeed(opening.receipt) : send)),
+          );
+        }
+        if (!input.opened || input.searchQuery === undefined) {
+          pending?.delete(key);
+          return serial(send);
+        }
+        const entries = pending ?? new Map<string, PendingOpen>();
+        if (!pending) pendingOpens.set(registry, entries);
+        const entry: PendingOpen = { visitedAt: input.visitedAt };
+        entries.set(key, entry);
+        return serial(
+          Effect.map(send, (receipt) => {
+            entry.receipt = receipt;
+            return receipt;
+          }),
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (entries.get(key) === entry) entries.delete(key);
+            }),
+          ),
+        );
+      }),
+  });
+
   const sent = {
     armTitleRegeneration: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:regenerate-title",
@@ -367,18 +429,18 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
-    visit: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:visit",
-      execute: visitThread,
-      scheduler,
-      concurrency,
-    }),
-    markUnread: createEnvironmentCommand(runtime, {
-      label: "environment-data:commands:thread:mark-unread",
-      execute: markThreadUnread,
-      scheduler,
-      concurrency,
-    }),
+    visit: readStateCommand(
+      createEnvironmentCommand(runtime, {
+        label: "environment-data:commands:thread:visit",
+        execute: visitThread,
+      }),
+    ),
+    markUnread: readStateCommand(
+      createEnvironmentCommand(runtime, {
+        label: "environment-data:commands:thread:mark-unread",
+        execute: markThreadUnread,
+      }),
+    ),
     updateMetadata: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:update-metadata",
       execute: updateThreadMetadata,

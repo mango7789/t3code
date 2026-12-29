@@ -3,12 +3,40 @@ import { page } from "vite-plus/test/browser";
 
 import { act, render } from "../../test/render";
 import { useCommandPaletteStore } from "../commandPaletteStore";
+import { OwnerWindowContext } from "../lib/ownerWindow";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../rightPanelLayout";
+import { useMediaQuery } from "./useMediaQuery";
 import { useRightPanelSheetLayout } from "./useRightPanelSheetLayout";
 
 function Layout() {
   return <output>{useRightPanelSheetLayout() ? "sheet" : "inline"}</output>;
 }
+
+it("follows the new window when moving between two initially narrow windows", async () => {
+  const first = document.createElement("iframe");
+  const second = document.createElement("iframe");
+  document.body.append(first, second);
+  using _frames = {
+    [Symbol.dispose]() {
+      first.remove();
+      second.remove();
+    },
+  };
+  function Width() {
+    return <output>{useMediaQuery("max-sm") ? "narrow" : "wide"}</output>;
+  }
+  const ui = (frame: HTMLIFrameElement) => (
+    <OwnerWindowContext value={frame.contentWindow}>
+      <Width />
+    </OwnerWindowContext>
+  );
+  await using screen = await render(ui(first));
+  const output = screen.getByRole("status");
+  await expect.element(output).toHaveTextContent("narrow");
+  await screen.rerender(ui(second));
+  second.style.width = "800px";
+  await expect.element(output).toHaveTextContent("wide");
+});
 
 it("waits for the palette to close before mounting a modal sheet after a resize", async () => {
   const viewport = { width: window.innerWidth, height: window.innerHeight };

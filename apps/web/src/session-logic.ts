@@ -4,6 +4,7 @@ import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
+  type NodeId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2PlanArtifact,
@@ -951,9 +952,8 @@ export function isStreamingTurnItemTextUpdate(
 }
 
 /**
- * A changed tool or work item maps to exactly one entry with the item's id.
- * Messages and question answers take part in cross-entry dedupe, and anchored
- * messages are placed by createdAt, so those changes rebuild.
+ * One existing entry must keep its key. Rebuild for answer folding, a change
+ * to the ids that suppress optimistic messages, or a moved message anchor.
  */
 function canRederiveInPlace(
   input: TimelineEntriesInput,
@@ -964,7 +964,10 @@ function canRederiveInPlace(
     item.item.id === previousItem.item.id &&
     item.item.type === previousItem.item.type &&
     item.item.type !== "user_message" &&
-    item.item.type !== "assistant_message" &&
+    (item.item.type !== "assistant_message" ||
+      (previousItem.item.type === "assistant_message" &&
+        item.item.messageId === previousItem.item.messageId &&
+        !turnItemIsWithdrawnReply(previousItem.item))) &&
     item.item.type !== "user_input_request" &&
     // An app call projects two entries; in-place reuse replaces one.
     (previousItem.item.type !== "dynamic_tool" ||
@@ -997,6 +1000,39 @@ function sameReferences<T>(left: readonly T[] | undefined, right: readonly T[] |
   );
 }
 
+const NO_ADDED_NODES: ReadonlySet<NodeId> = new Set();
+
+// resolveAttempt only follows node links. Late leaf nodes affect their own rows;
+// a changed or newly resolved ancestor can affect any number of descendants.
+function addedAttemptNodeIds(
+  input: TimelineEntriesInput,
+  before: TimelineEntriesInput,
+): ReadonlySet<NodeId> | null {
+  const { nodes } = input;
+  const previous = before.nodes;
+  if (!input.attempts?.length || nodes === previous) return NO_ADDED_NODES;
+  if (!nodes || !previous || nodes.length < previous.length) return null;
+  const changed = getProjectionArrayReplacementIndex(previous, nodes);
+  const end = changed === undefined ? previous.length : changed + 1;
+  for (let index = changed ?? 0; index < end; index++) {
+    const a = previous[index]!;
+    const b = nodes[index]!;
+    if (
+      a !== b &&
+      (a.id !== b.id || a.rootNodeId !== b.rootNodeId || a.parentNodeId !== b.parentNodeId)
+    ) {
+      return null;
+    }
+  }
+  if (nodes.length === previous.length) return NO_ADDED_NODES;
+  const added = new Set(nodes.slice(previous.length).map((node) => node.id));
+  return previous.some(
+    (node) => added.has(node.id) || (node.parentNodeId !== null && added.has(node.parentNodeId)),
+  )
+    ? null
+    : added;
+}
+
 function reuseTimelineEntries(
   input: TimelineEntriesInput,
   previous: TimelineEntriesProjection,
@@ -1008,12 +1044,15 @@ function reuseTimelineEntries(
     !sameReferences(input.anchoredMessages, before.anchoredMessages) ||
     !shallow(input.attachmentUrlById, before.attachmentUrlById) ||
     !sameReferences(input.attempts, before.attempts) ||
-    !sameReferences(input.nodes, before.nodes) ||
     !samePlanStatuses(input.plans, before.plans) ||
     input.resolve !== before.resolve
   ) {
     return null;
   }
+  const added = addedAttemptNodeIds(input, before);
+  if (added === null) return null;
+  if (added.size === 0 && input.visibleTurnItems === before.visibleTurnItems)
+    return previous.entries;
   const appended =
     input.visibleTurnItems.length > before.visibleTurnItems.length
       ? input.visibleTurnItems.slice(before.visibleTurnItems.length)
@@ -1040,18 +1079,22 @@ function reuseTimelineEntries(
     OrchestrationV2ProjectedTurnItem
   >();
   const changedItems: OrchestrationV2ProjectedTurnItem[] = [];
-  const changedIndex = getProjectionArrayReplacementIndex(
-    before.visibleTurnItems,
-    input.visibleTurnItems,
-  );
+  const changedIndex =
+    added.size === 0
+      ? getProjectionArrayReplacementIndex(before.visibleTurnItems, input.visibleTurnItems)
+      : undefined;
   const end = changedIndex === undefined ? before.visibleTurnItems.length : changedIndex + 1;
   for (let index = changedIndex ?? 0; index < end; index += 1) {
     const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
-    if (item === previousItem) continue;
+    const linked = added.size > 0 && item.item.nodeId !== null && added.has(item.item.nodeId);
+    if (!linked && item === previousItem) continue;
     // Reasoning and plan text re-derive below; only assistant text patches the message.
     if (
+      !linked &&
       item.item.type === "assistant_message" &&
+      !turnItemIsWithdrawnReply(item.item) &&
+      !turnItemIsWithdrawnReply(previousItem.item) &&
       isStreamingTurnItemTextUpdate(previousItem, item)
     ) {
       replacements.set(previousItem, item);
@@ -1080,7 +1123,10 @@ function reuseTimelineEntries(
         });
   if (
     rederived.length !== changedItems.length ||
-    rederived.some((entry, index) => entry.id !== changedItems[index]!.item.id)
+    rederived.some((entry, index) => {
+      const { item } = changedItems[index]!;
+      return entry.id !== (item.type === "assistant_message" ? item.messageId : item.id);
+    })
   ) {
     return null;
   }
@@ -1093,7 +1139,12 @@ function reuseTimelineEntries(
     const rederivedEntry = single?.id === entry.id ? single : rederivedEntries?.get(entry.id);
     if (rederivedEntry !== undefined) {
       rederivedCount += 1;
-      entries[index] = rederivedEntry;
+      entries[index] =
+        entry.kind === "message" &&
+        rederivedEntry.kind === "message" &&
+        entry.projectedItem === rederivedEntry.projectedItem
+          ? { ...rederivedEntry, message: entry.message }
+          : rederivedEntry;
       continue;
     }
     if (replacements.size === 0 || entry.kind !== "message" || !entry.projectedItem) continue;
@@ -1109,7 +1160,11 @@ function reuseTimelineEntries(
       },
     };
   }
-  if (rederivedCount !== (rederivedEntries?.size ?? rederived.length)) return null;
+  if (
+    rederivedCount !== rederived.length ||
+    (rederivedEntries && rederivedEntries.size !== rederived.length)
+  )
+    return null;
   return entries;
 }
 
