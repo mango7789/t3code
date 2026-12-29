@@ -2,7 +2,7 @@ import { FileIcon } from "lucide-react";
 import { useGT } from "gt-react";
 import { useImperativeHandle, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
-import { useOwnerWindow } from "~/lib/ownerWindow";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import type { RightPanelSurface } from "~/rightPanelStore";
 
@@ -207,7 +207,12 @@ export function FileEditorGroups({
         move(event.clientX, event.clientY);
       }}
       onDragLeave={(event) => {
-        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        if (!drag.current) return;
+        if (
+          isElementOfAnyWindow(event.relatedTarget) &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
         if (
           !event.relatedTarget &&
           event.target !== event.currentTarget &&

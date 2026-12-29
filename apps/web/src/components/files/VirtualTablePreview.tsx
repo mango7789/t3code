@@ -299,7 +299,7 @@ export default function VirtualTablePreview(props: {
                     }}
                     onDragLeave={(event) => {
                       if (
-                        event.relatedTarget instanceof Node &&
+                        isElementOfAnyWindow(event.relatedTarget) &&
                         event.currentTarget.contains(event.relatedTarget)
                       )
                         return;

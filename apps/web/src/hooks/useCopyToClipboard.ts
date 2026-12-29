@@ -8,7 +8,7 @@ import {
 import { msg, type Msg } from "gt-react";
 
 import { useStableCallback } from "./useStableCallback";
-import { focusedClipboard } from "../threadPopoutStore";
+import { focusedClipboard, focusedThreadPopout } from "../threadPopoutStore";
 
 /** `msg()` sentences, resolved when the error is shown, so users read whole ones. */
 export interface ClipboardTarget {
@@ -113,9 +113,11 @@ function writeTextWithExecCommand(
   extraFlavors?: Readonly<Record<string, string>>,
   requireHtml = false,
 ): boolean {
-  if (typeof document === "undefined" || typeof document.execCommand !== "function") return false;
+  if (typeof document === "undefined") return false;
+  const doc = focusedThreadPopout()?.window.document ?? document;
+  if (typeof doc.execCommand !== "function") return false;
 
-  const textarea = document.createElement("textarea");
+  const textarea = doc.createElement("textarea");
   textarea.value = value;
   textarea.setAttribute("readonly", "");
   textarea.setAttribute("aria-hidden", "true");
@@ -125,7 +127,7 @@ function writeTextWithExecCommand(
   textarea.style.opacity = "0";
   textarea.style.fontSize = "16px";
 
-  const previouslyFocused = document.activeElement;
+  const previouslyFocused = doc.activeElement;
   let copiedHtml = false;
   const copy = (event: ClipboardEvent) => {
     if (!extraFlavors || !event.clipboardData) return;
@@ -135,13 +137,13 @@ function writeTextWithExecCommand(
     event.preventDefault();
     copiedHtml = Boolean(extraFlavors["text/html"]);
   };
-  document.body.appendChild(textarea);
+  doc.body.appendChild(textarea);
   textarea.addEventListener("copy", copy);
   try {
     textarea.focus({ preventScroll: true });
     textarea.select();
     textarea.setSelectionRange(0, value.length);
-    return document.execCommand("copy") && (!requireHtml || copiedHtml);
+    return doc.execCommand("copy") && (!requireHtml || copiedHtml);
   } catch {
     return false;
   } finally {
