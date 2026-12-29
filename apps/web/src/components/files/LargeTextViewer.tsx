@@ -14,6 +14,7 @@ import { toastManager } from "~/components/ui/toast";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { Spinner } from "~/components/ui/spinner";
+import { useSharedTooltip } from "~/components/ui/shared-tooltip";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useOwnerWindow } from "~/lib/ownerWindow";
@@ -159,6 +160,67 @@ function openPreviewChannel(
   return engine;
 }
 
+function PreviewCounts({
+  meta,
+  shown,
+  table,
+  showSize,
+}: {
+  readonly meta: Meta;
+  readonly shown: number;
+  readonly table: boolean;
+  readonly showSize: boolean;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const messages = useMessages();
+  const countFormat = new Intl.NumberFormat(locale);
+  const rowCount = Math.max(0, meta.count - 1);
+  const columnCount = meta.count ? meta.columns : 0;
+  const formatted = countFormat.format(table ? rowCount : meta.count);
+  const columns = table ? countFormat.format(columnCount) : "";
+  const total = table
+    ? `${gt`${plural(
+        { count: rowCount },
+        {
+          one: part`${{ formatted }} row`,
+          other: part`${{ formatted }} rows`,
+        },
+      )}`} · ${gt`${plural(
+        { count: columnCount },
+        {
+          one: part`${{ formatted: columns }} column`,
+          other: part`${{ formatted: columns }} columns`,
+        },
+      )}`}`
+    : gt`${plural(
+        { count: meta.count },
+        {
+          one: part`${{ formatted }} line`,
+          other: part`${{ formatted }} lines`,
+        },
+      )}`;
+  const visible = shown < meta.count ? countFormat.format(shown - 1) + " / " : "";
+  const size =
+    showSize && meta.sizeBytes !== undefined
+      ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
+      : "";
+  const label = visible + total + size;
+  const tooltip = useSharedTooltip({ render: () => label, contentKey: label });
+  return (
+    <span
+      className="min-w-0 flex-1 truncate tabular-nums"
+      {...tooltip}
+      onPointerEnter={(event) => {
+        const node = event.currentTarget;
+        if (node.scrollWidth > node.clientWidth) tooltip?.onPointerEnter(event);
+      }}
+    >
+      {label}
+    </span>
+  );
+}
+
 export default function LargeTextViewer(props: {
   readonly name: string;
   readonly sheet?: boolean;
@@ -178,8 +240,6 @@ export default function LargeTextViewer(props: {
 }) {
   const gt = useGT();
   const owner = useOwnerWindow();
-  const locale = useFormattingLocale();
-  const countFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const readMessages = useEffectEvent(() => messages);
   const [initial] = useState(() => {
@@ -532,42 +592,19 @@ export default function LargeTextViewer(props: {
   if (!meta || (meta.count > 0 && !pages.has(0))) return <FileSurfaceLoading />;
   const header = props.delimiter ? pages.get(0)?.rows[0] : undefined;
   const count = view?.count ?? meta.count;
-  const rowCount = Math.max(0, meta.count - 1);
-  const columnCount = meta.count ? meta.columns : 0;
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div className={FILE_PREVIEW_TOOLBAR_CLASS} role="status">
-        <span className="min-w-0 flex-1 truncate tabular-nums">
-          {count < meta.count ? countFormat.format(count - 1) + " / " : null}
-          {/* Counts appear once indexing ends; the prefix count alone would understate the file. */}
-          {!meta.complete
-            ? null
-            : props.delimiter
-              ? `${gt`${plural(
-                  { count: rowCount },
-                  {
-                    one: part`${{ formatted: countFormat.format(rowCount) }} row`,
-                    other: part`${{ formatted: countFormat.format(rowCount) }} rows`,
-                  },
-                )}`} · ${gt`${plural(
-                  { count: columnCount },
-                  {
-                    one: part`${{ formatted: countFormat.format(columnCount) }} column`,
-                    other: part`${{ formatted: countFormat.format(columnCount) }} columns`,
-                  },
-                )}`}`
-              : gt`${plural(
-                  { count: meta.count },
-                  {
-                    one: part`${{ formatted: countFormat.format(meta.count) }} line`,
-                    other: part`${{ formatted: countFormat.format(meta.count) }} lines`,
-                  },
-                )}`}
-          {!props.sheet && meta.complete && meta.sizeBytes !== undefined
-            ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
-            : null}
-        </span>
-        {props.delimiter && meta.complete && columnCount > 1 && (
+        {/* A prefix count would understate the size of a file still being indexed. */}
+        {meta.complete && (
+          <PreviewCounts
+            meta={meta}
+            shown={count}
+            table={!!props.delimiter}
+            showSize={!props.sheet}
+          />
+        )}
+        {props.delimiter && meta.complete && meta.count > 0 && meta.columns > 1 && (
           <FileSurfaceAction
             label={gt`Pin first column`}
             pressed={pinned}
