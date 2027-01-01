@@ -2480,6 +2480,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
   const continuationRequests = adapterOptions.continuationRequests;
+  // A frozen app-server holds its threads' writer locks until it is force killed.
+  const closingAppServers = new Set<Deferred.Deferred<void>>();
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
     driver: CODEX_PROVIDER,
@@ -2508,6 +2510,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     }),
                 ),
               );
+        const closed = yield* Deferred.make<void>();
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.suspend(() => {
+            closingAppServers.delete(closed);
+            return Deferred.succeed(closed, undefined);
+          }),
+        );
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
@@ -2516,6 +2526,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
+        // Finalizers run in reverse order: this one before the app-server ends, `closed` after.
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.sync(() => closingAppServers.add(closed)),
+        );
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const additionalContextByThread = yield* Ref.make(
@@ -9010,6 +9025,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   return client.raw
                     .request("thread/unarchive", { threadId })
                     .pipe(Effect.andThen(resume));
+                }
+                if (isCodexActiveWriterError(cause) && closingAppServers.size > 0) {
+                  return Effect.forEach([...closingAppServers], Deferred.await, {
+                    discard: true,
+                  }).pipe(Effect.timeoutOption("10 seconds"), Effect.andThen(resume));
                 }
                 if (/\bthread \S+ is closing\b/i.test(cause.errorMessage)) {
                   const closing = threadClosings.get(threadId);
