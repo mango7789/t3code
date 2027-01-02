@@ -1202,11 +1202,14 @@ export const layer = Layer.effect(
           newlyAdded.filter(([instanceId]) => unavailableIds.has(instanceId)),
           ([, instance]) =>
             Effect.gen(function* () {
-              const { provider, source } = yield* readInstanceSnapshot(instance);
-              const saved = yield* readSavedProvider(buildSnapshotSource(instance), provider);
+              const source = buildSnapshotSource(instance);
+              const provider = yield* source.getSnapshot.pipe(
+                Effect.flatMap((snapshot) => correlateSnapshotWithSource(source, snapshot)),
+              );
+              const saved = yield* readSavedProvider(source, provider);
               if (saved === undefined) return;
               awaitingFirstCheck.add(instance);
-              yield* upsertProviders([saved], { source, persist: false, replace: true });
+              yield* upsertProviders([saved], { persist: false, replace: true });
             }).pipe(Effect.ignoreCause({ log: true })),
           { concurrency: "unbounded", discard: true },
         );
