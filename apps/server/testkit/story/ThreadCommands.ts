@@ -34,7 +34,9 @@ export interface CommandContext {
   readonly nextMessageId: (prefix: string) => MessageId;
 }
 
-type Built = Effect.Effect<OrchestrationV2Command, StepFailed>;
+type DispatchCommand = Parameters<Orchestrator.OrchestratorV2["Service"]["dispatch"]>[0];
+
+type Built = Effect.Effect<DispatchCommand, StepFailed>;
 
 interface CommandBuilderBase {
   readonly _tag: "CommandBuilder";
@@ -639,8 +641,8 @@ export const Thread = {
           const watch = thread.pullRequests?.find((link) => link.number === number)?.watch;
           return orFail(watch, `prNews: #${number} is not watched on ${tid}`);
         }),
-        Effect.map((watch) => ({
-          type: "thread.pull-request-watch.sync" as const,
+        Effect.map((watch): DispatchCommand => ({
+          type: "thread.pull-request-watch.sync",
           commandId: ctx.nextCommandId("pr-news"),
           threadId: tid,
           host: "github.com",
