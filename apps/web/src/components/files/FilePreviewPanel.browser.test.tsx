@@ -1,3 +1,4 @@
+import { VirtualizedFile } from "@pierre/diffs";
 import { getSyntaxHighlighterPromise } from "~/lib/syntaxHighlighting";
 import {
   EnvironmentId,
@@ -729,6 +730,39 @@ describe("source file focus", () => {
     expect(deepActiveElement()).toBe(editor());
     await userEvent.keyboard("{ControlOrMeta>}z{/ControlOrMeta}");
     await vi.waitFor(() => expect(state.optimistic?.contents === contents).toBe(true));
+  });
+
+  it("types without setting up the file viewer again on every key", async () => {
+    using _settings = setup();
+    await getSyntaxHighlighterPromise("typescript");
+    state.file = { relativePath: "server.ts", contents: "", byteLength: 0, truncated: false };
+    await using screen = await render(filePreview("server.ts"));
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content).toBeTruthy();
+      return content!;
+    });
+    await userEvent.click(editor);
+    await vi.waitFor(() => expect(deepActiveElement()).toBe(editor));
+    // The first key turns the loaded file into an edited one.
+    await userEvent.keyboard("a");
+    await vi.waitFor(() => expect(editor.textContent).toContain("a"));
+
+    using setOptions = vi.spyOn(VirtualizedFile.prototype, "setOptions");
+    await userEvent.keyboard("b");
+    await vi.waitFor(() => expect(editor.textContent).toContain("ab"));
+    expect(setOptions, "typing set up the file viewer again").not.toHaveBeenCalled();
+
+    // Closing the file flushes its save session.
+    await screen.rerender(<div />);
+    await vi.waitFor(() =>
+      expect(state.writeFile).toHaveBeenLastCalledWith({
+        environmentId,
+        input: { cwd: "/workspace", relativePath: "server.ts", contents: "ab", ifRevisions: [] },
+      }),
+    );
   });
 
   it("does not undo a reload from disk back over the reloaded file", async () => {

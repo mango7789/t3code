@@ -93,6 +93,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "~/hooks/useLocalStorage";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -739,6 +740,7 @@ function EditableFileSurface({
   onPendingChange,
   onEditorChange,
 }: EditableFileSurfaceProps) {
+  const view = useOwnerWindow();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const cursorStyle = useClientSettings((settings) => settings.codeCursorStyle);
   const cursorMotion = useRef<MutationObserver | undefined>(undefined);
@@ -890,12 +892,15 @@ function EditableFileSurface({
       }
     }
   };
+  const handleEditChangeStable = useStableCallback(handleEditChange);
 
-  const commentSource = () =>
-    editorRef.current?.getEditState()?.document ??
-    editorRef.current?.getText() ??
-    editedContents ??
-    externalFile.contents;
+  const commentSource = useStableCallback(
+    () =>
+      editorRef.current?.getEditState()?.document ??
+      editorRef.current?.getText() ??
+      editedContents ??
+      externalFile.contents,
+  );
 
   const dismissAnnotation = (entryId: string) => {
     setLineAnnotations((current) =>
@@ -1080,7 +1085,9 @@ function EditableFileSurface({
             file={externalFile}
             edit={editable}
             editorOptions={editorOptions}
-            onEditChange={handleEditChange}
+            // Pierre draws an edit on the main window's next frame, which may never come while a
+            // pop-out is in front. There a new handler per edit makes React draw it instead.
+            onEditChange={view === window ? handleEditChangeStable : handleEditChange}
             options={{
               useTokenTransformer: true,
               disableFileHeader: true,
@@ -1797,6 +1804,9 @@ function FilePreviewPanelContent({
         }
       : undefined,
   );
+  // Kept apart from the file's contents: a new callback makes the editor render its rows again.
+  const revealInEditor = fileLineReveal("virtualizer");
+  const refreshFile = file.refresh;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the current crumb is in view after commit and when it narrows
   useEffect(() => {
     const breadcrumbs = breadcrumbRef.current;
@@ -2298,7 +2308,7 @@ function FilePreviewPanelContent({
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
-                  onPostRender={fileLineReveal("virtualizer")}
+                  onPostRender={revealInEditor}
                   onPendingChange={handlePendingChange}
                   onEditorChange={handleEditorChangeStable}
                 />
@@ -2447,7 +2457,7 @@ function FilePreviewPanelContent({
               {...(previewPath
                 ? {
                     onRefreshSelectedFile: () => {
-                      file.refresh();
+                      refreshFile();
                       setFileRefreshRevision((value) => value + 1);
                     },
                   }
