@@ -76,20 +76,13 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 
 - **验收与截图**：功能修改完成后统一检查、打包并验签，通过后直接安装并重启本机 T3，再核验运行状态。重启前告知即可，无需逐次确认。用户明确要求暂不安装时例外，推送与上游同步仍需各自授权。差异验收必须看真实会话末尾的原生卡片（含重启中断轮次）；界面改动附改动区域真实渲染截图（注明测试数据或安装版实拍），按上方项目文件存放规则归档，并检查窄窗口与控件对齐。
 - **仅发布核对**：不合入上游。打包前确认本机未跟踪的 `.env.local` 包含 `.env.example` 四项公开配置（Clerk 发布密钥、JWT 模板、CLI OAuth 客户端 ID、Relay 地址），避免重打包后丢失 T3 Connect；保留现有手机绑定，不重置凭据。
-- **串行检查与打包**：本机检查与打包必须串行，禁止重复启动。先用仓库指定 Node 跑 `vp run check:changed`（设置 `CHECK_CHANGED_CONCURRENCY=1 GOMAXPROCS=3 RAYON_NUM_THREADS=3 VITEST_MAX_WORKERS=2`），通过后切 Node 24 打包（未提交改动加 `-local-<时间>` 后缀；分发 DMG 改用 `pnpm run dist:desktop:dmg:arm64` 并跑 `hdiutil verify`）：
-  ```sh
-  export PATH="$HOME/Library/pnpm/bin:$PWD/node_modules/.bin:$HOME/.local/bin:$HOME/.local/node/bin:$PATH"
-  export T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR=true
-  export T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH="/Applications/T3 Code.app/Contents/Resources/apple-speech/t3-apple-speech"
-  export T3CODE_DESKTOP_OUTPUT_DIR="$PWD/release/$(git rev-parse --short HEAD)"
-  test -x "$T3CODE_DESKTOP_PREBUILT_APPLE_SPEECH" && test ! -e "$T3CODE_DESKTOP_OUTPUT_DIR" && TMPDIR=/tmp TMP=/tmp TEMP=/tmp pnpm run dist:desktop:local:arm64
-  ```
-- **快速增量构建**：Node 24 下可用 `python3 scripts/swap_local_app.py build "$T3CODE_DESKTOP_OUTPUT_DIR"`（需先建目录；直接组装并签名验签，不生成 ZIP、不退出当前应用）。在构建锁内核对摘要，仅重编变化端（网页/桌面/服务端；测试与场景文件不触发），外壳摘要匹配时优先复用并替换网页资源；保留 `node_modules/.cache/desktop-local.sha256`，禁止跳过检查。
-- **签名、原子交换与回退**：统一使用 `scripts/swap_local_app.py`（配套文档：[定制版同步、打包与重装](https://my.feishu.cn/wiki/NwZIwr5EgijdkAk4RufcnLCAngb)）：
-  1. `prepare "$T3CODE_DESKTOP_OUTPUT_DIR"`：校验唯一 ZIP、解包至 `rollback/`、用 `T3 Code Local Dev` 签名并严格验签。
-  2. 通知用户将短暂退出后执行 `swap "$T3CODE_DESKTOP_OUTPUT_DIR"`：正常退出并同卷原子交换（当前会话由 T3 承载时独立运行并写日志；退出超时不强杀，失败先核对是否已交换）。仅替换应用，保留数据与钥匙串；回退时对原目录再执行 `swap`。
-  3. 启动后核对进程、签名、摘要，并在不继承构建变量的终端验证 `t3 connect status --json`（含重启后在线状态）与 `pmset` 断言。
-- **常规清理（已长期授权）**：新版验收通过后，`release/` 仅保留最新安装包所在目录与最新验收目录（相同时只留一个；无新安装包则留上次的）。安装包只留一份（优先 DMG，否则 ZIP），保留验收记录与交付截图。清理前核对安装版本与占用，自动删除其他已结束的历史构建目录、多余安装包/blockmap 及 `rollback/` 暂存旧应用，保留构建缓存与预编译工具并汇报释放空间。系统临时目录的 `t3code-desktop-mac-stage-*`、`t3code-icon-build-*` 仍需确认后清理。
+- **一键本地流水线（默认入口）**：统一通过 `scripts/local_release.py`（底层复用 `scripts/swap_local_app.py`，自动补齐 Node 24 PATH、校验 `.env.local` 四项公开配置与预编译语音助手、加独占构建锁、注入本机 Chromium headless shell 跑测试、按需独立脱离运行交换并写日志），禁止每次手敲长串环境变量与命令：
+  - 全链路发布安装重启核验并清理：`pnpm run mac:ship`（支持 `-- --mode fast|zip|dmg`、`-- --skip-check`、`-- --no-swap`、`-- --no-cleanup`；默认 `fast` 增量构建并签名验签，通知用户即将短暂退出后自动脱离进程执行原子交换、`verify` 与 `cleanup`，日志写至 `<批次目录>/swap.log` 与 `swap-status.json`）
+  - 分步命令：`pnpm run mac:check`（串行 `vp run check:changed --compact`）、`pnpm run mac:build:local`（仅增量构建并签名验签，不退出应用；`-- --mode zip|dmg` 产分发包并验 `hdiutil verify`）、`pnpm run mac:swap`（原子交换最新构建并重启后自动核验）、`pnpm run mac:verify`（干净环境核对签名、进程、摘要、`t3 connect status --json` 与 `pmset` 断言）、`pnpm run mac:cleanup`（按下方规则清理 `release/` 历史构建，支持 `-- --dry-run`）、回退执行 `python3 scripts/local_release.py rollback [目录]`。
+- **底层构建与交换约束**：
+  - `fast` 模式调用 `scripts/swap_local_app.py build`（核对 `node_modules/.cache/desktop-local.sha256`，仅重编变化端，外壳匹配时复用并替换网页资源；禁止跳过检查）。
+  - 交换通过 `osascript` 正常退出后同卷 `RENAME_SWAP` 原子替换应用（保留 `~/.t3` 数据与钥匙串，退出超时不强杀，失败先核对 `swap-status.json` 与已安装摘要再决定是否重试；配套文档：[定制版同步、打包与重装](https://my.feishu.cn/wiki/NwZIwr5EgijdkAk4RufcnLCAngb)）。
+- **常规清理（已长期授权）**：新版验收通过后，`pnpm run mac:cleanup`（或 `mac:ship` 自动阶段）在 `release/` 仅保留最新安装包所在目录与最新验收目录（相同时只留一个；无新安装包则留上次的），且绝不删除 `*-upstream-*` 等非构建评审目录。安装包只留一份（优先 DMG，否则 ZIP），保留验收记录、日志与交付截图；自动删除其他已结束的历史构建目录、多余安装包/blockmap 及 `rollback/` 暂存旧应用，保留构建缓存与预编译工具并汇报释放空间。系统临时目录的 `t3code-desktop-mac-stage-*`、`t3code-icon-build-*` 仍需确认后清理。
 
 ## What makes T3 Code special?
 
