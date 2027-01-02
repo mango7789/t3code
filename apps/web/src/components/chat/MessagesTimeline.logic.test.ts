@@ -597,16 +597,14 @@ describe("deriveMessagesTimelineRows", () => {
       "late-subagent",
     ]);
 
-    const agents = ["a", "b"].map(
-      (id): TimelineEntry => ({
-        kind: "event",
-        id,
-        createdAt: time(16),
-        projectedItem: {
-          item: { id, type: "subagent", status: "running", runId, subagentId: id },
-        } as never,
-      }),
-    );
+    const agents = ["a", "b"].map((id): TimelineEntry => ({
+      kind: "event",
+      id,
+      createdAt: time(16),
+      projectedItem: {
+        item: { id, type: "subagent", status: "running", runId, subagentId: id },
+      } as never,
+    }));
     const bothFolded = rows(new Set(), undefined, agents);
     expect(bothFolded[1]).toMatchObject({ id: `turn-fold:${runId}`, agents: undefined });
     expect(bothFolded[3]).toMatchObject({ id: `turn-fold:${segmentKey}`, agents: { running: 2 } });
