@@ -3256,7 +3256,6 @@ export const layerWithOptions = (
               failure: { ...stalled.failure, retryable: false },
               retry: stalled.retry,
               ...(stalled.startedAt === null ? {} : { retryStartedAt: stalled.startedAt }),
-              ...(event.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
               threadDisposition: event.threadDisposition,
               ...(event.retainedRuntimeRequestIds === undefined
                 ? {}
