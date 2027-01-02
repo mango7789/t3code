@@ -813,11 +813,17 @@ function isMissingWorktreeStderr(stderr: string): boolean {
 // may replace the generic failure message.
 const CHECKOUT_LOCAL_CHANGES_PATTERN =
   /^error: Your local changes to the following files would be overwritten by checkout:/m;
+const CHECKOUT_UNTRACKED_FILES_PATTERN =
+  /^error: (?:The following untracked working tree files would be (?:overwritten|removed) by checkout|Updating the following directories would lose untracked files in them):/m;
 
 function checkoutFailureDetail(stderr: string): string {
-  return CHECKOUT_LOCAL_CHANGES_PATTERN.test(stderr)
-    ? "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again."
-    : "git checkout failed";
+  if (CHECKOUT_LOCAL_CHANGES_PATTERN.test(stderr)) {
+    return "Your local changes would be overwritten by switching branches. Commit, stash, or discard them, then switch again.";
+  }
+  if (CHECKOUT_UNTRACKED_FILES_PATTERN.test(stderr)) {
+    return "Untracked files would be overwritten by switching branches. Commit, move, or delete them, then switch again.";
+  }
+  return "git checkout failed";
 }
 
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
