@@ -766,6 +766,7 @@ function EditableFileSurface({
   const draftLine = lineAnnotations.find((annotation) =>
     annotation.metadata.entries.some((entry) => entry.kind === "draft"),
   )?.lineNumber;
+  const { folding, renderFolds } = useFileFolding(draftLine);
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
@@ -1025,7 +1026,6 @@ function EditableFileSurface({
     setSelectedRange(range);
     beginComment(range);
   };
-  const { folding, renderFolds } = useFileFolding(draftLine);
   const showSelectionMenu = (event: React.MouseEvent<HTMLDivElement>) => {
     if (hasOpenCommentForm) return;
     const editor = editorRef.current;
@@ -1057,14 +1057,14 @@ function EditableFileSurface({
     const host = scrollContainer?.querySelector<HTMLElement>("diffs-container");
     if (host) decorate(host);
   }, [scrollContainer, decorate]);
-  const handlePostRender: FilePostRender = (fileContainer, instance, phase) => {
+  const handlePostRender: FilePostRender = useStableCallback((fileContainer, instance, phase) => {
     onPostRender(fileContainer, instance, phase, folding);
     onEditablePostRender(instance.file, phase);
     if (phase === "unmount") return;
     highlightSelection(true);
     decorate(fileContainer);
     renderFolds(fileContainer, instance);
-  };
+  });
 
   return (
     <EditProvider createEditor={createFileEditor}>
