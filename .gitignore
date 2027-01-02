@@ -51,4 +51,7 @@ node_modules/
 # pnpm content-addressable store; never belongs in the repo.
 .pnpm-store/
 
+# Vendored reference clones (effect, alchemy-effect) are never imported by T3 Code.
+.repos/
+
 /packages/ssh/.ssh-launcher-test-*/
