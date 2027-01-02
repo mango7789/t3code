@@ -177,6 +177,7 @@ import { DiffCommentAnnotation } from "../diffs/DiffCommentAnnotation";
 import { projectFileCacheKey } from "./fileContentRevision";
 import {
   filePreviewReadErrorMessage,
+  isHtmlPreviewFile,
   isMarkdownPreviewFile,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
@@ -341,6 +342,7 @@ export function WorkspaceBrowserPreview(props: {
   readonly workspaceRoot: string;
   readonly title: string;
   readonly workspaceMutationId: string | null;
+  readonly contentVersion?: string | undefined;
   readonly refreshRevision?: number;
 }) {
   const messages = useMessages();
@@ -353,7 +355,13 @@ export function WorkspaceBrowserPreview(props: {
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
-  const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
+  const baseRevision =
+    !pdf && props.contentVersion
+      ? props.workspaceMutationId === null
+        ? `content:${props.contentVersion}`
+        : `${props.workspaceMutationId}:content:${props.contentVersion}`
+      : props.workspaceMutationId;
+  const assetRevision = withRefreshRevision(baseRevision, props.refreshRevision ?? 0);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
   const assetUrl = useAssetUrlState(props.environmentId, resource, assetRevision);
@@ -1482,7 +1490,7 @@ function FilePreviewPanelContent({
   );
   const [renderBrowserFilePreferred, setRenderBrowserFilePreferred] = useLocalStorage(
     RENDER_BROWSER_FILE_STORAGE_KEY,
-    true,
+    false,
     Schema.Boolean,
   );
   const [renderTablePreferred, setRenderTablePreferred] = useLocalStorage(
@@ -2172,6 +2180,7 @@ function FilePreviewPanelContent({
               workspaceRoot={cwd}
               title={relativePath}
               workspaceMutationId={workspaceMutationId}
+              contentVersion={file.data?.contentVersion}
               refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && absolutePath && showsLargeText ? (
@@ -2449,7 +2458,11 @@ function FilePreviewPanelContent({
                 openFromExplorer(hostFolderPath ? path : panelPath(path), mode)
               }
               onOpenFilePreview={(path) => {
-                setRenderMarkdownPreferred(true);
+                if (isHtmlPreviewFile(path)) {
+                  setRenderBrowserFilePreferred(true);
+                } else {
+                  setRenderMarkdownPreferred(true);
+                }
                 openFromExplorer(hostFolderPath ? path : panelPath(path));
               }}
               answersPanelFind={showExplorer && !showSearch && (compact || !previewPath)}

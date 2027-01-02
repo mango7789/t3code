@@ -226,10 +226,11 @@ function installAppStyles() {
 }
 
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
+  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown", "t3code.renderBrowserFile"];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
+  localStorage.removeItem(keys[2]!);
   state.file = null;
   state.readError = null;
   state.fileRefresh.mockReset();
@@ -1232,6 +1233,9 @@ describe("unchanged workspace previews", () => {
     using _settings = setup();
     await page.viewport(860, 600);
     localStorage.setItem("t3code.fileExplorerOpen", "true");
+    if (file.path.endsWith(".html")) {
+      localStorage.setItem("t3code.renderBrowserFile", "true");
+    }
     state.assetUrl = {
       _tag: "Success",
       url: file.url,
@@ -1292,6 +1296,9 @@ describe("workspace browser preview refresh", () => {
     using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
     await page.viewport(860, 600);
     localStorage.setItem("t3code.fileExplorerOpen", "true");
+    if (!relativePath.endsWith(".pdf")) {
+      localStorage.setItem("t3code.renderBrowserFile", "true");
+    }
     const isPdf = relativePath.endsWith(".pdf");
     const mediaType = isPdf ? "application/pdf" : "text/html";
     const v1Url = `data:${mediaType},v1`;
@@ -1327,6 +1334,42 @@ describe("workspace browser preview refresh", () => {
     expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
     if (isPdf) expect(state.fileRefresh).not.toHaveBeenCalled();
     else expect(state.fileRefresh).toHaveBeenCalledOnce();
+  });
+
+  it("opens HTML files in source view by default and toggles to rendered preview", async () => {
+    using _settings = setup();
+    await getSyntaxHighlighterPromise("html");
+    state.file = {
+      relativePath: "page.html",
+      contents: "<h1>Hello HTML</h1>\n",
+      byteLength: 20,
+      truncated: false,
+    };
+    state.assetUrl = {
+      _tag: "Success",
+      url: "data:text/html,<h1>Hello HTML</h1>",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision: "rev-1",
+    };
+
+    await using screen = await render(filePreview("page.html"));
+    const editor = () =>
+      screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+    const iframe = () => screen.container.querySelector('iframe:not([aria-hidden="true"])');
+
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("Hello HTML"));
+    expect(iframe()).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show rendered page" }));
+    await vi.waitFor(() => expect(iframe()).not.toBeNull());
+    expect(localStorage.getItem("t3code.renderBrowserFile")).toBe("true");
+
+    await userEvent.click(screen.getByRole("button", { name: "Show HTML source" }));
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("Hello HTML"));
+    expect(iframe()).toBeNull();
+    expect(localStorage.getItem("t3code.renderBrowserFile")).toBe("false");
   });
 });
 

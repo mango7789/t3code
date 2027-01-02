@@ -52,7 +52,7 @@ import { localEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { fileDisplayName, workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { joinHostPath } from "./filePath";
-import { isMarkdownPreviewFile } from "./filePreviewMode";
+import { isHtmlPreviewFile, isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
@@ -462,7 +462,7 @@ export default function FileBrowserPanel({
       const canOpenPreview =
         onOpenFilePreview !== undefined &&
         entriesRef.current.get(relativePath)?.kind === "file" &&
-        isMarkdownPreviewFile(relativePath);
+        (isMarkdownPreviewFile(relativePath) || isHtmlPreviewFile(relativePath));
       // The app menu owns focus; the tree's outside-click handler would dismiss it before click.
       context.close({ restoreFocus: !pointerIsFresh });
       void settlePromise(async () => {

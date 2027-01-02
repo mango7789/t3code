@@ -13,6 +13,8 @@ export function resolveFilePreviewPath(path: string | null, cwd: string): string
 export const isMarkdownPreviewFile = (path: string): boolean =>
   /\.(?:md|mdx|markdown|mdown|mkd)$/i.test(path);
 
+export const isHtmlPreviewFile = (path: string): boolean => /\.html?$/i.test(path);
+
 export function filePreviewReadErrorMessage(
   error: ProjectReadFileError,
   resolve: MessageResolver = mSource,
