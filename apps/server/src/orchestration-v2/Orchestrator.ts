@@ -6619,6 +6619,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "thread.archive" || command.type === "thread.settle") {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
     }
+    if (command.type === "thread.archive") {
+      yield* Ref.update(effects, (existing) => [
+        ...existing,
+        {
+          id: `effect:${command.commandId}:preview.cleanup`,
+          commandId: command.commandId,
+          threadId: command.threadId,
+          request: { type: "preview.cleanup" },
+        } satisfies PendingOrchestrationEffectV2,
+      ]);
+    }
 
     if (liveSessions.length > 0) {
       yield* Effect.forEach(

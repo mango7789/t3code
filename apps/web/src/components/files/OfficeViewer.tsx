@@ -33,6 +33,11 @@ import {
   type OfficeWorkerResult,
 } from "./officePreviewProtocol";
 import { readBoundedDocument } from "./readBoundedDocument";
+import {
+  documentDownloadLimit,
+  LOCAL_DOCUMENT_HARD_MAX_BYTES,
+  LOCAL_OFFICE_STRUCTURED_MAX_BYTES,
+} from "./previewSizeGuard";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
@@ -122,7 +127,8 @@ function OfficeDocument(props: OfficeFileSource & { readonly kind: OfficeWorkerK
           ),
         30_000,
       );
-    if (!props.allowLargeFile) timer = startTimeout();
+    const localOrLarge = props.allowLargeFile || props.isLocalFile === true;
+    if (!localOrLarge) timer = startTimeout();
     submitPassword.current = (password) => {
       timer = startTimeout();
       worker.postMessage({ type: "unlock", password }, []);
@@ -165,15 +171,20 @@ function OfficeDocument(props: OfficeFileSource & { readonly kind: OfficeWorkerK
         else if (result.type !== "epub") dispose();
       }
     });
-    void readBoundedDocument(
-      props.src,
-      controller.signal,
-      props.allowLargeFile ? Infinity : officePreviewDownloadLimit(props.kind),
-      { sizeBytes: props.sizeBytes },
-    )
+    const downloadLimit = documentDownloadLimit(officePreviewDownloadLimit(props.kind), {
+      isLocalFile: props.isLocalFile,
+      loadAnyway: props.allowLargeFile,
+      localLimit:
+        props.kind === "ipynb" || props.kind === "rtf"
+          ? LOCAL_OFFICE_STRUCTURED_MAX_BYTES
+          : LOCAL_DOCUMENT_HARD_MAX_BYTES,
+    });
+    void readBoundedDocument(props.src, controller.signal, downloadLimit, {
+      sizeBytes: props.sizeBytes,
+    })
       .then((bytes) => {
         if (!controller.signal.aborted) {
-          if (props.allowLargeFile) timer = startTimeout();
+          if (localOrLarge) timer = startTimeout();
           if (props.kind === "epub") setFileSize(bytes.byteLength);
           worker.postMessage({ type: "open", kind: props.kind, bytes }, [bytes]);
         }
@@ -194,7 +205,7 @@ function OfficeDocument(props: OfficeFileSource & { readonly kind: OfficeWorkerK
         );
       });
     return dispose;
-  }, [props.src, props.kind, props.sizeBytes, props.allowLargeFile]);
+  }, [props.src, props.kind, props.sizeBytes, props.isLocalFile, props.allowLargeFile]);
   const selectPage = (index: number) => {
     if (workbook && index !== selectedSheet.current) {
       selectedSheet.current = index;

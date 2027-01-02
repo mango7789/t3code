@@ -106,12 +106,14 @@ export function useRightPanelSurfaceClose(input: {
     }
     const localApi = readLocalApi();
     if (!localApi) return;
-    void localApi.dialogs.confirm(message, { variant: "destructive" }).then(
-      (confirmed) => {
-        if (confirmed) closeSurfaces();
-      },
-      () => undefined,
-    );
+    void localApi.dialogs
+      .confirm(message, { variant: "destructive", initialFocus: "confirm" })
+      .then(
+        (confirmed) => {
+          if (confirmed) closeSurfaces();
+        },
+        () => undefined,
+      );
   };
   const finishClose = (toClose: readonly RightPanelSurface[]) => {
     if (!threadRef) return;

@@ -23,7 +23,8 @@ import {
 } from "./fileSurfaceChrome";
 import { OFFICE_PREVIEW_MAX_BYTES, type OfficeFileSource } from "./officePreviewProtocol";
 import { previewFailureText } from "./previewFailureMessages";
-import { isPreviewError, type PreviewFailure } from "./previewFailure";
+import { isPreviewError, previewDownloadFailure, type PreviewFailure } from "./previewFailure";
+import { documentDownloadLimit, LOCAL_DOCUMENT_HARD_MAX_BYTES } from "./previewSizeGuard";
 import { readBoundedDocument } from "./readBoundedDocument";
 
 function sheets(files: DesktopLegacyOfficePreview) {
@@ -288,6 +289,7 @@ export default function LegacyOfficeViewer(
   const messages = useMessages();
   const [files, setFiles] = useState<DesktopLegacyOfficePreview>();
   const [failure, setFailure] = useState<PreviewFailure>();
+  const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Abort the authorized file download and discard late Quick Look results when the source closes.
   useEffect(() => {
     const controller = new AbortController();
@@ -296,7 +298,12 @@ export default function LegacyOfficeViewer(
       controller.abort();
       setFailure({ code: "office-timeout", message: "" });
     }, 30000);
-    void readBoundedDocument(props.src, signal, OFFICE_PREVIEW_MAX_BYTES, {
+    const downloadLimit = documentDownloadLimit(OFFICE_PREVIEW_MAX_BYTES, {
+      isLocalFile: props.isLocalFile,
+      loadAnyway: props.allowLargeFile,
+      localLimit: LOCAL_DOCUMENT_HARD_MAX_BYTES,
+    });
+    void readBoundedDocument(props.src, signal, downloadLimit, {
       sizeBytes: props.sizeBytes,
     })
       .then((bytes) => {
@@ -312,15 +319,24 @@ export default function LegacyOfficeViewer(
         else setFailure({ code: "preview-failed", message: "" });
       })
       .catch((cause: unknown) => {
-        if (!signal.aborted)
-          setFailure(isPreviewError(cause) ? cause : { code: "preview-failed", message: "" });
+        if (signal.aborted) return;
+        setDownloadTooLarge(previewDownloadFailure(cause));
+        setFailure(isPreviewError(cause) ? cause : { code: "preview-failed", message: "" });
       })
       .finally(() => clearTimeout(timeout));
     return () => {
       controller.abort();
       clearTimeout(timeout);
     };
-  }, [props.kind, props.src, props.sizeBytes]);
+  }, [props.kind, props.src, props.sizeBytes, props.isLocalFile, props.allowLargeFile]);
+  if (failure && downloadTooLarge)
+    return (
+      <FileSurfaceFailure
+        message={previewFailureText(failure, messages)}
+        downloadSize={{ src: props.src, sizeBytes: downloadTooLarge.sizeBytes }}
+        onLoadAnyway={props.allowLargeFile ? undefined : props.onLoadAnyway}
+      />
+    );
   if (failure?.code === "preview-failed") return <OfficeFailure />;
   if (failure) return <FileSurfaceFailure message={previewFailureText(failure, messages)} />;
   if (!files) return <FileSurfaceLoading />;

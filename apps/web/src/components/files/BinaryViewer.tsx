@@ -36,6 +36,7 @@ import {
 import { archiveImageUrl } from "./archiveImageUrl";
 import { PreviewImage } from "./PreviewImage";
 import { readBoundedDocument } from "./readBoundedDocument";
+import { documentDownloadLimit } from "./previewSizeGuard";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { previewErrorText, previewFailureText } from "./previewFailureMessages";
 
@@ -109,6 +110,7 @@ export default function BinaryViewer(props: {
   readonly name: string;
   readonly kind: "archive" | "sqlite";
   readonly onRetry?: () => void;
+  readonly isLocalFile?: boolean | undefined;
   readonly allowLargeFile?: boolean;
   readonly onLoadAnyway?: () => void;
 }) {
@@ -171,8 +173,9 @@ export default function BinaryViewer(props: {
         () => fail(resolve(msg("This file took too long to preview. Close it and try again."))),
         30_000,
       );
+    const localOrLarge = props.allowLargeFile === true || props.isLocalFile === true;
     const diskImage = props.kind === "archive" && /\.dmg$/i.test(props.name);
-    if (!props.allowLargeFile || diskImage) timerRef.current = startTimeout();
+    if (!localOrLarge || diskImage) timerRef.current = startTimeout();
     worker.addEventListener("error", () =>
       fail(resolve(msg("Could not load the file viewer. Close it and try again."))),
     );
@@ -203,7 +206,10 @@ export default function BinaryViewer(props: {
         }
       }
     });
-    const limit = props.allowLargeFile ? Infinity : BINARY_PREVIEW_MAX_BYTES;
+    const limit = documentDownloadLimit(BINARY_PREVIEW_MAX_BYTES, {
+      isLocalFile: props.isLocalFile,
+      loadAnyway: props.allowLargeFile,
+    });
     if (diskImage) {
       worker.postMessage(
         {
@@ -219,7 +225,7 @@ export default function BinaryViewer(props: {
       void readBoundedDocument(props.src, controller.signal, limit)
         .then((bytes) => {
           if (!controller.signal.aborted) {
-            if (props.allowLargeFile) timerRef.current = startTimeout();
+            if (localOrLarge) timerRef.current = startTimeout();
             setSizeBytes(bytes.byteLength);
             worker.postMessage({ type: "open", name: props.name, kind: props.kind, bytes }, [
               bytes,
@@ -239,7 +245,7 @@ export default function BinaryViewer(props: {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
-  }, [props.src, props.kind, props.name, props.allowLargeFile]);
+  }, [props.src, props.kind, props.name, props.isLocalFile, props.allowLargeFile]);
   const numberFormat = new Intl.NumberFormat(locale);
   const table = database?.tables.find((item) => item.name === selectedTable);
   const selectPage = (next: number, name = selectedTable) => {

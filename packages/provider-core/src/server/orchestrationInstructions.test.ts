@@ -125,4 +125,12 @@ describe("T3 device instructions", () => {
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
+
+  it("allows continuing an existing delegate child thread via t3_thread_send", () => {
+    assert.include(
+      T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+      "Continue an existing delegate via `t3_thread_send` to its `childThreadId`",
+    );
+    assert.notInclude(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "never a `t3_thread_send`");
+  });
 });

@@ -32,6 +32,7 @@ import {
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
 import { readBoundedDocument } from "./readBoundedDocument";
+import { documentDownloadLimit } from "./previewSizeGuard";
 import { previewErrorText } from "./previewFailureMessages";
 import { previewDownloadFailure, type PreviewFailure } from "./previewFailure";
 import { openPdf } from "./pdfDocument";
@@ -322,7 +323,11 @@ export default function PdfViewer(props: {
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile || loadAnyway;
+  const localOrLarge = props.isLocalFile === true || loadAnyway;
+  const downloadLimit = documentDownloadLimit(50 * 1024 * 1024, {
+    isLocalFile: props.isLocalFile,
+    loadAnyway,
+  });
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const submitPassword = useRef<((password: string) => void) | null>(null);
   const [revision, setRevision] = useState(0);
@@ -403,8 +408,8 @@ export default function PdfViewer(props: {
         controller.abort();
         void task?.destroy();
       }, 30_000);
-    let timeout = allowLargeFile ? undefined : startTimeout();
-    void readBoundedDocument(src, controller.signal, allowLargeFile ? Infinity : 50 * 1024 * 1024, {
+    let timeout = localOrLarge ? undefined : startTimeout();
+    void readBoundedDocument(src, controller.signal, downloadLimit, {
       cache: revision > 0 ? "reload" : "default",
     })
       .then(async (bytes) => {
@@ -465,7 +470,7 @@ export default function PdfViewer(props: {
       clearTimeout(timeout);
       void task?.destroy();
     };
-  }, [src, revision, initialPage, savedPosition, allowLargeFile]);
+  }, [src, revision, initialPage, savedPosition, localOrLarge, downloadLimit]);
   const retry = () => {
     closeFind();
     setError(null);
@@ -474,7 +479,7 @@ export default function PdfViewer(props: {
     setRetrying(true);
     setRevision((value) => value + 1);
   };
-  const showLoadAnyway = downloadTooLarge !== null && !allowLargeFile;
+  const showLoadAnyway = downloadTooLarge !== null && !loadAnyway;
   const loadLargePdf = () => {
     setLoadAnyway(true);
     retry();

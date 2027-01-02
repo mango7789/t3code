@@ -13,13 +13,18 @@ export function OfficeFilePreview(props: {
   readonly isLocalFile?: boolean;
 }) {
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile === true || loadAnyway;
   return (
     <Suspense fallback={<FileSurfaceLoading />}>
       <OfficeViewer
-        key={JSON.stringify([props.src, props.kind, props.sizeBytes, allowLargeFile])}
+        key={JSON.stringify([
+          props.src,
+          props.kind,
+          props.sizeBytes,
+          props.isLocalFile === true,
+          loadAnyway,
+        ])}
         {...props}
-        allowLargeFile={allowLargeFile}
+        allowLargeFile={loadAnyway}
         onLoadAnyway={() => setLoadAnyway(true)}
       />
     </Suspense>

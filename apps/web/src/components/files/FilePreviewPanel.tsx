@@ -165,6 +165,7 @@ import {
 } from "./FileSelectionToolbar";
 import LargeFilePreview from "./LargeFilePreview";
 import { FULL_TEXT_MAX_BYTES, previewLimitBytes } from "./largeTextProtocol";
+import { hasOverlongLine, MAX_EDITABLE_LINE_LENGTH } from "./previewSizeGuard";
 import {
   WordHighlights,
   useFileLineReveal,
@@ -599,6 +600,7 @@ function WorkspaceDocumentPreview(props: {
   readonly absolutePath: string;
   readonly workspaceRoot: string;
   readonly name: string;
+  readonly sizeBytes: number;
   readonly workspaceMutationId: string | null;
   readonly refreshRevision: number;
   readonly actionsTarget: HTMLElement | null | undefined;
@@ -644,7 +646,7 @@ function WorkspaceDocumentPreview(props: {
       key={`${revision}:${props.refreshRevision}`}
       name={props.name}
       mimeType="application/octet-stream"
-      sizeBytes={0}
+      sizeBytes={props.sizeBytes}
       asset={{ environmentId: props.environmentId, resource }}
       origin={gt({ context: "label for a file opened from the workspace" })`File`}
       sourceOnly={props.sourceOnly}
@@ -1382,9 +1384,18 @@ function FilePreviewPanelContent({
   );
   const fileAccess = file.access;
   const { canReadFiles } = fileAccess;
+  const hasViewerSizeGuard =
+    relativePath !== null &&
+    (isImage ||
+      isPdf ||
+      binaryPreviewKind({ name: relativePath }) !== null ||
+      officePreviewKind({ name: relativePath }) !== null);
   const previewLimit = previewLimitBytes(filePreviewKind({ name: relativePath ?? "" }));
   const blockedSize =
-    attachment === undefined && file.data?.truncated && file.data.byteLength > previewLimit
+    attachment === undefined &&
+    !hasViewerSizeGuard &&
+    file.data?.truncated &&
+    file.data.byteLength > previewLimit
       ? file.data.byteLength
       : undefined;
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
@@ -1515,6 +1526,8 @@ function FilePreviewPanelContent({
     !(tableDelimiter && renderTable) &&
     !renderBrowserFile &&
     !isDocument;
+  const hasOverlongTextLine =
+    file.data !== null && hasOverlongLine(file.data.contents, MAX_EDITABLE_LINE_LENGTH);
   const mayOpenEditor =
     previewPath !== null &&
     !isHostFile &&
@@ -1522,6 +1535,7 @@ function FilePreviewPanelContent({
     file.error === null &&
     !file.data?.truncated &&
     !file.data?.readOnly &&
+    !hasOverlongTextLine &&
     !isMedia &&
     !isDocument &&
     !renderBrowserFile &&
@@ -2172,6 +2186,7 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath.split(/[\\/]/).at(-1) || relativePath}
+              sizeBytes={file.data?.byteLength ?? 0}
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
               actionsTarget={showsHeader ? documentActionsSlot : undefined}
@@ -2244,7 +2259,8 @@ function FilePreviewPanelContent({
             ) : file.data.truncated ||
               file.data.readOnly === true ||
               isHostFile ||
-              !canWriteFiles ? (
+              !canWriteFiles ||
+              hasOverlongTextLine ? (
               <WorkspaceSourcePreview
                 key={`${threadRef.threadId}:${relativePath}`}
                 cwd={cwd}

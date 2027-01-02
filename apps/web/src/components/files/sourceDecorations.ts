@@ -1,3 +1,5 @@
+import { MAX_DECORATION_LINE_LENGTH, MAX_DECORATION_MARKS_PER_LINE } from "./previewSizeGuard";
+
 // .inc can also be PHP, Pascal or assembly. Only opt into C++ for recognizable source.
 export function includeLanguage(name: string, text: string) {
   return /\.inc$/i.test(name) &&
@@ -22,6 +24,7 @@ export interface Fold {
 }
 
 function isFunctionHeader(text: string) {
+  if (text.length > MAX_DECORATION_LINE_LENGTH) return false;
   return (
     /^(?:(?:export|default|public|private|protected|static|async|override|pub|unsafe|final|inline|abstract)\s+)*(?:function\b|def\s|func\s|fn\s|fun\s|class\s|constructor\s*\()/.test(
       text,
@@ -240,6 +243,10 @@ export class SourceDecorations {
         );
       }
       const text = lines[this.scanned++]!;
+      if (text.length > MAX_DECORATION_LINE_LENGTH) {
+        if (this.quote === "'" || this.quote === '"') this.quote = "";
+        continue;
+      }
       const paint = this.scanned === through;
       for (let i = 0; i < text.length; i++) {
         if (!syntax[text.charCodeAt(i)]) continue;
@@ -260,11 +267,15 @@ export class SourceDecorations {
           i++;
         } else if (char === '"' || char === "'" || char === "`") this.quote = char;
         else if (opening.includes(char)) {
-          if (paint) marks.push({ column: i, level: this.stack.length % colors.length });
+          if (paint && marks.length < MAX_DECORATION_MARKS_PER_LINE) {
+            marks.push({ column: i, level: this.stack.length % colors.length });
+          }
           this.stack.push(closing[opening.indexOf(char)]!);
         } else if (this.stack[this.stack.length - 1] === char) {
           this.stack.pop();
-          if (paint) marks.push({ column: i, level: this.stack.length % colors.length });
+          if (paint && marks.length < MAX_DECORATION_MARKS_PER_LINE) {
+            marks.push({ column: i, level: this.stack.length % colors.length });
+          }
         }
       }
       if (this.quote === "'" || this.quote === '"') this.quote = "";

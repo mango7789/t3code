@@ -269,4 +269,135 @@ describe("ServerBrowserContexts", () => {
     );
     await pool.close();
   });
+
+  it("retires an idle persistent profile context once all its pages close", async () => {
+    vi.useFakeTimers();
+    try {
+      const pageEvents = new NodeEvents.EventEmitter();
+      const firstEvents = new NodeEvents.EventEmitter();
+      let openPages: unknown[] = [];
+      let firstClosed = false;
+      const first = {
+        on: vi.fn((event: string, listener: (...args: unknown[]) => void) =>
+          firstEvents.on(event, listener),
+        ),
+        pages: vi.fn(() => openPages),
+        newPage: vi.fn(async () => ({ once: vi.fn() })),
+        isClosed: () => firstClosed,
+        close: vi.fn(async () => {
+          if (!firstClosed) {
+            firstClosed = true;
+            firstEvents.emit("close");
+          }
+        }),
+      };
+      const second = makeContext();
+      launches.persistent
+        .mockResolvedValueOnce(first as unknown as BrowserContext)
+        .mockResolvedValueOnce(second as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      await pool.contextFor("work/team");
+      const fakePage = {
+        once: vi.fn((event: string, listener: () => void) => pageEvents.once(event, listener)),
+      };
+      openPages = [fakePage];
+      firstEvents.emit("page", fakePage);
+      await vi.advanceTimersByTimeAsync(20);
+      expect(first.close).not.toHaveBeenCalled();
+
+      openPages = [];
+      pageEvents.emit("close");
+      await vi.advanceTimersByTimeAsync(9);
+      expect(first.close).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first.close).toHaveBeenCalledOnce();
+
+      expect(await pool.contextFor("work/team")).toBe(second);
+      expect(launches.persistent).toHaveBeenCalledTimes(2);
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("serializes reopen and clearProfile behind an in-flight persistent retirement", async () => {
+    vi.useFakeTimers();
+    try {
+      const pageEvents = new NodeEvents.EventEmitter();
+      const firstEvents = new NodeEvents.EventEmitter();
+      const closeGate = Promise.withResolvers<void>();
+      let openPages: unknown[] = [];
+      let firstClosed = false;
+      const order: string[] = [];
+      const first = {
+        on: vi.fn((event: string, listener: (...args: unknown[]) => void) =>
+          firstEvents.on(event, listener),
+        ),
+        pages: vi.fn(() => openPages),
+        newPage: vi.fn(async () => ({ once: vi.fn() })),
+        isClosed: () => firstClosed,
+        close: vi.fn(async () => {
+          order.push("close-start");
+          await closeGate.promise;
+          if (!firstClosed) {
+            firstClosed = true;
+            firstEvents.emit("close");
+          }
+          order.push("close-done");
+        }),
+      };
+      const second = makeContext();
+      launches.persistent
+        .mockResolvedValueOnce(first as unknown as BrowserContext)
+        .mockImplementationOnce(async () => {
+          order.push("reopen");
+          return second as unknown as BrowserContext;
+        });
+      launches.rm.mockImplementationOnce(async () => {
+        order.push("rm");
+      });
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      await pool.contextFor("work/team");
+      const fakePage = {
+        once: vi.fn((event: string, listener: () => void) => pageEvents.once(event, listener)),
+      };
+      openPages = [fakePage];
+      firstEvents.emit("page", fakePage);
+      openPages = [];
+      pageEvents.emit("close");
+      await vi.advanceTimersByTimeAsync(10);
+      expect(order).toEqual(["close-start"]);
+
+      // Both a concurrent clearProfile and reopen must wait until close-done releases SingletonLock.
+      const clearing = pool.clearProfile("work/team");
+      const reopening = pool.contextFor("work/team");
+      expect(launches.rm).not.toHaveBeenCalled();
+      expect(launches.persistent).toHaveBeenCalledTimes(1);
+
+      closeGate.resolve();
+      await clearing;
+      expect(await reopening).toBe(second);
+      expect(order).toEqual(["close-start", "close-done", "rm", "reopen"]);
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retires a newly launched persistent context even if no page is ever opened", async () => {
+    vi.useFakeTimers();
+    try {
+      const first = makeContext();
+      launches.persistent.mockResolvedValueOnce(first as unknown as BrowserContext);
+      const pool = new ServerBrowserContexts({ ...options(), idleBrowserMs: 10 });
+      await pool.contextFor("abandoned");
+      await vi.advanceTimersByTimeAsync(9);
+      expect(first.close).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(first.close).toHaveBeenCalledOnce();
+      await pool.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

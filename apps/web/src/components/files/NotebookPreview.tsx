@@ -11,6 +11,7 @@ import ReadOnlySourcePreview from "./ReadOnlySourcePreview";
 import DocumentPages from "./DocumentPages";
 import { selectRenderedContentOnSelectAll } from "./fileSurfaceChrome";
 import type { OfficeWorkerResult } from "./officePreviewProtocol";
+import { NOTEBOOK_OUTPUT_PREVIEW_MAX_CHARS } from "./previewSizeGuard";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 
 const savedPositions = createPositionMemory<{
@@ -59,6 +60,7 @@ export default function NotebookPreview(props: {
   const positionKey = useContext(PreviewPositionKey);
   const [saved] = useState(() => savedPositions.get(positionKey));
   const [visible, setVisible] = useState(saved?.visible ?? 20);
+  const [expandedOutputs, setExpandedOutputs] = useState<ReadonlySet<string>>(() => new Set());
   const scroll = useRef<HTMLDivElement>(null);
   const savePosition = (root: HTMLElement, expanded: number) => {
     const top = root.getBoundingClientRect().top;
@@ -217,9 +219,37 @@ export default function NotebookPreview(props: {
                           className="max-h-96 max-w-full p-4 object-contain"
                         />
                       ) : (
-                        <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
-                          {output.text}
-                        </pre>
+                        (() => {
+                          const truncated =
+                            output.text.length > NOTEBOOK_OUTPUT_PREVIEW_MAX_CHARS &&
+                            !expandedOutputs.has(key);
+                          return (
+                            <div>
+                              <pre className="overflow-x-auto p-4 text-xs whitespace-pre-wrap break-words">
+                                {truncated
+                                  ? output.text.slice(0, NOTEBOOK_OUTPUT_PREVIEW_MAX_CHARS)
+                                  : output.text}
+                              </pre>
+                              {truncated ? (
+                                <div className="border-t border-border/40 px-4 py-2">
+                                  <Button
+                                    variant="outline"
+                                    size="xs"
+                                    onClick={() =>
+                                      setExpandedOutputs((current) => {
+                                        const next = new Set(current);
+                                        next.add(key);
+                                        return next;
+                                      })
+                                    }
+                                  >
+                                    <T>Show full output</T>
+                                  </Button>
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })()
                       )}
                     </div>
                   );

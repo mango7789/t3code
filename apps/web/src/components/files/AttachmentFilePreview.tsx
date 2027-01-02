@@ -1,4 +1,6 @@
 import { previewLimitBytes } from "./largeTextProtocol";
+import { ATTACHMENT_CHUNKED_MARKDOWN_MIN_BYTES } from "./previewSizeGuard";
+import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAtomValue } from "@effect/atom-react";
 import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
@@ -41,7 +43,8 @@ import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
-import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
+import { useClientSettings } from "~/hooks/useSettings";
+import { useCopyToClipboard, namedClipboardTarget } from "~/hooks/useCopyToClipboard";
 import { useFilePreviewReveal } from "~/fileContextMenu";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
@@ -60,6 +63,7 @@ import {
   FileSurfaceNotice,
   selectRenderedContentOnSelectAll,
 } from "./fileSurfaceChrome";
+import { ChunkedMarkdown } from "./ChunkedMarkdown";
 import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
@@ -94,6 +98,42 @@ export function ReadOnlySourcePreview(props: { name: string; text: string; wordW
     <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
       <SourcePreview {...props} />
     </Suspense>
+  );
+}
+
+function AttachmentMarkdownBody(props: {
+  readonly fileKey: string;
+  readonly name: string;
+  readonly text: string;
+  readonly threadRef?: ScopedThreadRef | undefined;
+}) {
+  const math = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const chunked = props.text.length > ATTACHMENT_CHUNKED_MARKDOWN_MIN_BYTES;
+  if (!chunked) {
+    return (
+      <RenderedMarkdownFind fileKey={props.fileKey} content={props.text} rowCount={1}>
+        <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+          <div data-markdown-find-row={0}>
+            <ChatMarkdown
+              text={maskMarkdownFrontmatter(props.text)}
+              cwd={undefined}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </div>
+        </ScrollArea>
+      </RenderedMarkdownFind>
+    );
+  }
+  const split = splitMarkdown(props.text, undefined, { math, mathHtmlBlocks: true });
+  return (
+    <ChunkedMarkdown
+      chunks={split.chunks}
+      definitions={split.definitions}
+      footnotes={split.footnotes}
+      fileKey={props.fileKey}
+      relativePath={props.name}
+      threadRef={props.threadRef}
+    />
   );
 }
 
@@ -152,12 +192,19 @@ export function AttachmentFilePreview(props: {
   const kind = filePreviewKind(props);
   const size = props.file?.size ?? props.sizeBytes;
   const limit = previewLimitBytes(kind);
-  const oversized = size > limit;
   const officeKind =
     (kind === "doc" || kind === "xls" || kind === "ppt") &&
     !window.desktopBridge?.previewLegacyOffice
       ? null
       : officePreviewKind(props);
+  // Viewers with documentDownloadLimit + explicit "Load anyway" handle their own size gates.
+  const hasViewerSizeGuard =
+    kind === "pdf" ||
+    kind === "archive" ||
+    kind === "sqlite" ||
+    kind === "image" ||
+    officeKind !== null;
+  const oversized = !hasViewerSizeGuard && size > limit;
   const delimiter = filePreviewDelimiter(props);
   const renderedMode = props.sourceOnly
     ? null
@@ -421,17 +468,12 @@ export function AttachmentFilePreview(props: {
         <MermaidFilePreview text={content.text} />
       </Suspense>
     ) : kind === "markdown" && rendered ? (
-      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
-        <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-          <div data-markdown-find-row={0}>
-            <ChatMarkdown
-              text={maskMarkdownFrontmatter(content.text)}
-              cwd={undefined}
-              className="mx-auto max-w-4xl px-6 py-5"
-            />
-          </div>
-        </ScrollArea>
-      </RenderedMarkdownFind>
+      <AttachmentMarkdownBody
+        fileKey={url}
+        name={props.name}
+        text={content.text}
+        threadRef={props.threadRef}
+      />
     ) : (
       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
     )

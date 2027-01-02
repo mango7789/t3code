@@ -4,6 +4,7 @@ import { isHeicImageFile } from "../../lib/imageCompression";
 type AttachmentImageProps = ComponentProps<"img"> & {
   name: string;
   mimeType?: string | undefined;
+  isLocalFile?: boolean | undefined;
   allowLargeFile?: boolean;
   onDecodeError?: (cause: unknown) => void;
 };
@@ -14,6 +15,7 @@ const loadImageDecoder = () => import("../files/decodeImagePreview");
 export function AttachmentImage({
   name,
   mimeType,
+  isLocalFile = false,
   allowLargeFile = false,
   onDecodeError,
   ...props
@@ -24,10 +26,11 @@ export function AttachmentImage({
     /^image\/tiff$/i.test(mimeType ?? "");
   return fallback ? (
     <DecodedImage
-      key={JSON.stringify([props.src, allowLargeFile])}
+      key={JSON.stringify([props.src, isLocalFile, allowLargeFile])}
       {...props}
       name={name}
       mimeType={mimeType}
+      isLocalFile={isLocalFile}
       allowLargeFile={allowLargeFile}
       {...(onDecodeError ? { onDecodeError } : {})}
     />
@@ -43,6 +46,7 @@ function DecodedImage({
   mimeType,
   src,
   onError,
+  isLocalFile,
   allowLargeFile,
   onDecodeError,
   ...props
@@ -65,6 +69,7 @@ function DecodedImage({
           /\.hei[cf]$/i.test(name) || /^image\/hei[cf]$/i.test(mimeType ?? ""),
           signal,
           allowLargeFile,
+          isLocalFile,
         );
         if (signal.aborted) return;
         attempt.objectUrl = URL.createObjectURL(blob);

@@ -12,13 +12,12 @@ export function BinaryFilePreview(props: {
   readonly isLocalFile?: boolean;
 }) {
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile === true || loadAnyway;
   return (
     <Suspense fallback={<FileSurfaceLoading />}>
       <BinaryViewer
-        key={JSON.stringify([props.src, allowLargeFile])}
+        key={JSON.stringify([props.src, props.isLocalFile === true, loadAnyway])}
         {...props}
-        allowLargeFile={allowLargeFile}
+        allowLargeFile={loadAnyway}
         onLoadAnyway={() => setLoadAnyway(true)}
       />
     </Suspense>

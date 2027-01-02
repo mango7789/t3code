@@ -41,8 +41,10 @@ import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import { browserAgentOwnerKey } from "../preview/ServerBrowserLifecycle.ts";
 
 const HOST_RESPONSE_GRACE_MS = 1_000;
+const MAX_HOST_ASSIGNMENTS = 512;
 
 export interface PreviewAutomationInvokeInput {
   readonly scope: McpInvocationContext.McpThreadInvocationScope;
@@ -485,13 +487,36 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       }
       const clients = new Map(current.clients);
       const focusSequence = host.focused ? current.focusSequence + 1 : current.focusSequence;
+      const nextLiveTabs = host.liveTabs ?? currentHost.liveTabs;
       clients.set(host.clientId, {
         ...currentHost,
         focused: host.focused,
-        liveTabs: host.liveTabs ?? currentHost.liveTabs,
+        liveTabs: nextLiveTabs,
         focusOrder: host.focused ? focusSequence : currentHost.focusOrder,
       });
-      return { ...current, clients, focusSequence };
+      if (host.liveTabs === undefined) {
+        return { ...current, clients, focusSequence };
+      }
+      const liveTabIds = new Set(nextLiveTabs.map((tab) => tab.tabId));
+      let assignmentsChanged = false;
+      const assignments = new Map(current.assignments);
+      for (const [key, assignment] of assignments) {
+        if (
+          assignment.queue === currentHost.queue &&
+          assignment.tabId !== undefined &&
+          !liveTabIds.has(assignment.tabId)
+        ) {
+          const { tabId: _staleTabId, ...withoutTabId } = assignment;
+          assignments.set(key, withoutTabId);
+          assignmentsChanged = true;
+        }
+      }
+      return {
+        ...current,
+        clients,
+        focusSequence,
+        ...(assignmentsChanged ? { assignments } : {}),
+      };
     });
   });
 
@@ -582,6 +607,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         assigned !== undefined &&
         assigned.connectionId === connection.connectionId &&
         assigned.queue === connection.queue;
+      assignments.delete(assignmentKey);
       assignments.set(assignmentKey, {
         clientId: connection.clientId,
         connectionId: connection.connectionId,
@@ -591,6 +617,11 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
           ? { tabSequence: assigned.tabSequence }
           : {}),
       });
+      while (assignments.size > MAX_HOST_ASSIGNMENTS) {
+        const oldestKey = assignments.keys().next().value;
+        if (oldestKey === undefined) break;
+        assignments.delete(oldestKey);
+      }
 
       const requestSequence = current.requestSequence;
       const requestId = `preview-${requestSequence}`;
@@ -651,7 +682,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
             threadId: input.scope.thread.threadId,
             tabId: requestContext.tabId,
             tabIdExplicit: input.tabId !== undefined,
-            agentSessionId: hostAssignmentKey(input.scope),
+            agentSessionId: browserAgentOwnerKey(input.scope),
             operation: input.operation,
             input: input.input,
             timeoutMs,

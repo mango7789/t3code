@@ -64,7 +64,7 @@ function FullTextPreview(props: Parameters<typeof LargeFilePreview>[0]) {
           text={file.text}
           onPostRender={props.onPostRender?.(file.done)}
           wordWrap={props.wordWrap}
-          tokenizeMaxLength={highlight ? Number.POSITIVE_INFINITY : 0}
+          tokenizeMaxLength={highlight ? HIGHLIGHT_MAX_LINES : 0}
           {...(props.onQuoteSelection ? { onQuoteSelection: props.onQuoteSelection } : {})}
         />
       )}

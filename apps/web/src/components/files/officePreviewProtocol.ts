@@ -12,6 +12,7 @@ export interface OfficeFileSource {
   readonly src: string;
   readonly name: string;
   readonly sizeBytes?: number;
+  readonly isLocalFile?: boolean | undefined;
   readonly allowLargeFile: boolean;
   readonly onLoadAnyway: () => void;
 }

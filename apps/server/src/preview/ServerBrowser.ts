@@ -97,6 +97,12 @@ import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import * as PreviewBrowserHost from "./PreviewBrowserHost.ts";
 import { presentAsChrome, ServerBrowserContexts } from "./ServerBrowserContexts.ts";
+import {
+  AGENT_TAB_LIMIT,
+  canReclaimTab,
+  idleTabTtlMs,
+  SERVER_TAB_LIMIT,
+} from "./ServerBrowserLifecycle.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
 
@@ -602,6 +608,7 @@ interface ServerDownload {
   readonly sizeBytes: number;
   readonly url: string;
   readonly completedAt: string;
+  readonly completedAtMs: number;
 }
 
 /** Read-only operations remain available during human control; evaluate requires control because scripts can mutate the page. */
@@ -611,10 +618,6 @@ const READ_OPERATIONS: ReadonlySet<PreviewAutomationRequest["operation"]> = new 
   "waitFor",
 ]);
 
-const AGENT_TAB_LIMIT = 8;
-const SERVER_TAB_LIMIT = 32;
-const AGENT_TAB_IDLE_MS = 30 * 60 * 1000;
-const DESKTOP_TAB_IDLE_MS = 10 * 60_000;
 const IDLE_SWEEP_INTERVAL = "1 minute";
 
 const DOWNLOAD_LIMIT = 20;
@@ -894,7 +897,7 @@ const make = Effect.gen(function* () {
       agentId: tab.control.agentId,
       promise: reopening,
     });
-    await reopening.catch(constVoid);
+    await reopening.catch(() => reportLiveTabs());
   };
 
   const dialogStatus = (tab: ServerTab) =>
@@ -1351,7 +1354,7 @@ const make = Effect.gen(function* () {
     }
     void tab.recording?.encoder.close().catch(constVoid);
     void NodeFSP.rm(downloadDir(tab), { recursive: true, force: true }).catch(constVoid);
-    reportLiveTabs();
+    if (!reopening) reportLiveTabs();
     if (closeSession) {
       runFork(manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(Effect.ignore));
     }
@@ -1848,6 +1851,7 @@ const make = Effect.gen(function* () {
         sizeBytes: size,
         url: ServerBrowserPage.withoutDataPayload(download.url()).slice(0, 2048),
         completedAt: new Date().toISOString(),
+        completedAtMs: clock.currentTimeMillisUnsafe(),
       };
       tab.downloads.push(saved);
       for (const evicted of tab.downloads.splice(0, tab.downloads.length - DOWNLOAD_LIMIT)) {
@@ -2173,26 +2177,38 @@ const make = Effect.gen(function* () {
     tab.viewers.size > 0 || (tab.desktop !== null && desktopChannel.isShown(tab));
 
   const reclaimingTabs = new Set<ServerTab>();
-  const canReclaim = (tab: ServerTab) =>
-    tab.control.agentId !== null &&
-    !tab.closing &&
-    !tab.control.busy &&
-    !pendingTabs.has(tabKey(tab.threadId, tab.tabId)) &&
-    !tab.loading &&
-    !tab.dialog &&
-    !tab.fileChooser &&
-    !tab.recording &&
-    !tab.recordingStart &&
-    !tab.capturing &&
-    !tab.savingDownloads &&
-    !tab.downloads.length &&
-    !desktopChannel.keepAlive(tab) &&
-    tab.control.controller === null &&
-    !reclaimingTabs.has(tab) &&
-    !isVisible(tab);
+  const canReclaim = (
+    tab: ServerTab,
+    options: { readonly includeUnclaimedHeadless?: boolean } = {},
+  ) =>
+    canReclaimTab(
+      {
+        agentId: tab.control.agentId,
+        isDesktop: tab.desktop !== null,
+        closing: tab.closing,
+        busy: tab.control.busy,
+        pending: pendingTabs.has(tabKey(tab.threadId, tab.tabId)),
+        loading: tab.loading,
+        hasDialog: tab.dialog !== null,
+        hasFileChooser: tab.fileChooser !== null,
+        recording: tab.recording !== null || tab.recordingStart !== null,
+        capturing: tab.capturing > 0,
+        savingDownloads: tab.savingDownloads,
+        downloads: tab.downloads,
+        keepAlive: desktopChannel.keepAlive(tab),
+        hasHumanController: tab.control.controller !== null,
+        reclaiming: reclaimingTabs.has(tab),
+        visible: isVisible(tab),
+      },
+      clock.currentTimeMillisUnsafe(),
+      options,
+    );
 
-  const reclaimTab = Effect.fnUntraced(function* (tab: ServerTab) {
-    if (!canReclaim(tab)) return;
+  const reclaimTab = Effect.fnUntraced(function* (
+    tab: ServerTab,
+    options: { readonly includeUnclaimedHeadless?: boolean } = {},
+  ) {
+    if (!canReclaim(tab, options)) return;
     reclaimingTabs.add(tab);
     yield* manager.close({ threadId: tab.threadId, tabId: tab.tabId }).pipe(
       Effect.tap(() => Effect.sync(() => dropTab(tab, false))),
@@ -2215,10 +2231,14 @@ const make = Effect.gen(function* () {
       eligible.push(tab);
     }
     eligible.sort((a, b) => a.usedAt - b.usedAt);
-    yield* Effect.forEach(eligible.slice(0, Math.ceil(eligible.length / 2)), reclaimTab, {
-      concurrency: "unbounded",
-      discard: true,
-    });
+    yield* Effect.forEach(
+      eligible.slice(0, Math.ceil(eligible.length / 2)),
+      (tab) => reclaimTab(tab),
+      {
+        concurrency: "unbounded",
+        discard: true,
+      },
+    );
   });
 
   // A Playwright launch must settle before its capacity can be released.
@@ -2280,14 +2300,16 @@ const make = Effect.gen(function* () {
   const sweepIdleTabs = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     for (const tab of tabs.values()) {
-      if (tab.control.agentId === null) continue;
-      if (!canReclaim(tab) || (yield* activity.active(tab.threadId))) {
+      const includeUnclaimedHeadless = tab.control.agentId === null && tab.desktop === null;
+      if (tab.control.agentId === null && !includeUnclaimedHeadless) continue;
+      const options = { includeUnclaimedHeadless };
+      if (!canReclaim(tab, options) || (yield* activity.active(tab.threadId))) {
         // A running turn protects its tabs without changing their last-use order.
         tab.idleSince = now;
         continue;
       }
-      const ttl = tab.desktop ? DESKTOP_TAB_IDLE_MS : AGENT_TAB_IDLE_MS;
-      if (now - tab.idleSince >= ttl) yield* reclaimTab(tab);
+      const ttl = idleTabTtlMs({ agentId: tab.control.agentId, isDesktop: tab.desktop !== null });
+      if (now - tab.idleSince >= ttl) yield* reclaimTab(tab, options);
     }
   });
 
@@ -2993,12 +3015,17 @@ const make = Effect.gen(function* () {
           "Multiple tabs belong to this agent session. Pass a tabId from preview_open or preview_status tabs.",
         reason: "tabRequired",
       });
-    const tab =
+    const resolvedTab =
       request.tabId === undefined
-        ? latestThreadTab(request.threadId, request.agentSessionId)
+        ? undefined
         : await runPromise(
             findTab(request.threadId, request.tabId).pipe(Effect.orElseSucceed(constVoid)),
           );
+    const tab =
+      resolvedTab ??
+      (!request.tabIdExplicit
+        ? latestThreadTab(request.threadId, request.agentSessionId)
+        : undefined);
     if (!tab) {
       throw new ServerBrowserPage.ServerBrowserOperationError({
         tag: "PreviewAutomationTabNotFoundError",
@@ -3014,11 +3041,19 @@ const make = Effect.gen(function* () {
     return tab;
   };
 
-  const markUsed = (request: PreviewAutomationRequest) => {
-    const tab =
-      request.tabId === undefined
+  const resolveImplicitOrExplicitTab = (request: PreviewAutomationRequest) => {
+    const direct =
+      request.tabId === undefined ? undefined : tabs.get(tabKey(request.threadId, request.tabId));
+    return (
+      direct ??
+      (!request.tabIdExplicit
         ? latestThreadTab(request.threadId, request.agentSessionId)
-        : tabs.get(tabKey(request.threadId, request.tabId));
+        : undefined)
+    );
+  };
+
+  const markUsed = (request: PreviewAutomationRequest) => {
+    const tab = resolveImplicitOrExplicitTab(request);
     if (tab) {
       tab.usedAt = Date.now();
       tab.idleSince = clock.currentTimeMillisUnsafe();
@@ -3032,12 +3067,7 @@ const make = Effect.gen(function* () {
     const input = request.input;
     switch (request.operation) {
       case "status":
-        return statusWithTitle(
-          request.tabId === undefined
-            ? latestThreadTab(request.threadId, request.agentSessionId)
-            : tabs.get(tabKey(request.threadId, request.tabId)),
-          request.agentSessionId,
-        );
+        return statusWithTitle(resolveImplicitOrExplicitTab(request), request.agentSessionId);
       case "open": {
         if (!request.agentSessionId)
           throw new BrowserControlInterrupted({
@@ -3046,20 +3076,21 @@ const make = Effect.gen(function* () {
         const open = input as PreviewAutomationOpenInput;
         const url = open.url === undefined ? undefined : normalizePreviewUrl(open.url);
         const reuse = open.reuseExistingTab ?? true;
-        if (
-          reuse &&
-          !request.tabIdExplicit &&
-          [...tabs.values()].filter(
-            (tab) =>
-              tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
-          ).length > 1
-        )
+        const ownedTabs = [...tabs.values()].filter(
+          (tab) =>
+            tab.threadId === request.threadId && tab.control.agentId === request.agentSessionId,
+        );
+        if (reuse && !request.tabIdExplicit && ownedTabs.length > 1)
           throw new BrowserControlInterrupted({
             message: "Multiple tabs are open. Pass tabId or reuseExistingTab=false.",
             reason: "tabRequired",
           });
 
-        const found =
+        const requestedProfileId =
+          open.profileId === undefined ? undefined : resolveOpenProfile(open.profileId);
+        const matchesRequestedProfile = (candidate: ServerTab) =>
+          requestedProfileId === undefined || candidate.profileId === requestedProfileId;
+        const directFound =
           reuse && request.tabId !== undefined
             ? await runPromise(
                 findTab(request.threadId, request.tabId).pipe(
@@ -3069,6 +3100,15 @@ const make = Effect.gen(function* () {
                 ),
               )
             : undefined;
+        const found =
+          directFound && (request.tabIdExplicit || matchesRequestedProfile(directFound))
+            ? directFound
+            : reuse &&
+                !request.tabIdExplicit &&
+                ownedTabs.length === 1 &&
+                matchesRequestedProfile(ownedTabs[0]!)
+              ? ownedTabs[0]
+              : undefined;
         if (reuse && request.tabIdExplicit && !found) {
           const { sessions } = await runPromise(
             manager.list({ threadId: ThreadId.make(request.threadId) }),
@@ -3089,7 +3129,9 @@ const make = Effect.gen(function* () {
             ? found
             : undefined;
         const navigationTimeout = Math.min(request.timeoutMs, NAVIGATION_TIMEOUT_MS);
-        const profileId = existing ? undefined : resolveOpenProfile(open.profileId);
+        const profileId = existing
+          ? undefined
+          : (requestedProfileId ?? resolveOpenProfile(undefined));
         const tab =
           existing ??
           (await runPromise(

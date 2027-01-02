@@ -2,8 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { Atom } from "effect/reactivity";
 import type { Nodes } from "hast";
 import { useContext, useRef, type MouseEvent as ReactMouseEvent } from "react";
+
+import ChatMarkdown from "~/components/ChatMarkdown";
 
 import {
   githubHeadingSlug,
@@ -54,6 +57,7 @@ const CHUNK_FOOTNOTES_OMIT_SEEDED: MarkdownExtensions = { footnotes: "omit-seede
 const CHUNK_FOOTNOTES_ONLY: MarkdownExtensions = { footnotes: "only" };
 
 const NO_EXTENSIONS: MarkdownExtensions = {};
+const EMPTY_SERVER_CONFIG_ATOM = Atom.make<null>(null);
 
 function chunkExtensions(footnotesMode: "omit" | "omit-seeded" | undefined) {
   if (footnotesMode === "omit-seeded") return CHUNK_FOOTNOTES_OMIT_SEEDED;
@@ -102,7 +106,7 @@ function fileChipMeta(node: Nodes, base: LinkBase): MarkdownFileLinkMeta | null 
 export function renderedMarkdownText(
   markdown: string,
   math: boolean,
-  base: LinkBase,
+  base: LinkBase | undefined,
   extensions = NO_EXTENSIONS,
 ): string {
   const root = wordsHast(markdown, {
@@ -113,12 +117,14 @@ export function renderedMarkdownText(
     extensions,
   });
   const chips = new Map<Nodes, MarkdownFileLinkMeta>();
-  const collect = (node: Nodes) => {
-    const meta = fileChipMeta(node, base);
-    if (meta) chips.set(node, meta);
-    if (node.type === "element" || node.type === "root") node.children.forEach(collect);
-  };
-  collect(root);
+  if (base !== undefined) {
+    const collect = (node: Nodes) => {
+      const meta = fileChipMeta(node, base);
+      if (meta) chips.set(node, meta);
+      if (node.type === "element" || node.type === "root") node.children.forEach(collect);
+    };
+    collect(root);
+  }
   const parentSuffixByPath = buildFileLinkParentSuffixByPath(
     [...chips.values()].map((meta) => meta.filePath),
   );
@@ -255,10 +261,12 @@ export function ChunkedMarkdown(props: {
   readonly footnotes?: MarkdownFootnotes | undefined;
   /** Shows a spinner after the last chunk while more of the file streams in. */
   readonly loading?: boolean;
-  readonly cwd: string;
+  /** Explicit key for find/scroll position when not backed by a workspace path (e.g. attachments). */
+  readonly fileKey?: string | undefined;
+  readonly cwd?: string | undefined;
   readonly relativePath: string;
-  readonly threadRef: ScopedThreadRef;
-  readonly workspaceMutationId: string | null;
+  readonly threadRef?: ScopedThreadRef | undefined;
+  readonly workspaceMutationId?: string | null | undefined;
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
     | undefined;
@@ -290,17 +298,23 @@ export function ChunkedMarkdown(props: {
   };
   const math = useClientSettings((settings) => settings.mathRenderingEnabled);
   const homeDirectory = useAtomValue(
-    serverEnvironment.configValueAtom(props.threadRef.environmentId),
+    props.threadRef
+      ? serverEnvironment.configValueAtom(props.threadRef.environmentId)
+      : EMPTY_SERVER_CONFIG_ATOM,
     (config) => config?.homeDirectory,
   );
+  const contextPositionKey = useContext(PreviewPositionKey);
   const positionKey =
-    useContext(PreviewPositionKey) ??
-    previewPositionKey(
-      props.threadRef.environmentId,
-      props.threadRef.threadId,
-      props.cwd,
-      props.relativePath,
-    );
+    props.fileKey ??
+    contextPositionKey ??
+    (props.threadRef && props.cwd !== undefined
+      ? previewPositionKey(
+          props.threadRef.environmentId,
+          props.threadRef.threadId,
+          props.cwd,
+          props.relativePath,
+        )
+      : props.relativePath);
   const saved = savedPositions.get(positionKey);
   // The list applies its initial index once, so wait for the saved chunk to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= items.length;
@@ -312,11 +326,14 @@ export function ChunkedMarkdown(props: {
   if (awaitingSaved) return spinner;
 
   // Mirrors what renderItem shows for the piece; links resolve as FileMarkdownPreview's do.
-  const linkBase: LinkBase = {
-    cwd: props.cwd,
-    dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
-    homeDirectory,
-  };
+  const linkBase: LinkBase | undefined =
+    props.cwd !== undefined
+      ? {
+          cwd: props.cwd,
+          dir: fileMarkdownBaseDir(props.cwd, props.relativePath),
+          homeDirectory,
+        }
+      : undefined;
   const findText = (row: number) => {
     const item = items[row];
     const piece = item?.kind === "footnotes" ? props.footnotes : item?.chunk;
@@ -556,24 +573,33 @@ export function ChunkedMarkdown(props: {
           if (item.kind === "footnotes") {
             return (
               <div className="pb-5" data-markdown-find-row={item.index}>
-                <FileMarkdownPreview
-                  text={item.section.text}
-                  cwd={props.cwd}
-                  relativePath={props.relativePath}
-                  threadRef={props.threadRef}
-                  workspaceMutationId={props.workspaceMutationId}
-                  className="mx-auto max-w-4xl px-6"
-                  extensions={CHUNK_FOOTNOTES_ONLY}
-                  onTaskListChange={
-                    onTaskListChange &&
-                    ((input) => {
-                      const markerOffset = item.section.fileOffset(input.markerOffset);
-                      if (markerOffset !== null) {
-                        onTaskListChange({ markerOffset, checked: input.checked });
-                      }
-                    })
-                  }
-                />
+                {props.cwd !== undefined && props.threadRef !== undefined ? (
+                  <FileMarkdownPreview
+                    text={item.section.text}
+                    cwd={props.cwd}
+                    relativePath={props.relativePath}
+                    threadRef={props.threadRef}
+                    workspaceMutationId={props.workspaceMutationId ?? null}
+                    className="mx-auto max-w-4xl px-6"
+                    extensions={CHUNK_FOOTNOTES_ONLY}
+                    onTaskListChange={
+                      onTaskListChange &&
+                      ((input) => {
+                        const markerOffset = item.section.fileOffset(input.markerOffset);
+                        if (markerOffset !== null) {
+                          onTaskListChange({ markerOffset, checked: input.checked });
+                        }
+                      })
+                    }
+                  />
+                ) : (
+                  <ChatMarkdown
+                    text={item.section.text}
+                    cwd={undefined}
+                    className="mx-auto max-w-4xl px-6"
+                    extensions={CHUNK_FOOTNOTES_ONLY}
+                  />
+                )}
               </div>
             );
           }
@@ -595,23 +621,32 @@ export function ChunkedMarkdown(props: {
           );
           return (
             <div className="pb-5" data-markdown-find-row={item.index}>
-              <FileMarkdownPreview
-                text={prepared.text}
-                cwd={props.cwd}
-                relativePath={props.relativePath}
-                threadRef={props.threadRef}
-                workspaceMutationId={props.workspaceMutationId}
-                className="mx-auto max-w-4xl px-6"
-                extensions={chunkExtensions(prepared.footnotesMode)}
-                onTaskListChange={
-                  onTaskListChange &&
-                  ((input) =>
-                    onTaskListChange({
-                      markerOffset: item.start + input.markerOffset - prepared.offsetShift,
-                      checked: input.checked,
-                    }))
-                }
-              />
+              {props.cwd !== undefined && props.threadRef !== undefined ? (
+                <FileMarkdownPreview
+                  text={prepared.text}
+                  cwd={props.cwd}
+                  relativePath={props.relativePath}
+                  threadRef={props.threadRef}
+                  workspaceMutationId={props.workspaceMutationId ?? null}
+                  className="mx-auto max-w-4xl px-6"
+                  extensions={chunkExtensions(prepared.footnotesMode)}
+                  onTaskListChange={
+                    onTaskListChange &&
+                    ((input) =>
+                      onTaskListChange({
+                        markerOffset: item.start + input.markerOffset - prepared.offsetShift,
+                        checked: input.checked,
+                      }))
+                  }
+                />
+              ) : (
+                <ChatMarkdown
+                  text={maskMarkdownFrontmatter(prepared.text)}
+                  cwd={undefined}
+                  className="mx-auto max-w-4xl px-6"
+                  extensions={chunkExtensions(prepared.footnotesMode)}
+                />
+              )}
             </div>
           );
         }}

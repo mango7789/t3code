@@ -422,6 +422,15 @@ const asSession = (providerSessionId: string) => ({
   ...scope,
   thread: { ...testThread, providerSessionId },
 });
+const asChildThreadSession = (threadId: string, providerSessionId: string) => ({
+  ...scope,
+  thread: {
+    ...testThread,
+    threadId: ThreadId.make(threadId),
+    providerSessionId,
+    subagent: true,
+  },
+});
 const dependencies = Layer.mergeAll(
   Broker.layer,
   Manager.layer,
@@ -976,104 +985,150 @@ it.effect("saves the last page state when stopping a recording", () =>
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("enforces provider ownership and explicit targets when a session has multiple tabs", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { broker, tabId } = yield* ready;
-      const foreign = yield* broker
-        .invoke<void>({
-          scope: asSession("agent-b"),
+it.effect(
+  "enforces foreign owner isolation while allowing same-thread sessions to share tabs",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        // A rotated main-thread session in the same thread can operate and reuse the tab.
+        yield* broker.invoke<void>({
+          scope: asSession("agent-rotated"),
           tabId,
           operation: "navigate",
-          input: { url: "http://localhost:5173/foreign" },
-        })
-        .pipe(Effect.flip);
-      expect(foreign).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
-      expect(contexts[0]!.page.goto).not.toHaveBeenCalledWith(
-        "http://localhost:5173/foreign",
-        expect.anything(),
-      );
-      yield* broker.invoke<PreviewAutomationSnapshot>({
-        scope: asSession("agent-b"),
-        tabId,
-        operation: "snapshot",
-        input: {},
-      });
-      const foreignEvaluate = yield* broker
-        .invoke<void>({
-          scope: asSession("agent-b"),
-          tabId,
-          operation: "evaluate",
-          input: { expression: "read()" },
-        })
-        .pipe(Effect.flip);
-      expect(foreignEvaluate).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "agentMismatch",
-      });
-      yield* broker.invoke({
-        scope,
-        operation: "open",
-        input: { reuseExistingTab: false, show: false },
-      });
-      const ambiguous = yield* broker
-        .invoke<void>({ scope, operation: "evaluate", input: { expression: "ambiguous()" } })
-        .pipe(Effect.flip);
-      expect(ambiguous).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "tabRequired",
-      });
-      const ambiguousStop = yield* broker
-        .invoke<void>({ scope, operation: "recordingStop", input: {} })
-        .pipe(Effect.flip);
-      expect(ambiguousStop).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "tabRequired",
-      });
-      const explicitStop = yield* broker
-        .invoke<void>({ scope, tabId, operation: "recordingStop", input: {} })
-        .pipe(Effect.flip);
-      expect(explicitStop).toMatchObject({
-        _tag: "PreviewAutomationExecutionError",
-        cause: { _tag: "PreviewAutomationRecordingNotActiveError" },
-      });
-      const result = yield* broker.invoke({
-        scope,
-        tabId,
-        operation: "evaluate",
-        input: { expression: "owned()" },
-      });
-      expect(result).toBe("evaluated");
-      expect(contexts).toHaveLength(2);
+          input: { url: "http://localhost:5173/continued" },
+        });
+        expect(contexts[0]!.page.goto).toHaveBeenCalledWith(
+          "http://localhost:5173/continued",
+          expect.anything(),
+        );
+        const reused = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: asSession("agent-rotated"),
+          operation: "open",
+          input: { show: false },
+        });
+        expect(reused.tabId).toBe(tabId);
+        expect(reused.tabs).toHaveLength(1);
 
-      const manager = yield* Manager.PreviewManager;
-      const unclaimed = yield* manager.open({
-        threadId: scope.thread.threadId,
-        runtime: "server",
-      });
-      const closeUnclaimed = yield* broker
-        .invoke<void>({
-          scope,
-          tabId: PreviewTabId.make(unclaimed.tabId),
+        // A delegated child thread has its own threadId: isolated from the parent, and able to
+        // keep operating its own tab across t3_thread_send follow-up session rotations.
+        const childOpen = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: asChildThreadSession("child-thread-1", "child-session-1"),
+          operation: "open",
+          input: { url: "http://localhost:5173/child", show: false },
+        });
+        expect(childOpen.tabId).not.toBeNull();
+        expect(childOpen.tabId).not.toBe(tabId);
+        const childReused = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: asChildThreadSession("child-thread-1", "child-session-2"),
+          operation: "open",
+          input: { show: false },
+        });
+        expect(childReused.tabId).toBe(childOpen.tabId);
+        yield* broker.invoke({
+          scope: asChildThreadSession("child-thread-1", "child-session-2"),
+          tabId: PreviewTabId.make(childOpen.tabId!),
           operation: "close",
           input: {},
-        })
-        .pipe(Effect.flip);
-      expect(closeUnclaimed).toMatchObject({
-        _tag: "PreviewAutomationControlInterruptedError",
-        reason: "unclaimedTab",
-      });
-      expect(closeUnclaimed.message).toBe(
-        "This tab has no agent owner. Ask the user to close it in the browser panel.",
-      );
-      expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toContainEqual(
-        expect.objectContaining({ tabId: unclaimed.tabId }),
-      );
-    }),
-  ).pipe(Effect.provide(layer)),
+        });
+
+        // A tab owned by a different automation owner in the same thread stays protected from writes.
+        const manager = yield* Manager.PreviewManager;
+        const foreignSession = yield* manager.open({
+          threadId: scope.thread.threadId,
+          url: "http://localhost:5173/foreign-owned",
+          runtime: "server",
+          automationOwner: "foreign-owner",
+        });
+        const foreignTabId = PreviewTabId.make(foreignSession.tabId);
+        const foreign = yield* broker
+          .invoke<void>({
+            scope,
+            tabId: foreignTabId,
+            operation: "navigate",
+            input: { url: "http://localhost:5173/foreign" },
+          })
+          .pipe(Effect.flip);
+        expect(foreign).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "agentMismatch",
+        });
+        yield* broker.invoke<PreviewAutomationSnapshot>({
+          scope,
+          tabId: foreignTabId,
+          operation: "snapshot",
+          input: {},
+        });
+        const foreignEvaluate = yield* broker
+          .invoke<void>({
+            scope,
+            tabId: foreignTabId,
+            operation: "evaluate",
+            input: { expression: "read()" },
+          })
+          .pipe(Effect.flip);
+        expect(foreignEvaluate).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "agentMismatch",
+        });
+        yield* broker.invoke({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+        const ambiguous = yield* broker
+          .invoke<void>({ scope, operation: "evaluate", input: { expression: "ambiguous()" } })
+          .pipe(Effect.flip);
+        expect(ambiguous).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "tabRequired",
+        });
+        const ambiguousStop = yield* broker
+          .invoke<void>({ scope, operation: "recordingStop", input: {} })
+          .pipe(Effect.flip);
+        expect(ambiguousStop).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "tabRequired",
+        });
+        const explicitStop = yield* broker
+          .invoke<void>({ scope, tabId, operation: "recordingStop", input: {} })
+          .pipe(Effect.flip);
+        expect(explicitStop).toMatchObject({
+          _tag: "PreviewAutomationExecutionError",
+          cause: { _tag: "PreviewAutomationRecordingNotActiveError" },
+        });
+        const result = yield* broker.invoke({
+          scope,
+          tabId,
+          operation: "evaluate",
+          input: { expression: "owned()" },
+        });
+        expect(result).toBe("evaluated");
+
+        const unclaimed = yield* manager.open({
+          threadId: scope.thread.threadId,
+          runtime: "server",
+        });
+        const closeUnclaimed = yield* broker
+          .invoke<void>({
+            scope,
+            tabId: PreviewTabId.make(unclaimed.tabId),
+            operation: "close",
+            input: {},
+          })
+          .pipe(Effect.flip);
+        expect(closeUnclaimed).toMatchObject({
+          _tag: "PreviewAutomationControlInterruptedError",
+          reason: "unclaimedTab",
+        });
+        expect(closeUnclaimed.message).toBe(
+          "This tab has no agent owner. Ask the user to close it in the browser panel.",
+        );
+        expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toContainEqual(
+          expect.objectContaining({ tabId: unclaimed.tabId }),
+        );
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("drops duplicate screencast frames while still acking Chromium", () =>
@@ -3550,17 +3605,26 @@ it.effect("browser automation stays available without an open tab", () =>
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("a session's own tab stays its default while other sessions' tabs are listed", () =>
+it.effect("a thread's own tab stays its default while foreign-owned tabs stay listed", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { broker, tabId } = yield* ready;
-      const other = yield* broker.invoke<PreviewAutomationStatus>({
-        scope: asSession("agent-b"),
-        operation: "open",
-        input: { reuseExistingTab: false, show: false },
+      const manager = yield* Manager.PreviewManager;
+      const other = yield* manager.open({
+        threadId: testThread.threadId,
+        url: "http://localhost:5173/foreign-owned",
+        runtime: "server",
+        automationOwner: "foreign-owner",
+      });
+      yield* broker.invoke<PreviewAutomationSnapshot>({
+        scope: asSession("agent-rotated"),
+        tabId: PreviewTabId.make(other.tabId),
+        operation: "snapshot",
+        input: {},
+        updateCurrentTab: false,
       });
       const status = yield* broker.invoke<PreviewAutomationStatus>({
-        scope,
+        scope: asSession("agent-rotated"),
         operation: "status",
         input: {},
       });
@@ -3573,6 +3637,63 @@ it.effect("a session's own tab stays its default while other sessions' tabs are 
       );
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect("reclaims idle unclaimed headless tabs after their grace period", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      yield* Effect.yieldNow;
+      const opened = yield* manager.open({
+        threadId: testThread.threadId,
+        url: "http://localhost:5173/user-tab",
+        runtime: "server",
+      });
+      const browser = yield* ServerBrowser.ServerBrowser;
+      yield* Effect.scoped(
+        browser.attachViewer(viewerInput(PreviewTabId.make(opened.tabId), false)),
+      );
+      yield* TestClock.adjust("29 minutes");
+      expect((yield* manager.list({ threadId: testThread.threadId })).sessions).toHaveLength(1);
+      yield* TestClock.adjust("2 minutes");
+      expect((yield* manager.list({ threadId: testThread.threadId })).sessions).toHaveLength(0);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "does not reuse a tab across mismatched profiles and recovers from a stale implicit tabId",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { broker, tabId } = yield* ready;
+        // Opening with a different explicit profile must open a separate tab instead of silently reusing.
+        const incognito = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: asSession("agent-rotated"),
+          operation: "open",
+          input: { profileId: "incognito", show: false },
+        });
+        expect(incognito.tabId).not.toBeNull();
+        expect(incognito.tabId).not.toBe(tabId);
+        expect(incognito.tabs).toHaveLength(2);
+
+        // Close the newly opened incognito tab; an implicit status call from the original session
+        // must fall back cleanly to the surviving tab rather than returning a stale tabId: null.
+        yield* broker.invoke({
+          scope: asSession("agent-rotated"),
+          tabId: PreviewTabId.make(incognito.tabId!),
+          operation: "close",
+          input: {},
+        });
+        const recovered = yield* broker.invoke<PreviewAutomationStatus>({
+          scope: asSession("agent-rotated"),
+          operation: "status",
+          input: {},
+        });
+        expect(recovered.tabId).toBe(tabId);
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect(

@@ -1,7 +1,7 @@
 import { LineJump, isLineJumpShortcut } from "./fileSurfaceChrome";
 import { RecordLineJump } from "./fileNavigation";
 import { getFiletypeFromFileName } from "@pierre/diffs";
-import { Suspense, useContext, useEffect, useRef, useState } from "react";
+import { Suspense, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { HighlightedTokens } from "../chat/HighlightedTokens";
 import { SourceDecorations, sourceStructure } from "./sourceDecorations";
@@ -135,6 +135,44 @@ function paintMap(
   return targets;
 }
 
+function alignStickyScope(
+  container: HTMLElement | null,
+  rows: HTMLElement[],
+  button: HTMLButtonElement | null,
+  first?: HTMLElement,
+) {
+  if (!container || !button) return;
+  const view = container.ownerDocument.defaultView;
+  if (!view) return;
+  const row = first ?? firstVisibleRow(rows, container.getBoundingClientRect().top) ?? rows[0];
+  if (!row) return;
+  const root = row.getRootNode();
+  const queryRoot = root instanceof ShadowRoot || root instanceof Document ? root : null;
+  const cell =
+    queryRoot?.querySelector<HTMLElement>(`[data-column-number="${row.dataset.line}"]`) ??
+    queryRoot?.querySelector<HTMLElement>("[data-column-number]");
+  const gutterBox = cell?.closest<HTMLElement>("[data-gutter]") ?? cell;
+  if (!gutterBox || !cell) return;
+  const buttonRect = button.getBoundingClientRect();
+  const gutterRect = gutterBox.getBoundingClientRect();
+  const rowRect = row.getBoundingClientRect();
+  if (!rowRect.width && !gutterRect.width) return;
+  const cellRect = cell.getBoundingClientRect();
+  const cellStyle = view.getComputedStyle(cell);
+  const rowStyle = view.getComputedStyle(row);
+  const cellInsetRight =
+    (Number.parseFloat(cellStyle.paddingRight) || 0) +
+    (Number.parseFloat(cellStyle.borderRightWidth) || 0);
+  const gutterWidth = Math.max(0, gutterRect.right - buttonRect.left);
+  const numberPadRight = Math.max(0, gutterRect.right - cellRect.right + cellInsetRight);
+  const codeStart = rowRect.left + (Number.parseFloat(rowStyle.paddingLeft) || 0);
+  const codeOffset = codeStart - (buttonRect.left + gutterWidth);
+  button.style.setProperty("--sticky-gutter-w", `${gutterWidth}px`);
+  button.style.setProperty("--sticky-gutter-pr", `${numberPadRight}px`);
+  button.style.setProperty("--sticky-code-x", `${codeOffset}px`);
+  if (rowStyle.tabSize) button.style.setProperty("--sticky-tab-size", rowStyle.tabSize);
+}
+
 // The map and the editor share a gutter. Keep the scroller itself full width so
 // its scrollbar stays at the edge and a hidden map gives all the space back.
 export const SOURCE_PANE_CLASS =
@@ -159,6 +197,7 @@ export function SourceTools({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const thumb = useRef<HTMLDivElement>(null);
+  const sticky = useRef<HTMLButtonElement>(null);
   const targets = useRef<Uint32Array | undefined>(undefined);
   const drag = useRef<{
     pointerId: number;
@@ -167,8 +206,14 @@ export function SourceTools({
     frame: number | null;
   } | null>(null);
   const [scope, setScope] = useState<ReturnType<typeof visibleScope>>(null);
-  const header = scope?.header.trim().slice(0, 4096) ?? "";
+  const header = scope?.header.trimEnd().slice(0, 4096) ?? "";
   const [jump, setJump] = useState<number | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aligns sticky scope columns with Pierre's mounted gutter and code line on appearance
+  useLayoutEffect(() => {
+    if (!scope || jump !== null) return;
+    alignStickyScope(container, folding.rows, sticky.current);
+  }, [scope, jump, container, folding]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a rebuilt scroller may replace the drag target before pointer capture ends
   useEffect(() => {
@@ -188,6 +233,7 @@ export function SourceTools({
     const view = container?.ownerDocument.defaultView;
     if (!container || !map || !slider || !rail || !view) return;
     let frame = 0;
+    let attachedShadow: ShadowRoot | null = null;
     let previousSource: FileFolding["source"] | undefined;
     let previousHidden: FileFolding["hidden"] | undefined;
     let previousScope: ReturnType<typeof visibleScope> | undefined;
@@ -215,8 +261,16 @@ export function SourceTools({
         }
       }
     };
+    const syncShadowScroll = () => {
+      const shadow = container.querySelector("diffs-container")?.shadowRoot ?? null;
+      if (shadow === attachedShadow) return;
+      attachedShadow?.removeEventListener("scroll", schedule, true);
+      attachedShadow = shadow;
+      attachedShadow?.addEventListener("scroll", schedule, { passive: true, capture: true });
+    };
     const update = () => {
       frame = 0;
+      syncShadowScroll();
       const { scrollHeight, clientHeight, clientWidth, scrollTop } = container;
       syncPending();
       const track = scrollTop > 0 || pending !== undefined;
@@ -277,6 +331,7 @@ export function SourceTools({
         previousScope = active;
         setScope(active);
       }
+      if (active) alignStickyScope(container, folding.rows, sticky.current, first);
       const shown =
         clientWidth >= 300 &&
         clientHeight > 0 &&
@@ -352,6 +407,8 @@ export function SourceTools({
       unsubscribe();
       view.cancelAnimationFrame(frame);
       resize.disconnect();
+      attachedShadow?.removeEventListener("scroll", schedule, true);
+      attachedShadow = null;
       container.removeEventListener("scroll", schedule);
       container.removeEventListener("keydown", keydown, true);
       container.removeEventListener("pointerdown", clearTarget, true);
@@ -445,36 +502,50 @@ export function SourceTools({
       </div>
       {scope && jump === null && (
         <button
+          ref={sticky}
           type="button"
           data-sticky-scope=""
           onClick={() => navigate(scope.start)}
-          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center gap-6.75 border-b border-border/60 bg-code pr-(--source-map-gutter) pl-2.5 text-left font-mono text-foreground shadow-xs peer-[[hidden]]:pr-2"
+          className="absolute inset-x-0 top-0 z-10 flex h-6 items-center overflow-hidden border-b border-border/60 bg-code pr-(--source-map-gutter) text-left font-mono text-foreground shadow-xs peer-[[hidden]]:pr-2"
         >
           <span
-            className="shrink-0 text-right text-muted-foreground"
-            style={{ width: `${String(folding.source.lines.length).length}ch` }}
+            data-sticky-scope-gutter=""
+            className="box-border shrink-0 bg-code text-right text-muted-foreground"
+            style={{
+              width: `var(--sticky-gutter-w, calc(${String(folding.source.lines.length).length}ch + 1.75rem))`,
+              paddingRight: "var(--sticky-gutter-pr, 0.75rem)",
+            }}
           >
             {scope.start}
           </span>
-          <span className="truncate whitespace-pre">
-            <RenderErrorBoundary fallback={header} resetKeys={[fileName, header, theme]}>
-              <Suspense fallback={header}>
-                <span
-                  ref={(node) => {
-                    if (!node) return;
-                    const decorations = new SourceDecorations();
-                    decorations.paint([node], sourceStructure(header), fileName);
-                    return () => decorations.clear();
-                  }}
-                >
-                  <HighlightedTokens
-                    code={header}
-                    language={getFiletypeFromFileName(fileName)}
-                    theme={theme}
-                  />
-                </span>
-              </Suspense>
-            </RenderErrorBoundary>
+          <span className="min-w-0 flex-1 overflow-hidden">
+            <span
+              data-sticky-scope-code=""
+              className="inline-block whitespace-pre"
+              style={{
+                tabSize: "var(--sticky-tab-size, var(--diffs-tab-size, 2))",
+                transform: "translateX(var(--sticky-code-x, 1ch))",
+              }}
+            >
+              <RenderErrorBoundary fallback={header} resetKeys={[fileName, header, theme]}>
+                <Suspense fallback={header}>
+                  <span
+                    ref={(node) => {
+                      if (!node) return;
+                      const decorations = new SourceDecorations();
+                      decorations.paint([node], sourceStructure(header), fileName);
+                      return () => decorations.clear();
+                    }}
+                  >
+                    <HighlightedTokens
+                      code={header}
+                      language={getFiletypeFromFileName(fileName)}
+                      theme={theme}
+                    />
+                  </span>
+                </Suspense>
+              </RenderErrorBoundary>
+            </span>
           </span>
         </button>
       )}

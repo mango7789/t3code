@@ -565,6 +565,48 @@ describe("source file focus", () => {
     },
   );
 
+  it("preserves leading indentation and aligns the sticky scope column with code below", async () => {
+    using _settings = setup();
+    using _style = installAppStyles();
+    await getSyntaxHighlighterPromise("typescript");
+    const contents = [
+      "export class Indexer {",
+      "    buildIndex() {",
+      ...Array.from({ length: 220 }, (_, i) => "      this.add(" + i + ");"),
+      "    }",
+      "}",
+    ].join("\n");
+    state.file = {
+      relativePath: "src/indented.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using screen = await render(
+      <div className="flex h-96 w-96 flex-col">{filePreview("src/indented.ts")}</div>,
+    );
+    const root = () => screen.container.querySelector("diffs-container")?.shadowRoot;
+    const scroller = () => screen.container.querySelector<HTMLElement>(".file-preview-virtualizer");
+    const stickyCode = () =>
+      screen.container.querySelector<HTMLElement>("[data-sticky-scope-code]");
+    await vi.waitFor(() => expect(root()?.querySelector('[data-line="2"]')).toBeTruthy());
+    scroller()!.scrollTop = 900;
+    await vi.waitFor(() => expect(stickyCode()?.textContent).toBe("    buildIndex() {"));
+
+    const visibleLine = await vi.waitFor(() => {
+      const top = scroller()!.getBoundingClientRect().top;
+      const candidate = Array.from(root()!.querySelectorAll<HTMLElement>("[data-line]")).find(
+        (el) => el.getBoundingClientRect().top >= top + 24 && Number(el.dataset.line) > 2,
+      );
+      expect(candidate).toBeTruthy();
+      return candidate!;
+    });
+    const stickyRect = stickyCode()!.getBoundingClientRect();
+    const lineRect = visibleLine.getBoundingClientRect();
+    const linePadLeft = Number.parseFloat(getComputedStyle(visibleLine).paddingLeft) || 0;
+    expect(Math.abs(stickyRect.left - (lineRect.left + linePadLeft))).toBeLessThanOrEqual(2);
+  });
+
   it("keeps long lines intact and enables wrapping only for the chosen file", async () => {
     using _settings = setup();
     using _style = installAppStyles();

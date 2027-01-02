@@ -2035,7 +2035,9 @@ code {
 }
 
 [data-sticky-scope] {
+  font-family: var(--diffs-font-family, var(--font-mono));
   font-size: var(--diffs-font-size, 13px);
+  tab-size: var(--diffs-tab-size, 2);
 }
 
 [data-sticky-scope] ::highlight(t3-bracket-0) {

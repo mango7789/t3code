@@ -33,7 +33,7 @@ export default function PreviewImageContent(props: {
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
-  const allowLargeFile = props.isLocalFile === true || loadAnyway || props.src.startsWith("blob:");
+  const allowLargeFile = loadAnyway || props.src.startsWith("blob:");
   const [sprite, setSprite] = useState<{ source: string; url: string } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resolve an SVG symbol sheet alongside the native image without blocking ordinary SVGs
   useEffect(() => {
@@ -202,6 +202,7 @@ export default function PreviewImageContent(props: {
                 mimeType={props.mimeType}
                 // A discarded render never mounts, so it cannot cancel a download it started.
                 src={viewport ? (sprite?.source === props.src ? sprite.url : props.src) : undefined}
+                isLocalFile={props.isLocalFile}
                 allowLargeFile={allowLargeFile}
                 alt={props.name}
                 className="block max-w-none"

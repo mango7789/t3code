@@ -8,6 +8,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
 import {
+  documentDownloadLimit,
+  hasOverlongLine,
+  LOCAL_DOCUMENT_HARD_MAX_BYTES,
+  LOCAL_OFFICE_STRUCTURED_MAX_BYTES,
+} from "./previewSizeGuard";
+import {
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
@@ -1544,5 +1550,29 @@ describe("resolveEditorSelectedLineRange", () => {
         10,
       ),
     ).toEqual({ startLine: 2, endLine: 7 });
+  });
+});
+
+describe("previewSizeGuard", () => {
+  it("detects overlong lines with LF and CRLF without counting normal multiline files", () => {
+    expect(hasOverlongLine("short\nlines\r\nonly", 10)).toBe(false);
+    expect(hasOverlongLine(`${"a".repeat(10)}\r\n${"b".repeat(10)}`, 10)).toBe(false);
+    expect(hasOverlongLine(`ok\n${"a".repeat(11)}\nok`, 10)).toBe(true);
+    expect(hasOverlongLine("a".repeat(11), 10)).toBe(true);
+  });
+
+  it("caps local downloads to finite limits until loadAnyway is explicitly enabled", () => {
+    const base = 50 * 1024 * 1024;
+    expect(documentDownloadLimit(base)).toBe(base);
+    expect(documentDownloadLimit(base, { isLocalFile: true })).toBe(LOCAL_DOCUMENT_HARD_MAX_BYTES);
+    expect(
+      documentDownloadLimit(8 * 1024 * 1024, {
+        isLocalFile: true,
+        localLimit: LOCAL_OFFICE_STRUCTURED_MAX_BYTES,
+      }),
+    ).toBe(LOCAL_OFFICE_STRUCTURED_MAX_BYTES);
+    expect(documentDownloadLimit(base, { isLocalFile: true, loadAnyway: true })).toBe(
+      Number.POSITIVE_INFINITY,
+    );
   });
 });

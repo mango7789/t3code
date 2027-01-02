@@ -94,7 +94,11 @@ export function ConfirmDialogHost() {
               <T>Confirm</T>
             </AlertDialogAction>
           ) : (
-            <Button variant={confirmVariant} onClick={onConfirm}>
+            <Button
+              variant={confirmVariant}
+              data-slot={focusConfirm ? "dialog-action" : undefined}
+              onClick={onConfirm}
+            >
               <T>Confirm</T>
             </Button>
           )}

@@ -4,12 +4,14 @@ import type { PreviewFailure } from "./previewFailure";
 import { previewFailureText } from "./previewFailureMessages";
 import { readBoundedDocument } from "./readBoundedDocument";
 import { BINARY_PREVIEW_MAX_BYTES } from "./binaryPreviewProtocol";
+import { documentDownloadLimit } from "./previewSizeGuard";
 
 export async function decodeImagePreview(
   src: string,
   heif: boolean,
   signal: AbortSignal,
   allowLargeFile = false,
+  isLocalFile = false,
 ) {
   const worker = new Worker(new URL("./imageDecode.worker.ts", import.meta.url), {
     type: "module",
@@ -25,7 +27,8 @@ export async function decodeImagePreview(
       if (signal.aborted) return abort();
       const startTimeout = () =>
         setTimeout(() => fail((m) => m(msg("This image took too long to decode."))), 30_000);
-      let timer = allowLargeFile ? undefined : startTimeout();
+      const localOrLarge = allowLargeFile || isLocalFile;
+      let timer = localOrLarge ? undefined : startTimeout();
       controller.signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
       worker.addEventListener("error", () =>
         fail((m) => m(msg("Could not load the image decoder."))),
@@ -40,11 +43,11 @@ export async function decodeImagePreview(
           } else fail((m) => m(msg("Could not decode this image.")));
         },
       );
-      void readBoundedDocument(
-        src,
-        controller.signal,
-        allowLargeFile ? Infinity : BINARY_PREVIEW_MAX_BYTES,
-      ).then((bytes) => {
+      const downloadLimit = documentDownloadLimit(BINARY_PREVIEW_MAX_BYTES, {
+        isLocalFile,
+        loadAnyway: allowLargeFile,
+      });
+      void readBoundedDocument(src, controller.signal, downloadLimit).then((bytes) => {
         if (controller.signal.aborted) return;
         timer ??= startTimeout();
         worker.postMessage({ bytes, heif }, [bytes]);
