@@ -126,21 +126,6 @@ function createPositionAnchor(anchor: HTMLElement) {
   };
 }
 
-/** Whether the wheel over `target` belongs to a scroll area inside the popup. */
-function scrollsInside(popup: HTMLElement, target: EventTarget) {
-  let node = target instanceof Element ? target : null;
-  while (node && popup.contains(node)) {
-    if (
-      node.scrollHeight > node.clientHeight &&
-      /^(auto|scroll)$/.test(getComputedStyle(node).overflowY)
-    ) {
-      return true;
-    }
-    node = node.parentElement;
-  }
-  return false;
-}
-
 const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
 
 /**
@@ -408,13 +393,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             collisionAvoidance={state.collisionAvoidance}
             variant={state.variant ?? "default"}
             instantPosition={state.instant}
-            className={cn("data-open:pointer-events-auto", state.className)}
-            onWheel={(event) => {
-              // The popup is portaled, so the wheel cannot chain to the list under it.
-              if (event.ctrlKey || holdsSelection()) return;
-              if (scrollsInside(event.currentTarget, event.target)) return;
-              api.dismiss(state.anchor);
-            }}
+            className={cn("pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
               const next = event.relatedTarget;
