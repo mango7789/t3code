@@ -16,7 +16,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import { DownloadIcon, Code2Icon, EyeIcon, QuoteIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
-import { type MessageResolver } from "~/i18n/messages";
 import { useFilePreviewReveal } from "~/fileContextMenu";
 import { FileComparison } from "./FileComparison";
 import { FileSaveConflict } from "./FileSaveConflict";
@@ -179,6 +178,7 @@ import {
   filePreviewReadErrorMessage,
   isHtmlPreviewFile,
   isMarkdownPreviewFile,
+  renderedToggleLabel,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
   workspaceAssetResource,
@@ -1225,19 +1225,6 @@ function RenderedMarkdownSurface({
       onTaskListChange={onTaskListChange}
     />
   );
-}
-
-function renderedToggleLabel(
-  mode: "markdown" | "mermaid" | "html" | "table",
-  rendered: boolean,
-  resolve: MessageResolver,
-): string {
-  if (mode === "mermaid")
-    return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
-  if (mode === "markdown")
-    return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
-  if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
-  return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
 function initialExplorerOpen(): boolean {

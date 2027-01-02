@@ -34,7 +34,6 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useEffectEvent, lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -54,6 +53,7 @@ import { PreviewImage } from "./PreviewImage";
 import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { renderedToggleLabel } from "./filePreviewMode";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,
@@ -135,19 +135,6 @@ function AttachmentMarkdownBody(props: {
       threadRef={props.threadRef}
     />
   );
-}
-
-function renderedToggleLabel(
-  mode: "markdown" | "mermaid" | "html" | "table",
-  rendered: boolean,
-  resolve: MessageResolver,
-): string {
-  if (mode === "mermaid")
-    return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
-  if (mode === "markdown")
-    return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
-  if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
-  return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
 // Removing a video leaves its download open. React can reattach the ref in the same commit.

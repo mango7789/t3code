@@ -15,6 +15,7 @@ You can think of T3 Code as an open source "bring-your-own-subscription" alterna
 - **第三批同步**：2026-12-29 从截至 `61e75015e` 的历史中另选 42 条，本地范围为 `4fab07993..ea44e04b6`。另按 `c9a7cf079` 适配完整回退，复测忽略规则变化时根目录与子项目的本地文件保护，保留父目录和独立项目的边界。
 - **第四批同步**：2026-12-29 从截至 `2c8f6cad3` 的历史中另选 79 条，本地范围为 `8ec4a7edb..474251418`。回退前检查快照和 Git 索引锁，复测跨仓库失败时恢复暂存区及保留原有混合换行。保留终端分组与浮层焦点、Notebook 公式回退和会话查找中的制表符处理。
 - **第五批同步**：2027-01-02 先清理仓库误入的 `.repos/`（24,494 文件）与 29 个无用上游 CI workflow（`35d7c0b33`，保留 `build-mac-fork.yml` 及锁文件兼容性），再从官方 `2c8f6cad3..f44618560` 中精选 63 条优化提交（本地范围为 `c956648e2..e7a27299f`，含 `rawAsset` 服务端资源内嵌支持）。覆盖 Antigravity 重启保登录、Codex 强停后继续跑队列、松散检查点免启动 Git 进程、桌面连接存储原子写、输入文件免重建视图、插话空 Worked 折叠清理与内置浏览器稳定性修复；复测时核对 `looseCheckpointRef.raw.cjs` 打包内嵌与 HTML/Markdown 源码预览切换。
+- **第六批同步**：同日从官方截至 `e970abc24` 的历史中再选 39 条提交（30 条无冲突 + 9 条冲突适配，本地范围为 `4d0274a9e..f18afeefc`）。重点覆盖 VPN/代理切路由后 T3 Connect 自动重连（`cloudflared` QUIC 路由变更检测）、Claude 全量回复模式跳过冗余流式更新、排队消息优先于 PR 通知、Git 推送失败明确诊断、缩窄窗口终端保焦点、分栏终端新建修复、ACP 子代理模型与状态收敛、多配置 `t3` 链接防误删、grep 匹配结果解析修复，以及输入框撤销与图片标注体验修复。
 - **冲突与验证**：按文件逐处合并，禁止整文件选一侧；确实无法兼容时列出取舍由用户拍板。无文本冲突时也需复测重叠功能（尤其侧栏、输入框、桌面启动）。同步后同步更新本节长期约定。
 - **范围裁剪**：保留 GitHub、通用 Git、旧记录识别、访客分享、iPhone 远程连接；**不引入** Jira、Linear、其他托管平台驱动、1Password、手机设备控制及其依赖；仅保留 `.github/workflows/build-mac-fork.yml`，移除官方其他上游 CI workflow，并在 `package.json` 的 `check` 中跳过未使用的 marketing Astro 站检查（本地跑 `pnpm run mac:check` / `vp run check:changed`）。
 

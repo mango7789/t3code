@@ -15,6 +15,21 @@ export const isMarkdownPreviewFile = (path: string): boolean =>
 
 export const isHtmlPreviewFile = (path: string): boolean => /\.html?$/i.test(path);
 
+export type RenderedPreviewMode = "markdown" | "mermaid" | "html" | "table";
+
+export function renderedToggleLabel(
+  mode: RenderedPreviewMode,
+  rendered: boolean,
+  resolve: MessageResolver,
+): string {
+  if (mode === "mermaid")
+    return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
+  if (mode === "markdown")
+    return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
+  if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
+  return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
+}
+
 export function filePreviewReadErrorMessage(
   error: ProjectReadFileError,
   resolve: MessageResolver = mSource,
