@@ -6218,7 +6218,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const model = findModelConfigOption(update.configOptions)?.currentValue.trim();
             if (model && child.subagent === subagent) {
               subagent.sessionModel = model;
-              yield* setSubagentModel(subagent, { model }, false);
+              if (model !== subagent.task.model) {
+                subagent.task = { ...subagent.task, model, updatedAt: yield* DateTime.now };
+                yield* emitProviderEvent({
+                  type: "subagent.updated",
+                  driver,
+                  subagent: subagent.task,
+                });
+              }
             }
           } else {
             yield* projectSubagentNotification(subagent, notification, owner.owner);

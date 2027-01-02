@@ -624,6 +624,43 @@ export const Thread = {
       }),
   }),
 
+  prNews: (
+    threadId: ThreadId,
+    number: number,
+    text: string,
+    options: { readonly outcome: "failed" | "updated"; readonly checksPending: boolean },
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `prNews (#${number}: ${text})`,
+    threadId,
+    build: (ctx, tid) =>
+      projectionOf(ctx.orchestrator, tid).pipe(
+        Effect.flatMap(({ thread }) => {
+          const watch = thread.pullRequests?.find((link) => link.number === number)?.watch;
+          return orFail(watch, `prNews: #${number} is not watched on ${tid}`);
+        }),
+        Effect.map((watch) => ({
+          type: "thread.pull-request-watch.sync" as const,
+          commandId: ctx.nextCommandId("pr-news"),
+          threadId: tid,
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number,
+          startedAt: watch.startedAt,
+          watch: { ...watch, checksPending: options.checksPending },
+          wake: {
+            messageId: ctx.nextMessageId("pr-news"),
+            text,
+            notification: {
+              source: { kind: "monitor" as const },
+              outcome: options.outcome,
+              summary: text,
+            },
+          },
+        })),
+      ),
+  }),
+
   unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `unwatchPr (#${number})`,

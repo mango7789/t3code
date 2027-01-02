@@ -661,11 +661,7 @@ export const make = Effect.gen(function* () {
 
   const restartAfterRouteChange = Effect.fn("CloudManagedEndpointRuntime.restartAfterRouteChange")(
     function* (connector: ActiveConnector, routeSource: string) {
-      // An upgrade keeps the previous connector running until its replacement registers,
-      // and restores it if that fails. Its own watcher then still sees the change.
       if (shutdownSignalReceived || (yield* Ref.get(activeRef)) !== connector) return;
-      // Stopping a replacement as it registers would also stop its fallback.
-      if ((yield* Ref.get(connector.superseded)) !== null) return;
       const current = yield* readRouteSource;
       if (current === null || current === routeSource) return;
       const elapsed = yield* sinceLastRouteRestart;
@@ -683,14 +679,6 @@ export const make = Effect.gen(function* () {
           tunnelName: connector.config.tunnelName,
         },
       );
-      // After a failed upgrade the replacement may be the broken version again.
-      if (
-        needsPinnedRelayClient(connector.executable) &&
-        (yield* Deferred.isDone(connector.registered))
-      ) {
-        yield* handoffConnector(connector.config, Ref.getAndSet(activeRef, null));
-        return;
-      }
       yield* connector.child
         .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
         .pipe(Effect.ignore);
