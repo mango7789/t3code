@@ -1504,9 +1504,10 @@ function deriveTurnFolds(input: {
     }
     const hidesNonCompactionWork = (entries: ReadonlyArray<TimelineEntry>) =>
       entries.some((entry) => hiddenEntryIds.has(entry.id) && !timelineEntryIsCompaction(entry));
-    if (!hidesNonCompactionWork(group.entries)) {
-      continue;
-    }
+    const firstSteer = group.steerSegments[0];
+    const firstSegment = firstSteer ? group.entries.slice(0, firstSteer.startIndex) : group.entries;
+    const foldFirstSegment = hidesNonCompactionWork(firstSegment);
+    if (!foldFirstSegment && !firstSteer) continue;
 
     const firstEntry = group.entries[0];
     const lastEntry = group.entries.at(-1);
@@ -1539,18 +1540,16 @@ function deriveTurnFolds(input: {
     // steer folds under its own row below that steer, keyed apart from the run
     // so each segment opens on its own.
     const isHidden = (entry: TimelineEntry) => hiddenEntryIds.has(entry.id);
-    const firstSegment =
-      group.steerSegments.length === 0
-        ? group.entries
-        : group.entries.slice(0, group.steerSegments[0]!.startIndex);
-    foldsByAnchorEntryId.set(group.anchorEntryId, {
-      runId,
-      createdAt: group.startBoundary ?? firstEntry.createdAt,
-      hiddenEntries: firstSegment.filter(isHidden),
-      entries: firstSegment,
-      timing: isStoppedTurn ? "stopped" : "worked",
-      elapsedMs,
-    });
+    if (foldFirstSegment) {
+      foldsByAnchorEntryId.set(group.anchorEntryId, {
+        runId,
+        createdAt: group.startBoundary ?? firstEntry.createdAt,
+        hiddenEntries: firstSegment.filter(isHidden),
+        entries: firstSegment,
+        timing: isStoppedTurn ? "stopped" : "worked",
+        elapsedMs,
+      });
+    }
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
       const anchorEntry = entries[0];
@@ -2035,7 +2034,6 @@ export function deriveMessagesTimelineRows(
     : timelineEntries.length;
 
   const agentDisclosures = new Map<string, AgentDisclosure>();
-  const agentsByRun = new Map<RunId, TurnAgents>();
   let workingAgents: Extract<MessagesTimelineRow, { kind: "working" }>["agents"];
   for (const [runId, group] of turnGroups?.groupsByRunId ?? []) {
     const active =
@@ -2067,9 +2065,7 @@ export function deriveMessagesTimelineRows(
     if (agentIds.length === 0) continue;
     const groupId = `collapsed-work:${runId}`;
     const collapsed = active && input.expandedWorkGroupIds?.has(groupId);
-    const agents = { running: live };
-    if (active) workingAgents = { ...agents, groupId, expanded: !collapsed };
-    else agentsByRun.set(runId, agents);
+    if (active) workingAgents = { running: live, groupId, expanded: !collapsed };
     const count = running.length + settled.length - INLINE_AGENT_LIMIT;
     const listId = `agents:${runId}`;
     const expanded = input.expandedWorkGroupIds?.has(listId) ?? false;
@@ -2322,6 +2318,13 @@ export function deriveMessagesTimelineRows(
     if (turnFold) {
       const expanded = input.expandedRunIds?.has(turnFold.runId) ?? false;
       const deferredWorkItemIds = deferredWorkIds(turnFold.entries, supersededWorkItemIds);
+      let agentCount = 0;
+      let liveAgents = 0;
+      for (const entry of turnFold.entries) {
+        if (entry.kind !== "event" || entry.projectedItem.item.type !== "subagent") continue;
+        agentCount += 1;
+        if (isLiveSubagentTurnItem(entry.projectedItem.item)) liveAgents += 1;
+      }
       nextRows.push({
         kind: "turn-fold",
         id: `turn-fold:${turnFold.runId}`,
@@ -2332,7 +2335,7 @@ export function deriveMessagesTimelineRows(
           : timelineEntryHistoryOrdinal(turnFold.hiddenEntries.at(-1)),
         runId: turnFold.runId,
         label: turnFoldLabel(turnFold, resolve),
-        agents: agentsByRun.get(turnFold.runId),
+        agents: agentCount > 0 ? { running: liveAgents } : undefined,
         expanded,
       });
     }
