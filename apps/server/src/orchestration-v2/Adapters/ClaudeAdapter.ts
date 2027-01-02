@@ -13217,6 +13217,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   turnId: context.nativeTurnId,
                   itemId,
                   delta: event.delta.text,
+                  onlyFirstSnapshot: context.input.responseStreamingMode === "turn",
                 });
               }
             } else if (event.type === "content_block_stop") {

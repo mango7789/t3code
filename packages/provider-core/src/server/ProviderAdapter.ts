@@ -30,6 +30,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  ResponseStreamingMode,
   RuntimeMode,
   RuntimeRequestId,
   RunAttemptId,
@@ -599,6 +600,7 @@ export interface ProviderAdapterEnsureThreadInput {
 
 export interface ProviderAdapterTurnInput {
   readonly agentFeedback?: AgentFeedbackMode;
+  readonly responseStreamingMode?: ResponseStreamingMode;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
   readonly runId: RunId;
