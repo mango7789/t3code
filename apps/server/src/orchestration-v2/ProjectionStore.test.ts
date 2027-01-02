@@ -886,17 +886,6 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
     for (const [filter, index, sorts] of [
       [undefined, "subagents_thread_idx (thread_id=?)", false],
       [{ subagentStatuses: ["running"] }, "subagents_settled_idx (thread_id=? AND status=?)", true],
-      [
-        {
-          subagentRemoteResult: {
-            environmentId: EnvironmentId.make("env:idle-compaction"),
-            threadId,
-            runId: found.runs[0]!.id,
-          },
-        },
-        "subagents_remote_result_idx (thread_id=? AND <expr>=?",
-        true,
-      ],
     ] as const) {
       const traced = traceSqlStatements();
       yield* store

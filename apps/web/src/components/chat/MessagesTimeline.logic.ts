@@ -3083,7 +3083,7 @@ function updateTimelineRows(
     prompt?.kind !== "message" ||
     prompt !== previousEntries[start] ||
     prompt.message.runId !== runId ||
-    prompt.optimistic ||
+    prompt.projectedItem === undefined ||
     isCompactionCommandMessage(prompt.message)
   ) {
     return null;
@@ -3092,7 +3092,7 @@ function updateTimelineRows(
     const entry = timelineEntries[index]!;
     if (entry !== previousEntries[index] || timelineEntryOwnRunId(entry) === runId) return null;
     // Pending secrets and optimistic steers are displayed after the live response.
-    if (entry.kind === "message" && entry.optimistic) return null;
+    if (entry.kind === "message" && entry.projectedItem === undefined) return null;
     if (entry.kind === "event") {
       const { item } = entry.projectedItem;
       if (item.type === "secret_request" && item.secretStatus === "pending") return null;

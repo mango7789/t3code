@@ -5632,9 +5632,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               ${filter?.archiveWorkOnly ? sql`AND origin = 'app_owned'` : sql``}
             ORDER BY ${
-              // Lets thread_idx supply the order, so full reads never sort payloads. Status and
-              // remote result filters have narrower indexes, which SQLite would drop for this order.
-              filter?.subagentStatuses === undefined && filter?.subagentRemoteResult === undefined
+              // Lets thread_idx supply the order, so full reads never sort payloads. Status
+              // filters have narrower indexes, which SQLite would drop for this order.
+              filter?.subagentStatuses === undefined
                 ? sql`started_at`
                 : sql`COALESCE(started_at, '')`
             }, subagent_id ASC
