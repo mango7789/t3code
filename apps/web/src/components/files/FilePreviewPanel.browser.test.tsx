@@ -761,7 +761,7 @@ describe("source file focus", () => {
     await vi.waitFor(() =>
       expect(state.writeFile).toHaveBeenLastCalledWith({
         environmentId,
-        input: { cwd: "/workspace", relativePath: "server.ts", contents: "ab", ifRevisions: [] },
+        input: { cwd: "/workspace", relativePath: "server.ts", contents: "ab" },
       }),
     );
   });
